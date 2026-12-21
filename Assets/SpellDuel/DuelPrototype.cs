@@ -15,6 +15,7 @@ namespace SpellDuel
         private static readonly Color Blue = new(.23f, .8f, .95f);
         private static readonly Color Gold = new(1f, .63f, .24f);
         private RoundTrace shadow, cast;
+        private DuelEcs match;
         private int lane, selected = -1;
         private float castStart;
         private bool reveal;
@@ -29,6 +30,7 @@ namespace SpellDuel
 
         private void Awake()
         {
+            match = new DuelEcs(StartSnapshot);
             var cam = new GameObject("Arena Camera").AddComponent<Camera>();
             cam.transform.position = new Vector3(0, 10.1f, -11.2f);
             cam.transform.LookAt(new Vector3(0, 0, .35f));
@@ -70,7 +72,7 @@ namespace SpellDuel
         {
             cast = null;
             reveal = false;
-            shadow = ArenaSimulation.Evaluate(StartSnapshot, Lanes());
+            shadow = match.Evaluate(Lanes());
             BuildTrails(shadow);
             RenderFrame(shadow.Frames[0], 0);
         }
@@ -78,7 +80,7 @@ namespace SpellDuel
         private void Cast()
         {
             foreach (var t in trails) t.SetActive(false);
-            cast = ArenaSimulation.Evaluate(StartSnapshot, Lanes());
+            cast = match.Evaluate(Lanes());
             castStart = Time.unscaledTime;
             reveal = false;
         }
@@ -104,7 +106,7 @@ namespace SpellDuel
                 var line = obj.AddComponent<LineRenderer>();
                 line.useWorldSpace = true;
                 line.sharedMaterial = TrailMaterial();
-                Color color = trace.Frames[0][i].Id < 1000 ? Blue : Gold;
+                Color color = SpellModel.IsLeftObject(trace.Frames[0][i].Id) ? Blue : Gold;
                 line.startColor = color;
                 line.endColor = new Color(color.r, color.g, color.b, .12f);
                 line.startWidth = .045f;
@@ -133,7 +135,7 @@ namespace SpellDuel
                 if (!cubes.TryGetValue(body.Id, out var model))
                 {
                     model = Visual("Cube " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
-                        body.Id < 1000 ? Blue : Gold);
+                        SpellModel.IsLeftObject(body.Id) ? Blue : Gold);
                     cubes.Add(body.Id, model);
                 }
                 model.SetActive(true);
@@ -164,7 +166,11 @@ namespace SpellDuel
         }
 
         private static Vector3 Point(float3 p) => new Vector3(p.x, p.y, p.z);
-        private void OnDestroy() { foreach (var m in materials) Destroy(m); }
+        private void OnDestroy()
+        {
+            match?.Dispose();
+            foreach (var m in materials) Destroy(m);
+        }
 
         private void OnGUI()
         {
@@ -172,7 +178,7 @@ namespace SpellDuel
             var rect = new Rect(16, 16, Mathf.Min(510, Screen.width - 32), Mathf.Min(350, Screen.height - 32));
             GUILayout.BeginArea(rect, GUI.skin.box);
             scroll = GUILayout.BeginScrollView(scroll);
-            GUILayout.Label("ДУЭЛЬ ЗАКЛИНАНИЙ   /   ПЕРВЫЙ 3D-СРЕЗ");
+            GUILayout.Label("ORDER   /   ДУЭЛЬ ЗАКЛИНАНИЙ");
             GUILayout.Label("Выбери дорожку, затем белую карту. Чёрная крепится к выбранному толчку.");
             for (int i = 0; i < cards.Length; i++)
             {

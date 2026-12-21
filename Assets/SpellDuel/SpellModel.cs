@@ -30,9 +30,72 @@ namespace SpellDuel
         }
     }
 
+
+    internal readonly struct SpellContext
+    {
+        public readonly int Side, Slot, ObjectId;
+        public readonly bool AimAtVial;
+        public SpellContext(int side, int slot, bool aimAtVial = false)
+        {
+            Side = side; Slot = slot; ObjectId = side < 0 ? 2 * slot : 2 * slot + 1; AimAtVial = aimAtVial;
+        }
+        public SpellContext WithAim() => new SpellContext(Side, Slot, true);
+    }
+
+    // White cards are rules over a lane's object; a black card transforms a rule.
+    internal delegate Cube? SpellRule(SpellContext context, Cube? current);
+
     internal static class SpellModel
     {
         public static float3 Vial(int side) => new float3(side * 4f, .52f, 0);
+        public static bool IsLeftObject(int id) => (id & 1) == 0;
+
+        public static SpellRule Then(SpellRule first, SpellRule second) =>
+            (context, current) => second(context, first(context, current));
+
+        private static SpellRule Aim(SpellRule action) =>
+            (context, current) => action(context.WithAim(), current);
+
+        private static Cube? Create(SpellContext context, Cube? current) =>
+            current ?? new Cube(context.ObjectId, new float3(context.Side * 2.4f, .42f, context.Slot * 1.5f),
+                float3.zero, quaternion.identity);
+
+        private static Cube? Push(SpellContext context, Cube? current)
+        {
+            if (!current.HasValue) return null;
+            var cube = current.Value;
+            var direction = new float3(-context.Side, 0, 0);
+            if (context.AimAtVial)
+            {
+                var delta = Vial(-context.Side) - cube.Position;
+                delta.y = 0;
+                direction = math.normalizesafe(delta, direction);
+            }
+            return new Cube(cube.Id, cube.Position, cube.Velocity + direction * 11f, cube.Rotation, cube.AngularVelocity);
+        }
+
+        public static SpellRule Compile(IReadOnlyList<Card> cards)
+        {
+            SpellRule chain = (_, current) => current;
+            foreach (var card in cards)
+            {
+                SpellRule action = card.Kind switch
+                {
+                    CardKind.CreateCube => Create,
+                    CardKind.Push => Push,
+                    _ => throw new System.ArgumentException("Unknown white card.")
+                };
+                action = card.Black switch
+                {
+                    Modifier.None => action,
+                    Modifier.AimAtVial when card.Kind == CardKind.Push => Aim(action),
+                    _ => throw new System.ArgumentException("Modifier does not apply to this white card.")
+                };
+                chain = Then(chain, action);
+            }
+            return chain;
+        }
+
         // This slice supports one output object per lane and no cross-lane card references.
         public static Cube[] Compose(IReadOnlyList<Cube> snapshot, IReadOnlyList<Lane> lanes)
         {
@@ -40,26 +103,10 @@ namespace SpellDuel
             foreach (var cube in snapshot) bodies.Add(cube.Id, cube);
             foreach (var lane in lanes)
             {
-                int id = (lane.Side == -1 ? 0 : 1000) + lane.Slot;
-                foreach (var card in lane.Whites)
-                {
-                    if (card.Kind == CardKind.CreateCube && !bodies.ContainsKey(id))
-                    {
-                        bodies.Add(id, new Cube(id, new float3(lane.Side * 2.4f, .42f, lane.Slot * 1.5f),
-                            float3.zero, quaternion.identity));
-                    }
-                    else if (card.Kind == CardKind.Push && bodies.TryGetValue(id, out var cube))
-                    {
-                        var direction = new float3(-lane.Side, 0, 0);
-                        if (card.Black == Modifier.AimAtVial)
-                        {
-                            var delta = Vial(-lane.Side) - cube.Position;
-                            delta.y = 0;
-                            direction = math.normalizesafe(delta, direction);
-                        }
-                        bodies[id] = new Cube(id, cube.Position, cube.Velocity + direction * 11f, cube.Rotation, cube.AngularVelocity);
-                    }
-                }
+                var context = new SpellContext(lane.Side, lane.Slot);
+                Cube? current = bodies.TryGetValue(context.ObjectId, out var previous) ? previous : null;
+                var next = Compile(lane.Whites)(context, current);
+                if (next.HasValue) bodies[context.ObjectId] = next.Value;
             }
             var result = new Cube[bodies.Count];
             bodies.Values.CopyTo(result, 0);

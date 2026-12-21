@@ -28,23 +28,24 @@ namespace SpellDuel
         public static void Smoke()
         {
             var empty = Array.Empty<Cube>();
+            using var match = new DuelEcs(empty);
             var create = new Card(CardKind.CreateCube);
             var push = new Card(CardKind.Push);
             var aimed = new Card(CardKind.Push, Modifier.AimAtVial);
             var attacking = new Lane(1, 0, new[] { create, push });
             var defending = new Lane(-1, 0, new[] { create });
-            var attack = ArenaSimulation.Evaluate(empty, new[] { attacking });
+            var attack = match.Evaluate(new[] { attacking });
             Require(attack.BrokenVials == 1, "Right-side cube must break the exposed left vial.");
-            var shielded = ArenaSimulation.Evaluate(empty, new[] { defending, attacking });
+            var shielded = match.Evaluate(new[] { defending, attacking });
             Require(shielded.BrokenVials == 0, "Spawned intercepting cube must prevent the same break.");
-            var reverse = ArenaSimulation.Evaluate(empty, new[] { new Lane(1, 0, new[] { push, create }) });
+            var reverse = match.Evaluate(new[] { new Lane(1, 0, new[] { push, create }) });
             Require(reverse.BrokenVials == 0 && reverse.Frames[0][0].Velocity.Equals(Unity.Mathematics.float3.zero),
                 "A push before creation must not launch the cube.");
-            var flank = ArenaSimulation.Evaluate(empty, new[] { new Lane(1, 1, new[] { create, push }) });
+            var flank = match.Evaluate(new[] { new Lane(1, 1, new[] { create, push }) });
             Require(flank.BrokenVials == 0, "An unaimed flank shot must miss.");
-            var aimedFlank = ArenaSimulation.Evaluate(empty, new[] { new Lane(1, 1, new[] { create, aimed }) });
+            var aimedFlank = match.Evaluate(new[] { new Lane(1, 1, new[] { create, aimed }) });
             Require(aimedFlank.BrokenVials == 1, "The modifier must steer the flank shot into the other vial.");
-            var repeated = ArenaSimulation.Evaluate(empty, new[] { defending, attacking });
+            var repeated = match.Evaluate(new[] { attacking, defending });
             Require(shielded.Frames.Length == repeated.Frames.Length && shielded.BrokenVials == repeated.BrokenVials,
                 "Same complete input must replay the same result.");
             for (int i = 0; i < repeated.Frames.Length; i++)
@@ -56,6 +57,8 @@ namespace SpellDuel
                     a.Velocity.Equals(b.Velocity) && a.AngularVelocity.Equals(b.AngularVelocity),
                     "The replay diverged at frame " + i);
             }
+            Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Length == 0,
+                "A deleted lane must not leave the old spell in the ECS world.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
         }
