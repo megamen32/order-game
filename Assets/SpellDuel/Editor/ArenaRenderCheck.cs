@@ -25,7 +25,7 @@ namespace SpellDuel
                 var camera = root.AddComponent<DuelPrototype>().InitializeArena();
                 var request = new RenderPipeline.StandardRequest { destination = image.Target };
                 RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana" })
+                foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana", "OrderBackdrop" })
                 {
                     var shader = Resources.Load<Shader>(name);
                     if (shader == null || !shader.isSupported || ShaderUtil.ShaderHasError(shader))
@@ -43,8 +43,8 @@ namespace SpellDuel
 
         private sealed class RenderImage : IDisposable
         {
-            public readonly RenderTexture Target = new RenderTexture(960, 600, 24, RenderTextureFormat.ARGB32);
-            public readonly Texture2D Pixels = new Texture2D(960, 600, TextureFormat.RGB24, false);
+            public readonly RenderTexture Target = new RenderTexture(1600, 1000, 24, RenderTextureFormat.ARGB32);
+            public readonly Texture2D Pixels = new Texture2D(1600, 1000, TextureFormat.RGB24, false);
             public (int, int) Read()
             {
                 var previous = RenderTexture.active;

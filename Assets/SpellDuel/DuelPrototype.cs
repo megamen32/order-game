@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace SpellDuel
 {
-    internal sealed class DuelPrototype : MonoBehaviour
+    internal sealed partial class DuelPrototype : MonoBehaviour
     {
         private readonly List<Card>[] cards = { new(), new(), new(), new() };
         private readonly Dictionary<int, GameObject> cubes = new();
@@ -39,48 +39,19 @@ namespace SpellDuel
             match = new DuelEcs(StartSnapshot());
             var cam = new GameObject("Arena Camera").AddComponent<Camera>();
             cam.transform.SetParent(transform);
-            cam.transform.position = new Vector3(0, 10.1f, -11.2f);
-            cam.transform.LookAt(new Vector3(0, 0, .35f));
+            cam.transform.position = new Vector3(3.3f, 8.1f, -11.3f);
+            cam.transform.LookAt(new Vector3(0, .45f, .48f));
             cam.orthographic = true;
-            cam.orthographicSize = 5.8f;
-            cam.backgroundColor = new Color(.035f, .06f, .11f);
+            cam.orthographicSize = 4.35f;
+            cam.backgroundColor = new Color(.012f, .022f, .046f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             var sun = new GameObject("Key light").AddComponent<Light>();
             sun.transform.SetParent(transform);
             sun.type = LightType.Directional;
             sun.intensity = 1.4f;
-            sun.transform.rotation = Quaternion.Euler(49, -32, 0);
+            sun.transform.rotation = Quaternion.Euler(49, -28, 0);
 
-            Visual("Lower arena floor", ArenaSimulation.LowerFloorCenter, ArenaSimulation.LowerFloorSize,
-                new Color(.035f, .055f, .081f));
-            Visual("Arena", ArenaSimulation.FloorCenter, ArenaSimulation.FloorSize, new Color(.11f, .19f, .29f));
-            for (int i = 0; i < 2; i++)
-            {
-                int side = i == 0 ? -1 : 1;
-                Color color = i == 0 ? Blue : Gold;
-                var pos = SpellModel.Vial(side);
-                Visual("Cube pedestal", ArenaSimulation.Pedestal(side), ArenaSimulation.PedestalSize,
-                    new Color(.26f, .32f, .45f));
-                var glass = new GameObject("Glass mana vial");
-                glass.transform.SetParent(transform);
-                glass.transform.position = Point(pos);
-                vials[i] = glass;
-
-                var shell = Visual("Glass shell", pos, ArenaSimulation.VialSize,
-                    new Color(color.r, color.g, color.b, .15f), PrimitiveType.Cylinder, "OrderGlass");
-                shell.transform.SetParent(glass.transform);
-                var stopper = Visual("Cork", pos + new float3(0, .37f, 0), new float3(.19f, .12f, .19f),
-                    new Color(.55f, .39f, .27f), PrimitiveType.Cylinder);
-                stopper.transform.SetParent(glass.transform);
-                var meniscus = Visual("Mana plane", pos + new float3(0, -.03f, 0),
-                    new float3(.46f, .035f, .46f), new Color(color.r, color.g, color.b, .91f),
-                    PrimitiveType.Cylinder, "OrderMana");
-                meniscus.transform.SetParent(glass.transform);
-                mana[i] = meniscus.GetComponent<MeshRenderer>().sharedMaterial;
-            }
-            for (int i = -4; i <= 4; i++)
-                Visual("Floor mark", new float3(i, .006f, 0), new float3(.035f, .01f, 1.1f),
-                    new Color(.23f, .35f, .49f));
+            BuildArenaArt();
 
             cards[2].Add(new Card(CardKind.CreateCube));
             cards[2].Add(new Card(CardKind.Push, Modifier.AimAtVial));
@@ -148,8 +119,14 @@ namespace SpellDuel
                 {
                     if (model != null) Release(model);
                     var kind = body.Shape == BodyShape.Box ? PrimitiveType.Cube : PrimitiveType.Sphere;
+                    var color = SpellModel.IsLeftObject(body.Id) ? Blue : Gold;
                     model = Visual("Body " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
-                        SpellModel.IsLeftObject(body.Id) ? Blue : Gold, kind);
+                        Color.Lerp(DarkAlloy, color, .72f), kind);
+                    var surface = model.GetComponent<MeshRenderer>();
+                    surface.sharedMaterial.SetFloat("_Metal", .52f);
+                    surface.sharedMaterial.SetFloat("_Glow", .12f);
+                    if (body.Shape == BodyShape.Box)
+                        model.GetComponent<MeshFilter>().sharedMesh = BeveledBlock();
                     if (body.Shape == BodyShape.SphereSegment)
                         model.GetComponent<MeshFilter>().sharedMesh = SectionMesh(body.CutAxes, body.PositiveCuts);
                     cubes[body.Id] = model;
@@ -222,6 +199,7 @@ namespace SpellDuel
             match?.Dispose();
             foreach (var m in materials) Release(m);
             foreach (var mesh in sections.Values) Release(mesh);
+            foreach (var mesh in artMeshes) Release(mesh);
         }
 
         private static void Release(UnityEngine.Object value)
