@@ -117,7 +117,7 @@ namespace SpellDuel
 
         private bool CanStartCameraGesture(Vector2 point)
         {
-            if (dragCard >= 0 || !orbitCamera.pixelRect.Contains(point)) return false;
+            if (DraggingCard || !orbitCamera.pixelRect.Contains(point)) return false;
             float scale = Mathf.Min(Screen.width / 1120f, Screen.height / 730f);
             if (scale <= 0) return false;
             var guiPoint = new Vector2(point.x, Screen.height - point.y) / scale;

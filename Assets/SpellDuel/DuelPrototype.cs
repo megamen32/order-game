@@ -225,12 +225,14 @@ namespace SpellDuel
             _ => "?"
         };
 
-        private void Insert(Card card)
+        private bool InsertAt(int targetLane, int index, Card card)
         {
-            if (cast != null || cards[lane].Count >= 5) return;
-            cards[lane].Insert(selected < 0 ? cards[lane].Count : selected, card);
-            if (selected >= 0) selected++;
+            if (cast != null || index < 0 || index > cards[targetLane].Count) return false;
+            lane = targetLane;
+            cards[lane].Insert(index, card);
+            if (selected >= index) selected++;
             Refresh();
+            return true;
         }
     }
 }

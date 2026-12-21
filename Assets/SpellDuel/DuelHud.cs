@@ -4,7 +4,7 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        private const int SlotCount = 5;
+        private const float CardWidth = 110f, CardGap = 8f;
         private const float PanelHeight = 258;
         private static readonly Color Ink = new(.024f, .038f, .063f);
         private static readonly Color Tile = new(.067f, .099f, .153f);
@@ -17,7 +17,11 @@ namespace SpellDuel
         };
         private static readonly string[] ShelfIcon = { "□", "●", "→", "÷", "><", "+", "−", "↓", "↑", "↻" };
         private readonly int[] shownLanes = { 0, 2 };
-        private readonly Rect[] visibleSlots = new Rect[2 * SlotCount];
+        private readonly Rect[] laneStrips = new Rect[2];
+        private readonly int[] stripStarts = new int[4];
+        private int moveLane = -1, moveIndex = -1;
+        private bool DraggingCard => dragCard >= 0 || moveLane >= 0;
+        private static float CardStride => CardWidth + CardGap;
         private int dragCard = -1;
         private Vector2 dragStart;
         private bool dragMoved;
@@ -50,10 +54,19 @@ namespace SpellDuel
             selected = -1;
             bool cube = DropCard(0, false, ShelfButton(shelfBounds, 0).center, shelfBounds);
             bool push = DropCard(2, false, ShelfButton(shelfBounds, 2).center, shelfBounds);
-            bool beforePush = DropCard(4, true, visibleSlots[1].center, shelfBounds);
-            if (!cube || !push || !beforePush || cards[0].Count != 3 ||
-                cards[0][0].Kind != CardKind.CreateCube || cards[0][1].Kind != CardKind.Compress ||
-                cards[0][2].Kind != CardKind.Push)
+            Rect strip = laneStrips[0];
+            float midY = strip.center.y;
+            bool beforePush = DropCard(4, true, new Vector2(strip.x + CardStride, midY), shelfBounds);
+            bool start = DropCard(8, true, new Vector2(strip.x + 1, midY), shelfBounds);
+            bool end = DropCard(7, true, new Vector2(strip.xMax - 2, midY), shelfBounds);
+            bool extra = DropCard(8, true, new Vector2(strip.xMax - 2, midY), shelfBounds);
+            bool moved = MovePlacedCard(0, 3, 0, 0);
+            var expected = new[] { CardKind.Push, CardKind.Lighter, CardKind.CreateCube,
+                CardKind.Compress, CardKind.Heavier, CardKind.Lighter };
+            if (!cube || !push || !beforePush || !start || !end || !extra || !moved ||
+                cards[0].Count != expected.Length ||
+                !System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.Select(cards[0], c => c.Kind), expected) ||
+                DropCard(6, true, Vector2.zero, shelfBounds))
             {
                 Debug.LogError("ORDER_HUD_POINTER_CHECK_FAILED");
                 Application.Quit(1);
@@ -114,7 +127,7 @@ namespace SpellDuel
             Panel(new Rect(left, top, wide, PanelHeight), Ink, new Color(.24f, .33f, .44f));
             Fill(new Rect(left + 1, top + 1, wide - 2, 2), new Color(.24f, .38f, .56f));
             Label(new Rect(left + 15, top + 10, 187, 28), "ДОРОЖКИ", 14, Letter, TextAnchor.MiddleLeft, true);
-            string hint = selected >= 0 ? "Добавление перед выбранной картой" : "Тапни карту или перетащи её на дорожку";
+            string hint = selected >= 0 ? "Добавление перед выбранной картой" : "Перетащи карту в любое место цепочки";
             Label(new Rect(left + 190, top + 9, wide - 630, 30), hint, 13, Muted);
             if (selected >= 0 && editing)
             {
@@ -142,24 +155,34 @@ namespace SpellDuel
                 else Refresh();
             }
 
-            DrawLane(0, new Rect(left + 13, top + 48, wide - 26, 54), editing);
-            DrawLane(1, new Rect(left + 13, top + 108, wide - 26, 54), editing);
             var shelf = new Rect(left + 13, top + 177, wide - 26, 66);
             shelfBounds = shelf;
+            laneStrips[0] = StripOf(new Rect(left + 13, top + 48, wide - 26, 54));
+            laneStrips[1] = StripOf(new Rect(left + 13, top + 108, wide - 26, 54));
 
             Event e = Event.current;
-            if (!editing) dragCard = -1;
-            if (dragCard >= 0 && e.type == EventType.MouseDrag)
+            if (!editing) dragCard = moveLane = moveIndex = -1;
+            if (DraggingCard && e.type == EventType.MouseDrag)
             {
                 dragMoved |= (e.mousePosition - dragStart).sqrMagnitude > 49;
                 e.Use();
             }
-            if (dragCard >= 0 && e.type == EventType.MouseUp)
+            if (DraggingCard && e.type == EventType.MouseUp && e.button == 0)
             {
-                DropCard(dragCard, dragMoved, e.mousePosition, shelf);
-                dragCard = -1;
+                if (dragCard >= 0) DropCard(dragCard, dragMoved, e.mousePosition, shelf);
+                else if (dragMoved && FindInsertion(e.mousePosition, out int target, out int at))
+                    MovePlacedCard(moveLane, moveIndex, target, at);
+                else if (!dragMoved)
+                {
+                    lane = moveLane;
+                    selected = moveIndex;
+                }
+                dragCard = moveLane = moveIndex = -1;
                 e.Use();
             }
+
+            DrawLane(0, new Rect(left + 13, top + 48, wide - 26, 54), editing);
+            DrawLane(1, new Rect(left + 13, top + 108, wide - 26, 54), editing);
             for (int i = 0; i < Shelf.Length; i++)
             {
                 var rect = ShelfButton(shelf, i);
@@ -177,35 +200,54 @@ namespace SpellDuel
                 }
             }
 
-            if (dragCard >= 0 && dragMoved)
+            if (DraggingCard && dragMoved)
             {
                 var ghost = new Rect(e.mousePosition.x + 15, e.mousePosition.y - 48, 118, 44);
                 Panel(ghost, Tile, sideColor);
-                Label(ghost, CardLabel(Shelf[dragCard]), 13, Letter, TextAnchor.MiddleCenter, true);
+                CardKind carried = dragCard >= 0 ? Shelf[dragCard] : cards[moveLane][moveIndex].Kind;
+                Label(ghost, CardLabel(carried), 13, Letter, TextAnchor.MiddleCenter, true);
             }
         }
 
         private bool DropCard(int from, bool dragged, Vector2 position, Rect shelf)
         {
             if (cast != null || from < 0 || from >= Shelf.Length) return false;
-            var kind = Shelf[from];
-            if (!dragged && ShelfButton(shelf, from).Contains(position))
+            var card = new Card(Shelf[from]);
+            if (!dragged)
+                return ShelfButton(shelf, from).Contains(position) &&
+                       InsertAt(lane, selected < 0 ? cards[lane].Count : selected, card);
+            if (!FindInsertion(position, out int target, out int index)) return false;
+            selected = -1;
+            return InsertAt(target, index, card);
+        }
+
+        private bool MovePlacedCard(int source, int index, int target, int at)
+        {
+            if (source == target && (at == index || at == index + 1)) return false;
+            var card = cards[source][index];
+            cards[source].RemoveAt(index);
+            if (source == target && at > index) at--;
+            selected = -1;
+            return InsertAt(target, at, card);
+        }
+
+        private static Rect StripOf(Rect row) => new(row.x + 151, row.y + 6, row.width - 206, row.height - 12);
+        private static int VisibleCards(Rect strip) => Mathf.Max(1, Mathf.FloorToInt(strip.width / CardStride));
+
+        private bool FindInsertion(Vector2 point, out int target, out int index)
+        {
+            for (int side = 0; side < laneStrips.Length; side++)
             {
-                int count = cards[lane].Count;
-                Insert(new Card(kind));
-                return cards[lane].Count == count + 1;
+                var strip = laneStrips[side];
+                if (!strip.Contains(point)) continue;
+                target = shownLanes[side];
+                int start = stripStarts[target];
+                int shown = Mathf.Min(VisibleCards(strip), cards[target].Count - start);
+                index = start + Mathf.Clamp(Mathf.FloorToInt((point.x - strip.x + CardStride - CardWidth * .5f) /
+                    CardStride), 0, shown);
+                return true;
             }
-            if (!dragged) return false;
-            for (int i = 0; i < visibleSlots.Length; i++)
-            {
-                if (!visibleSlots[i].Contains(position)) continue;
-                lane = shownLanes[i / SlotCount];
-                int count = cards[lane].Count;
-                int slot = i % SlotCount;
-                selected = slot < count ? slot : -1;
-                Insert(new Card(kind));
-                return cards[lane].Count == count + 1;
-            }
+            target = index = -1;
             return false;
         }
 
@@ -224,41 +266,80 @@ namespace SpellDuel
                 var r = new Rect(row.x + 10 + j * 68, row.y + 23, 65, 26);
                 int index = side * 2 + j;
                 if (Button(r, j == 0 ? "Центр" : "Фланг", index == visible ? Tile : Ink,
-                            index == visible ? tint : Muted, editing && dragCard < 0))
+                            index == visible ? tint : Muted, editing && !DraggingCard))
                 {
                     shownLanes[side] = index;
                     lane = index;
                     selected = -1;
                 }
             }
-            float span = (row.width - 164) / SlotCount;
-            for (int i = 0; i < SlotCount; i++)
+            Rect strip = laneStrips[side];
+            int count = cards[visible].Count, capacity = VisibleCards(strip);
+            int maxStart = Mathf.Max(0, count - capacity);
+            int start = stripStarts[visible] = Mathf.Clamp(stripStarts[visible], 0, maxStart);
+            int shown = Mathf.Min(capacity, count - start);
+            if (count > capacity)
             {
-                var card = new Rect(row.x + 151 + i * span, row.y + 6, span - 7, row.height - 12);
-                visibleSlots[side * SlotCount + i] = card;
-                bool hasCard = i < cards[visible].Count;
-                bool chosen = active && (hasCard ? selected == i : selected < 0 && i == cards[visible].Count);
+                var back = new Rect(strip.xMax + 3, strip.y + 5, 23, 31);
+                var next = new Rect(strip.xMax + 29, strip.y + 5, 23, 31);
+                if (Button(back, "‹", Tile, Letter, editing && !DraggingCard && start > 0))
+                    stripStarts[visible] = start - 1;
+                if (Button(next, "›", Tile, Letter, editing && !DraggingCard && start < maxStart))
+                    stripStarts[visible] = start + 1;
+            }
+            if (count == 0)
+            {
+                Panel(strip, Ink, tint * .42f);
+                Label(strip, "Перетащи сюда первую карту", 13, Muted, TextAnchor.MiddleCenter);
+            }
+            for (int i = 0; i < shown; i++)
+            {
+                int index = start + i;
+                var card = new Rect(strip.x + i * CardStride, strip.y, CardWidth, strip.height);
+                bool chosen = active && selected == index;
                 Color border = chosen ? tint : new Color(.15f, .22f, .32f);
-                Panel(card, hasCard ? Tile : new Color(.047f, .071f, .105f), border);
-                if (hasCard)
+                Panel(card, Tile, border);
+                var c = cards[visible][index];
+                string tag = c.Kind is CardKind.Split or CardKind.Compress ? Axis(c.Black) :
+                    c.Black == Modifier.AimAtVial ? "ЦЕЛЬ" : "";
+                Label(new Rect(card.x + 7, card.y + 1, 21, 16), (index + 1).ToString("00"), 10, Muted);
+                if (tag.Length != 0)
+                    Label(new Rect(card.x + 23, card.y + 1, card.width - 29, 16), tag, 10, tint,
+                        TextAnchor.MiddleRight, true);
+                Label(new Rect(card.x + 7, card.y + 16, card.width - 12, 24), CardLabel(c.Kind), 13, Letter,
+                    TextAnchor.MiddleLeft, true);
+
+                var e = Event.current;
+                if (editing && !DraggingCard && e.type == EventType.MouseDown && e.button == 0 &&
+                    card.Contains(e.mousePosition))
                 {
-                    var c = cards[visible][i];
-                    string tag = c.Kind is CardKind.Split or CardKind.Compress ? Axis(c.Black) :
-                        c.Black == Modifier.AimAtVial ? "ЦЕЛЬ" : "";
-                    Label(new Rect(card.x + 7, card.y + 1, 21, 16), (i + 1).ToString("00"), 10, Muted);
-                    if (tag.Length != 0)
-                        Label(new Rect(card.x + 23, card.y + 1, card.width - 29, 16), tag, 10, tint,
-                            TextAnchor.MiddleRight, true);
-                    Label(new Rect(card.x + 7, card.y + 16, card.width - 12, 24), CardLabel(c.Kind), 14, Letter,
-                        TextAnchor.MiddleLeft, true);
+                    moveLane = visible;
+                    moveIndex = index;
+                    dragStart = e.mousePosition;
+                    dragMoved = false;
+                    e.Use();
                 }
-                else Label(card, i == cards[visible].Count ? "+" : "·", 23, chosen ? tint : Muted,
-                    TextAnchor.MiddleCenter);
-                if (editing && dragCard < 0 && GUI.Button(card, GUIContent.none, GUIStyle.none))
-                {
-                    lane = visible;
-                    selected = hasCard ? i : -1;
-                }
+            }
+
+            if (active && count > 0 && selected < 0 && !DraggingCard && start + shown == count)
+            {
+                float remaining = strip.width - shown * CardStride;
+                if (remaining > 26)
+                    Label(new Rect(strip.x + shown * CardStride, strip.y, remaining, strip.height), "+", 20, tint,
+                        TextAnchor.MiddleCenter);
+            }
+            if (editing && !DraggingCard && Event.current.type == EventType.MouseDown &&
+                Event.current.button == 0 && strip.Contains(Event.current.mousePosition))
+            {
+                lane = visible;
+                selected = -1;
+                Event.current.Use();
+            }
+            if (DraggingCard && dragMoved && FindInsertion(Event.current.mousePosition, out int target, out int at) &&
+                target == visible)
+            {
+                float markerX = strip.x + (at - start) * CardStride - CardGap * .5f;
+                Fill(new Rect(Mathf.Clamp(markerX, strip.x, strip.xMax - 3), strip.y - 2, 3, strip.height + 4), tint);
             }
         }
 
