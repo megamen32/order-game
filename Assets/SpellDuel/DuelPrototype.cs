@@ -57,19 +57,17 @@ namespace SpellDuel
                 glass.transform.position = Point(pos);
                 vials[i] = glass;
 
-                var shell = Visual("Glass shell", pos, ArenaSimulation.VialSize, color, PrimitiveType.Cylinder);
+                var shell = Visual("Glass shell", pos, ArenaSimulation.VialSize,
+                    new Color(color.r, color.g, color.b, .15f), PrimitiveType.Cylinder, "OrderGlass");
                 shell.transform.SetParent(glass.transform);
-                MakeGlass(shell.GetComponent<MeshRenderer>().sharedMaterial, color);
                 var stopper = Visual("Cork", pos + new float3(0, .37f, 0), new float3(.19f, .12f, .19f),
                     new Color(.55f, .39f, .27f), PrimitiveType.Cylinder);
                 stopper.transform.SetParent(glass.transform);
                 var meniscus = Visual("Mana plane", pos + new float3(0, -.03f, 0),
-                    new float3(.46f, .035f, .46f), color, PrimitiveType.Cylinder);
+                    new float3(.46f, .035f, .46f), new Color(color.r, color.g, color.b, .91f),
+                    PrimitiveType.Cylinder, "OrderMana");
                 meniscus.transform.SetParent(glass.transform);
-                mana[i] = new UnityEngine.Material(Resources.Load<Shader>("OrderMana"));
-                mana[i].SetColor("_Color", new Color(color.r, color.g, color.b, .91f));
-                materials.Add(mana[i]);
-                meniscus.GetComponent<MeshRenderer>().sharedMaterial = mana[i];
+                mana[i] = meniscus.GetComponent<MeshRenderer>().sharedMaterial;
             }
             for (int i = -4; i <= 4; i++)
                 Visual("Floor mark", new float3(i, .006f, 0), new float3(.035f, .01f, 1.1f),
@@ -140,7 +138,7 @@ namespace SpellDuel
         private UnityEngine.Material TrailMaterial()
         {
             if (trail != null) return trail;
-            trail = new UnityEngine.Material(Shader.Find("Sprites/Default"));
+            trail = new UnityEngine.Material(Resources.Load<Shader>("OrderTrail"));
             materials.Add(trail);
             return trail;
         }
@@ -193,21 +191,8 @@ namespace SpellDuel
         private static Quaternion QuaternionOf(quaternion q) =>
             new Quaternion(q.value.x, q.value.y, q.value.z, q.value.w);
 
-        private static void MakeGlass(UnityEngine.Material material, Color tint)
-        {
-            material.SetFloat("_Mode", 3);
-            material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
-            material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            material.SetInt("_ZWrite", 0);
-            material.SetOverrideTag("RenderType", "Transparent");
-            material.EnableKeyword("_ALPHAPREMULTIPLY_ON");
-            material.renderQueue = 3000;
-            material.color = new Color(tint.r, tint.g, tint.b, .19f);
-            material.SetFloat("_Glossiness", .9f);
-        }
-
         private GameObject Visual(string label, float3 xyz, float3 dimension, Color color,
-            PrimitiveType shape = PrimitiveType.Cube)
+            PrimitiveType shape = PrimitiveType.Cube, string shader = "OrderArena")
         {
             var model = GameObject.CreatePrimitive(shape);
             model.name = label;
@@ -218,8 +203,8 @@ namespace SpellDuel
             var scale = Point(dimension);
             if (shape == PrimitiveType.Cylinder) scale.y *= .5f;
             model.transform.localScale = scale;
-            var material = new UnityEngine.Material(Shader.Find("Standard"));
-            material.color = color;
+            var material = new UnityEngine.Material(Resources.Load<Shader>(shader));
+            material.SetColor("_BaseColor", color);
             model.GetComponent<MeshRenderer>().sharedMaterial = material;
             materials.Add(material);
             return model;

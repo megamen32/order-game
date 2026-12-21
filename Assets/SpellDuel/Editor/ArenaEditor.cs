@@ -27,6 +27,7 @@ namespace SpellDuel
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
         public static void Smoke()
         {
+            VerifyGraphics();
             var opening = ArenaSimulation.OpeningSnapshot();
             using var match = new DuelEcs(opening);
             var create = new Card(CardKind.CreateCube);
@@ -64,6 +65,15 @@ namespace SpellDuel
                 "A deleted lane must not leave the old spell in the ECS world.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
+        }
+
+        private static void VerifyGraphics()
+        {
+            Require(UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline is
+                UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset,
+                "The default render pipeline must be URP.");
+            foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderTrail", "OrderMana" })
+                Require(Resources.Load<Shader>(name) != null, "Missing URP shader: " + name);
         }
 
         private static void Require(bool condition, string message)

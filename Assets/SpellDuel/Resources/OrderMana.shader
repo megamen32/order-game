@@ -1,39 +1,43 @@
-Shader "Order/Mana Surface"
+Shader "Order/URP Mana Surface"
 {
     Properties
     {
-        _Color ("Mana color", Color) = (0.25, 0.8, 1, 0.9)
+        _BaseColor ("Mana color", Color) = (0.25, 0.8, 1, 0.9)
         _Tilt ("Slope XZ", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
-        Tags { "Queue"="Transparent-10" "RenderType"="Transparent" }
-        Cull Off
-        ZWrite Off
-        Blend SrcAlpha OneMinusSrcAlpha
+        Tags { "RenderPipeline"="UniversalPipeline" "Queue"="Transparent-10" "RenderType"="Transparent" }
         Pass
         {
-            CGPROGRAM
-            #pragma vertex vert
-            #pragma fragment frag
-            #include "UnityCG.cginc"
-            fixed4 _Color;
-            float4 _Tilt;
-            struct Varyings { float4 position : SV_POSITION; float2 planar : TEXCOORD0; };
-            Varyings vert(appdata_base input)
+            Tags { "LightMode"="SRPDefaultUnlit" }
+            Cull Off
+            ZWrite Off
+            Blend SrcAlpha OneMinusSrcAlpha
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            CBUFFER_START(UnityPerMaterial)
+                half4 _BaseColor;
+                float4 _Tilt;
+            CBUFFER_END
+            struct Attributes { float4 positionOS : POSITION; };
+            struct Varyings { float4 positionCS : SV_POSITION; float2 planar : TEXCOORD0; };
+            Varyings Vert(Attributes v)
             {
-                Varyings result;
-                input.vertex.y += dot(input.vertex.xz, _Tilt.xy) * 13.0;
-                result.position = UnityObjectToClipPos(input.vertex);
-                result.planar = input.vertex.xz;
-                return result;
+                Varyings o;
+                v.positionOS.y += dot(v.positionOS.xz, _Tilt.xy) * 13.0;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.planar = v.positionOS.xz;
+                return o;
             }
-            fixed4 frag(Varyings input) : SV_Target
+            half4 Frag(Varyings i) : SV_Target
             {
-                float edge = smoothstep(0.35, 0.5, length(input.planar));
-                return fixed4(saturate(_Color.rgb + edge * 0.4), _Color.a);
+                half edge = smoothstep(0.35h, 0.5h, length(i.planar));
+                return half4(saturate(_BaseColor.rgb + edge * 0.4h), _BaseColor.a);
             }
-            ENDCG
+            ENDHLSL
         }
     }
 }
