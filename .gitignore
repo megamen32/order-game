@@ -1,0 +1,18 @@
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/Builds/
+*.csproj
+*.sln
+.DS_Store
+
+# Local/editor output
+/obj/
+/MemoryCaptures/
+/Recordings/
+/.vs/
+*.user
+*.pidb
+*.suo
