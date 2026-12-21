@@ -17,7 +17,7 @@ namespace SpellDuel
             CardKind.Grow, CardKind.Shrink, CardKind.Heavier, CardKind.Lighter, CardKind.Spin
         };
         private static readonly string[] ShelfIcon = { "□", "●", "→", "÷", "><", "+", "−", "↓", "↑", "↻" };
-        private readonly int[] shownLanes = { 0, 2 };
+        private readonly int[] shownLanes = { 0, 1 };
         private int moveLane = -1, moveIndex = -1;
         private bool DraggingCard => dragCard >= 0 || moveLane >= 0;
         private int dragCard = -1;
@@ -73,6 +73,13 @@ namespace SpellDuel
                 yield break;
             }
             Debug.Log("ORDER_HUD_POINTER_CHECK_OK");
+            if (!VerifyAdditionalLanes())
+            {
+                Debug.LogError("ORDER_EXTRA_LANES_FAILED");
+                Application.Quit(1);
+                yield break;
+            }
+            Debug.Log("ORDER_EXTRA_LANES_OK");
             if (!VerifyArenaCamera())
             {
                 Debug.LogError("ORDER_CAMERA_CHECK_FAILED");
@@ -107,7 +114,7 @@ namespace SpellDuel
             float left = (width - Mathf.Min(1150, width - 52)) * .5f;
             float wide = width - 2 * left;
             float top = height - 157;
-            var sideColor = lane < 2 ? Blue : Gold;
+            var sideColor = laneSides[lane] == 0 ? Blue : Gold;
 
             Fill(new Rect(left, 22, 30, 3), Blue);
             Fill(new Rect(left + 35, 22, 14, 3), Gold);
@@ -234,30 +241,44 @@ namespace SpellDuel
         }
 
         private static Rect SideControls(float left, float height, int side) =>
-            new(left, height - 220, 107, 47);
+            new(left + side * 166, height - 220, 158, 47);
 
         private void DrawLaneControls(int side, float left, float height, bool editing)
         {
             int visible = shownLanes[side];
+            var entries = sideLanes[side];
+            int i = entries.IndexOf(visible);
             var tint = side == 0 ? InkBlue : InkGold;
             var legible = side == 0 ? new Color(.56f,.76f,.83f) : new Color(.88f,.61f,.31f);
             var dark = new Color(.16f, .113f, .075f, .95f);
-            var controls = SideControls(left + side * 115, height, side);
+            var controls = SideControls(left, height, side);
             Panel(controls, dark, lane == visible ? tint : new Color(.37f, .27f, .17f));
-            Label(new Rect(controls.x + 4, controls.y + 2, 99, 17), side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ", 11, legible,
-                TextAnchor.MiddleCenter, true);
-            for (int j = 0; j < 2; j++)
-            {
-                var r = new Rect(controls.x + 4 + j * 50, controls.y + 20, 49, 23);
-                int index = side * 2 + j;
-                if (Button(r, j == 0 ? "Центр" : "Фланг", index == visible ? dark : Ink,
-                            index == visible ? legible : Muted, editing && !DraggingCard))
-                {
-                    shownLanes[side] = index;
-                    lane = index;
-                    selected = -1;
-                }
-            }
+            var team = side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ";
+            Label(new Rect(controls.x + 4, controls.y + 2, 150, 17), $"{team}  ·  ДОРОЖКА {i + 1}/{entries.Count}",
+                10, legible, TextAnchor.MiddleCenter, true);
+            bool enabled = editing && !DraggingCard;
+            if (Button(new Rect(controls.x + 4, controls.y + 20, 33, 23), "‹", dark,
+                i > 0 ? legible : Muted, enabled && i > 0))
+                SelectLane(side, entries[i - 1]);
+            if (Button(new Rect(controls.x + 41, controls.y + 20, 33, 23), "›", dark,
+                i < entries.Count - 1 ? legible : Muted, enabled && i < entries.Count - 1))
+                SelectLane(side, entries[i + 1]);
+            if (Button(new Rect(controls.x + 78, controls.y + 20, 76, 23), "+ Линия", dark, legible, enabled))
+                AddLane(side);
+        }
+
+        private bool VerifyAdditionalLanes()
+        {
+            int first = shownLanes[0];
+            int second = AddLane(0);
+            bool placedSecond = InsertAt(second, 0, new Card(CardKind.CreateCube));
+            int third = AddLane(0);
+            bool placedThird = InsertAt(third, 0, new Card(CardKind.CreateCube));
+            SelectLane(0, first);
+            // The first lane remains editable and all three are in the same initial physical frame.
+            var bodies = shadow.Frames[0];
+            return placedSecond && placedThird && sideLanes[0].Count == 3 && sideLanes[1].Count == 1 &&
+                System.Linq.Enumerable.Count(bodies, b => b.Id >= 0 && SpellModel.IsLeftObject(b.Id)) == 3;
         }
 
         private void HandleTablePointer(Event e, bool editing)

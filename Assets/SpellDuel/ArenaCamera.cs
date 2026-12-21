@@ -127,7 +127,7 @@ namespace SpellDuel
             if (guiPoint.y >= height - 157 || CameraControlsRect(left, wide).Contains(guiPoint) ||
                 FlatToggleRect(left, wide).Contains(guiPoint) || OverFlatPanel(guiPoint)) return false;
             for (int side = 0; side < 2; side++)
-                if (SideControls(left + side * 115, height, side).Contains(guiPoint)) return false;
+                if (SideControls(left, height, side).Contains(guiPoint)) return false;
             return !TryTablePoint(point, out Vector3 world) || TableRowOf(world) < 0;
         }
 

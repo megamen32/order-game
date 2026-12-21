@@ -6,7 +6,9 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype : MonoBehaviour
     {
-        private readonly List<Card>[] cards = { new(), new(), new(), new() };
+        private readonly List<List<Card>> cards = new() { new(), new() };
+        private readonly List<int>[] sideLanes = { new() { 0 }, new() { 1 } };
+        private readonly List<int> laneSides = new() { 0, 1 };
         private readonly Dictionary<int, GameObject> cubes = new();
         private readonly Dictionary<int, (BodyShape Shape, int Axes, int Signs)> drawnShapes = new();
         private readonly Dictionary<(int Axes, int Signs), Mesh> sections = new();
@@ -57,17 +59,38 @@ namespace SpellDuel
             BuildArenaArt();
             if (Application.isPlaying) PrepareHud(cam);
 
-            cards[2].Add(new Card(CardKind.CreateCube));
-            cards[2].Add(new Card(CardKind.Push, Modifier.AimAtVial));
+            cards[1].Add(new Card(CardKind.CreateCube));
+            cards[1].Add(new Card(CardKind.Push, Modifier.AimAtVial));
             Refresh();
             return cam;
         }
 
-        private Lane[] Lanes() => new[]
+        private Lane[] Lanes()
         {
-            new Lane(-1, 0, cards[0]), new Lane(-1, 1, cards[1]),
-            new Lane(1, 0, cards[2]), new Lane(1, 1, cards[3])
-        };
+            var output = new Lane[cards.Count];
+            int i = 0;
+            for (int side = 0; side < sideLanes.Length; side++)
+                for (int slot = 0; slot < sideLanes[side].Count; slot++)
+                    output[i++] = new Lane(side == 0 ? -1 : 1, slot, cards[sideLanes[side][slot]]);
+            return output;
+        }
+
+        private int AddLane(int side)
+        {
+            int index = cards.Count;
+            cards.Add(new List<Card>());
+            laneSides.Add(side);
+            sideLanes[side].Add(index);
+            SelectLane(side, index);
+            return index;
+        }
+
+        private void SelectLane(int side, int index)
+        {
+            shownLanes[side] = index;
+            lane = index;
+            selected = -1;
+        }
 
         private void Refresh()
         {

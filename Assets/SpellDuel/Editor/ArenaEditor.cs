@@ -92,6 +92,20 @@ namespace SpellDuel
                 Require(peakAngle > 35 && QuaternionAngle(standing.Frames[24][2].Rotation) < 3,
                     "Spin must visibly change the pose of a body, while the control barely rotates.");
             }
+            var manyLanes = new Lane[9];
+            for (int i = 0; i < manyLanes.Length; i++)
+                manyLanes[i] = new Lane(-1, i, new[] { create });
+            var fleet = match.Evaluate(manyLanes).Frames[0];
+            var ids = new System.Collections.Generic.HashSet<int>();
+            var positions = new System.Collections.Generic.HashSet<Unity.Mathematics.float3>();
+            for (int i = 0; i < fleet.Count; i++)
+                if (fleet[i].Id >= 0)
+                {
+                    ids.Add(fleet[i].Id);
+                    positions.Add(fleet[i].Position);
+                }
+            Require(ids.Count == 9 && positions.Count == 9,
+                "Nine spells from the same player must create nine distinct bodies, without colliding spawn IDs.");
             var geometry = match.Evaluate(new[]
             {
                 new Lane(-1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), split }),

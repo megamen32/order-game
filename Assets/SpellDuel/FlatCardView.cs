@@ -99,9 +99,13 @@ namespace SpellDuel
             {
                 Rect strip = FlatRowRect(width, side);
                 Color tint = side == 0 ? new Color(.58f,.78f,.84f) : new Color(.93f,.68f,.36f);
-                Label(new Rect(panel.x + 4, strip.y + 19, 74, 30), side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ",
+                Label(new Rect(panel.x + 4, strip.y + 14, 74, 30), side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ",
                     11, tint, TextAnchor.MiddleCenter, true);
                 int target = shownLanes[side];
+                int index = sideLanes[side].IndexOf(target) + 1;
+                Label(new Rect(panel.x + 4, strip.y + 36, 74, 20), $"{index}/{sideLanes[side].Count}",
+                    10, Parchment, TextAnchor.MiddleCenter);
+
                 int count = cards[target].Count;
                 if (count == 0)
                     Label(strip, "Перетащи сюда карту", 13, Parchment, TextAnchor.MiddleCenter);

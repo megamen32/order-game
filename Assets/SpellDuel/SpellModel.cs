@@ -102,10 +102,20 @@ namespace SpellDuel
                 return result;
             };
 
+        // A lane's placement is stable as more lanes are added. Fill the nearest columns,
+        // then use higher rows rather than spawning many bodies at exactly the same point.
+        private static float3 SpawnPoint(SpellContext context)
+        {
+            int column = context.Slot / 4 % 5;
+            float x = column switch { 0 => 1.65f, 1 => 2.8f, 2 => 5.2f, 3 => 6.35f, _ => 7.30f };
+            float z = (context.Slot % 4) switch { 0 => 0f, 1 => 1.5f, 2 => -1.5f, _ => 2.85f };
+            return new float3(context.Side * x, .42f + context.Slot / 20 * .94f, z);
+        }
+
         private static SpellRule Create(BodyShape shape) => (context, current) =>
             current.Count != 0 ? current : new[]
             {
-                new BodyState(context.ObjectId, new float3(context.Side * 1.65f, .42f, context.Slot * 1.5f),
+                new BodyState(context.ObjectId, SpawnPoint(context),
                     float3.zero, quaternion.identity, shape: shape)
             };
 
