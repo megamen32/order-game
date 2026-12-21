@@ -124,8 +124,13 @@ namespace SpellDuel
             float width = Screen.width / scale, height = Screen.height / scale;
             float left = (width - Mathf.Min(1150, width - 52)) * .5f;
             float wide = width - 2 * left;
-            return guiPoint.y < height - PanelHeight - 16 &&
-                   !CameraControlsRect(left, wide).Contains(guiPoint);
+            if (guiPoint.y >= height - 157 || CameraControlsRect(left, wide).Contains(guiPoint)) return false;
+            for (int side = 0; side < laneStrips.Length; side++)
+            {
+                Rect strip = ChainStrip(width, height, side);
+                if (strip.Contains(guiPoint) || ChainControlRect(strip).Contains(guiPoint)) return false;
+            }
+            return true;
         }
 
         private void Orbit(Vector2 pixels)

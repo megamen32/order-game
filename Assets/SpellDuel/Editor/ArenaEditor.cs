@@ -46,6 +46,7 @@ namespace SpellDuel
             });
             var attack = match.Evaluate(new[] { attacking });
             Require(attack.BrokenVials == 1, "Right-side cube must break the exposed left vial.");
+            VerifyManaResponse(attack);
             var shielded = shieldFixture.Evaluate(new[] { defending, attacking });
             Require(shielded.BrokenVials == 0, "A heavy cube in the path must prevent the same break.");
             var reverse = match.Evaluate(new[] { new Lane(1, 0, new[] { push, create }) });
@@ -104,6 +105,28 @@ namespace SpellDuel
                 "Quarter-sphere shapes must be realized by the Unity solver and keep both cuts in the trace.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
+        }
+
+        private static void VerifyManaResponse(RoundTrace attack)
+        {
+            // Trace bodies are sorted by ID. Test the exposed left vial in the existing fixture.
+            int vial = attack.Frames[0][0].Id == SpellModel.VialId(-1) ? 0 : 1;
+            int hit = 0;
+            var impulse = Vector2.zero;
+            for (int i = 1; i < attack.Frames.Count; i++)
+            {
+                var d = attack.Frames[i][vial].Velocity - attack.Frames[i - 1][vial].Velocity;
+                var lateral = new Vector2(d.x, d.z);
+                if (lateral.sqrMagnitude > impulse.sqrMagnitude)
+                {
+                    impulse = lateral;
+                    hit = i;
+                }
+            }
+            var tilt = DuelPrototype.ManaTilt(attack, hit, vial, Quaternion.identity);
+            Require(hit > 0 && tilt.magnitude > .16f && Vector2.Dot(tilt, impulse) < 0,
+                "The visual mana surface must tilt visibly against a lateral impact.");
+            Debug.Log($"ORDER_MANA_IMPACT_OK tick={hit}, tilt={tilt.magnitude:F2}");
         }
 
         private static float QuaternionAngle(Unity.Mathematics.quaternion q)

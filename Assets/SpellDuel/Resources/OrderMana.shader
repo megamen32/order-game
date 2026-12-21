@@ -27,7 +27,7 @@ Shader "Order/URP Mana Surface"
             Varyings Vert(Attributes v)
             {
                 Varyings o;
-                v.positionOS.y += dot(v.positionOS.xz, _Tilt.xy) * 13.0;
+                v.positionOS.y += dot(v.positionOS.xz, _Tilt.xy) * 20.0;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
                 o.planar = v.positionOS.xz;
                 return o;

@@ -154,20 +154,25 @@ namespace SpellDuel
             return mesh;
         }
 
-        private static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
+        // A visual-only response to the same recorded motion used by the replay.
+        internal static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
         {
-            var impulse = Vector3.zero;
-            for (int lag = 0; lag < Mathf.Min(frame, 42); lag++)
+            var surge = Vector3.zero;
+            for (int lag = 0; lag < Mathf.Min(frame, 72); lag++)
             {
-                var v0 = trace.Frames[frame - lag - 1][body].Velocity;
-                var v1 = trace.Frames[frame - lag][body].Velocity;
-                var weight = Mathf.Cos(lag * .24f) * Mathf.Exp(-lag * .065f);
-                impulse += Point(v1 - v0) * weight;
+                var current = trace.Frames[frame - lag][body].Velocity;
+                var previous = trace.Frames[frame - lag - 1][body].Velocity;
+                var delta = Point(current - previous);
+                delta.y = 0; // Gravity alone does not send the surface sideways.
+                float seconds = lag / (float)ArenaSimulation.TickRate;
+                float response = Mathf.Cos(seconds * 19f) * Mathf.Exp(-seconds * 8f) *
+                    (1f - .35f * Mathf.Exp(-seconds * 75f));
+                surge -= delta * response;
             }
             var inverse = Quaternion.Inverse(rotation);
+            var tilt = inverse * surge * .28f;
             var up = inverse * Vector3.up;
-            var slope = inverse * impulse * .085f - up * .55f;
-            return Vector2.ClampMagnitude(new Vector2(slope.x, slope.z), .7f);
+            return Vector2.ClampMagnitude(new Vector2(tilt.x - up.x * .58f, tilt.z - up.z * .58f), .86f);
         }
 
         private static Quaternion QuaternionOf(quaternion q) =>
