@@ -12,7 +12,8 @@ namespace SpellDuel
         private Mesh cardQuad;
         private UnityEngine.Material tableCardMaterial;
         private MaterialPropertyBlock tableProperties;
-        private GameObject worldInsertion;
+        private GameObject worldInsertion, worldNewCard;
+        private readonly GameObject[] newRowGuides = new GameObject[4];
         private readonly List<GameObject> cardRails = new();
 
         private void PrepareTableCards()
@@ -37,6 +38,17 @@ namespace SpellDuel
             worldInsertion = Ornament("Left or right of card", new Unity.Mathematics.float3(0),
                 new Unity.Mathematics.float3(.028f,.018f,.89f), Brass, .16f);
             worldInsertion.SetActive(false);
+            worldNewCard = new GameObject("Preview of a new row");
+            worldNewCard.transform.SetParent(transform);
+            worldNewCard.AddComponent<MeshFilter>().sharedMesh = cardQuad;
+            worldNewCard.AddComponent<MeshRenderer>().sharedMaterial = tableCardMaterial;
+            worldNewCard.SetActive(false);
+            for (int i = 0; i < newRowGuides.Length; i++)
+            {
+                newRowGuides[i] = Ornament("New row guide", new Unity.Mathematics.float3(0),
+                    new Unity.Mathematics.float3(4.5f,.008f,.026f), i < 2 ? InkBlue : InkGold, .12f);
+                newRowGuides[i].SetActive(false);
+            }
         }
 
         private (float Center, float Depth) TableBand(int target)
@@ -44,9 +56,16 @@ namespace SpellDuel
             int side = laneSides[target];
             int i = sideLanes[side].IndexOf(target);
             int count = sideLanes[side].Count;
-            float depth = Mathf.Min(1.13f, 2.00f / count);
+            float depth = Mathf.Min(1.13f, 1.68f / count);
             float groupCenter = side == 0 ? -.67f : 1.46f;
             return (groupCenter + (i - (count - 1) * .5f) * depth, depth);
+        }
+
+        private float WorldNewRowZ(int side, bool before)
+        {
+            var entries = sideLanes[side];
+            var row = TableBand(before ? entries[0] : entries[^1]);
+            return row.Center + (before ? -1 : 1) * (row.Depth * .5f + .115f);
         }
 
         private float TableCardScale(int target, int count) =>
@@ -210,7 +229,10 @@ namespace SpellDuel
                 }
             }
             bool showMarker = false;
-            if (DraggingCard && dragMoved && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
+            bool moving = DraggingCard && dragMoved;
+            bool newRow = FindNewRow(pointer, out var pending) && moving;
+            DrawNewWorldRows(moving, newRow && !pending.Flat, pending);
+            if (moving && !newRow && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
             {
                 int count = cards[destination].Count;
                 float x = 0;
@@ -225,6 +247,30 @@ namespace SpellDuel
                 showMarker = true;
             }
             worldInsertion.SetActive(showMarker);
+        }
+
+        private void DrawNewWorldRows(bool moving, bool preview, NewRowTarget row)
+        {
+            for (int i = 0; i < newRowGuides.Length; i++)
+            {
+                int side = i / 2;
+                bool before = i % 2 == 0;
+                var guide = newRowGuides[i];
+                guide.SetActive(moving);
+                if (!moving) continue;
+                guide.transform.position = new Vector3(0, .012f, WorldNewRowZ(side, before));
+                guide.transform.localScale = new Vector3(4.5f,.008f,
+                    preview && row.Side == side && row.Before == before ? .058f : .022f);
+            }
+            worldNewCard.SetActive(preview);
+            if (!preview) return;
+            int face = Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
+            tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
+            tableProperties.SetColor("_Accent", row.Side == 0 ? InkBlue : InkGold);
+            tableProperties.SetVector("_Badge", Vector4.zero);
+            worldNewCard.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
+            worldNewCard.transform.position = new Vector3(0, TableCardY + .014f, WorldNewRowZ(row.Side, row.Before));
+            worldNewCard.transform.localScale = new Vector3(.38f,1,.50f);
         }
 
         private bool VerifyCompactTableChain()

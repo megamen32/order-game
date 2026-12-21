@@ -180,6 +180,8 @@ namespace SpellDuel
             if (DraggingCard && e.type == EventType.MouseUp && e.button == 0)
             {
                 if (dragCard >= 0) DropCard(dragCard, dragMoved, e.mousePosition, shelf);
+                else if (dragMoved && FindNewRow(e.mousePosition, out var zone))
+                    MovePlacedCard(moveLane, moveIndex, AddLane(zone.Side, zone.Before), 0);
                 else if (dragMoved && FindInsertion(e.mousePosition, out int target, out int at))
                     MovePlacedCard(moveLane, moveIndex, target, at);
                 else if (!dragMoved)
@@ -191,8 +193,6 @@ namespace SpellDuel
                 e.Use();
             }
 
-            DrawLaneControls(0, left, height, editing);
-            DrawLaneControls(1, left, height, editing);
             for (int i = 0; i < Shelf.Length; i++)
             {
                 var rect = ShelfButton(shelf, i);
@@ -212,7 +212,7 @@ namespace SpellDuel
             if (DraggingCard && dragMoved)
             {
                 var ghost = new Rect(e.mousePosition.x + 12, e.mousePosition.y - CardHeight - 9, CardWidth, CardHeight);
-                Card carried = dragCard >= 0 ? new Card(Shelf[dragCard]) : cards[moveLane][moveIndex];
+                Card carried = CarriedCard();
                 DrawSpellCard(ghost, carried, sideColor, 0);
             }
         }
@@ -224,6 +224,8 @@ namespace SpellDuel
             if (!dragged)
                 return ShelfButton(shelf, from).Contains(position) &&
                        InsertAt(lane, selected < 0 ? cards[lane].Count : selected, card);
+            if (FindNewRow(position, out var zone))
+                return InsertAt(AddLane(zone.Side, zone.Before), 0, card);
             if (!FindInsertion(position, out int target, out int index)) return false;
             selected = -1;
             return InsertAt(target, index, card);
@@ -239,39 +241,29 @@ namespace SpellDuel
             return InsertAt(target, at, card);
         }
 
-        private static Rect SideControls(float left, float height, int side) =>
-            new(left + side * 166, height - 220, 158, 47);
-
-        private void DrawLaneControls(int side, float left, float height, bool editing)
-        {
-            var entries = sideLanes[side];
-            var tint = side == 0 ? InkBlue : InkGold;
-            var legible = side == 0 ? new Color(.56f,.76f,.83f) : new Color(.88f,.61f,.31f);
-            var dark = new Color(.16f, .113f, .075f, .95f);
-            var controls = SideControls(left, height, side);
-            Panel(controls, dark, laneSides[lane] == side ? tint : new Color(.37f, .27f, .17f));
-            var team = side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ";
-            Label(new Rect(controls.x + 4, controls.y + 2, 150, 17), $"{team}  ·  {entries.Count}",
-                11, legible, TextAnchor.MiddleCenter, true);
-            if (Button(new Rect(controls.x + 7, controls.y + 20, 144, 23), "+ Добавить ряд", dark,
-                legible, editing && !DraggingCard))
-                AddLane(side);
-        }
+        private Card CarriedCard() => dragCard >= 0 ? new Card(Shelf[dragCard]) : cards[moveLane][moveIndex];
 
         private bool VerifyAdditionalLanes()
         {
             int first = sideLanes[0][0];
-            int second = AddLane(0);
-            bool placedSecond = InsertAt(second, 0, new Card(CardKind.CreateCube));
-            int third = AddLane(0);
-            bool placedThird = InsertAt(third, 0, new Card(CardKind.CreateCube));
+            var prior = shadow;
+            int stable = laneSlots[first];
+            float width = Screen.width / HudScale;
+            Vector2 above = FlatNewRowRect(width, 0, true).center;
+            bool preview = FindNewRow(above, out var hint) && hint.Side == 0 && hint.Before &&
+                           sideLanes[0].Count == 1 && ReferenceEquals(prior, shadow);
+            bool placedSecond = DropCard(0, true, above, shelfBounds);
+            int second = sideLanes[0][0];
+            Vector2 below = TableToHud(new Vector3(0, TableCardY, WorldNewRowZ(0, false)));
+            bool placedThird = DropCard(0, true, below, shelfBounds);
+            int third = sideLanes[0][^1];
             SelectLane(first);
-            // The first lane remains editable and all three are in the same initial physical frame.
             var bodies = shadow.Frames[0];
             int FindDropAt(int target) => FindInsertion(TestTableDrop(target, .2f), out int actual, out _) ? actual : -1;
-            Rect flatFirst = FlatRowRect(Screen.width / HudScale, first);
-            Rect flatThird = FlatRowRect(Screen.width / HudScale, third);
-            return placedSecond && placedThird && sideLanes[0].Count == 3 && sideLanes[1].Count == 1 &&
+            Rect flatFirst = FlatRowRect(width, first);
+            Rect flatThird = FlatRowRect(width, third);
+            return preview && placedSecond && placedThird && laneSlots[first] == stable &&
+                sideLanes[0].Count == 3 && sideLanes[1].Count == 1 && second != first && third != first &&
                 System.Linq.Enumerable.Count(bodies, b => b.Id >= 0 && SpellModel.IsLeftObject(b.Id)) == 3 &&
                 FindDropAt(first) == first && FindDropAt(second) == second && FindDropAt(third) == third &&
                 flatFirst.yMax <= flatThird.yMin && TryFlatInsertion(flatThird.center, out int flatTarget, out _) &&

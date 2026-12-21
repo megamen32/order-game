@@ -9,6 +9,7 @@ namespace SpellDuel
         private readonly List<List<Card>> cards = new() { new(), new() };
         private readonly List<int>[] sideLanes = { new() { 0 }, new() { 1 } };
         private readonly List<int> laneSides = new() { 0, 1 };
+        private readonly List<int> laneSlots = new() { 0, 0 };
         private readonly Dictionary<int, GameObject> cubes = new();
         private readonly Dictionary<int, (BodyShape Shape, int Axes, int Signs)> drawnShapes = new();
         private readonly Dictionary<(int Axes, int Signs), Mesh> sections = new();
@@ -71,16 +72,21 @@ namespace SpellDuel
             int i = 0;
             for (int side = 0; side < sideLanes.Length; side++)
                 for (int slot = 0; slot < sideLanes[side].Count; slot++)
-                    output[i++] = new Lane(side == 0 ? -1 : 1, slot, cards[sideLanes[side][slot]]);
+                    {
+                    int laneId = sideLanes[side][slot];
+                    output[i++] = new Lane(side == 0 ? -1 : 1, laneSlots[laneId], cards[laneId]);
+                }
             return output;
         }
 
-        private int AddLane(int side)
+        private int AddLane(int side, bool before = false)
         {
             int index = cards.Count;
             cards.Add(new List<Card>());
             laneSides.Add(side);
-            sideLanes[side].Add(index);
+            // Presentation order is independent of the stable physical spawn slot.
+            laneSlots.Add(sideLanes[side].Count);
+            sideLanes[side].Insert(before ? 0 : sideLanes[side].Count, index);
             SelectLane(index);
             return index;
         }
