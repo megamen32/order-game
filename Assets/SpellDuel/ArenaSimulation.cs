@@ -7,9 +7,15 @@ namespace SpellDuel
 {
     internal sealed class RoundTrace
     {
-        public readonly Cube[][] Frames;
+        public readonly IReadOnlyList<IReadOnlyList<Cube>> Frames;
         public readonly int BrokenVials; // bit 0 = left, bit 1 = right
-        public RoundTrace(Cube[][] frames, int brokenVials) { Frames = frames; BrokenVials = brokenVials; }
+        public RoundTrace(Cube[][] frames, int brokenVials)
+        {
+            var views = new IReadOnlyList<Cube>[frames.Length];
+            for (int i = 0; i < frames.Length; i++) views[i] = System.Array.AsReadOnly(frames[i]);
+            Frames = System.Array.AsReadOnly(views);
+            BrokenVials = brokenVials;
+        }
     }
 
     internal static class ArenaSimulation

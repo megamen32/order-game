@@ -88,8 +88,8 @@ namespace SpellDuel
         private void Update()
         {
             if (cast == null) return;
-            int frame = Mathf.Min(cast.Frames.Length - 1, (int)((Time.unscaledTime - castStart) * ArenaSimulation.TickRate));
-            reveal = frame == cast.Frames.Length - 1;
+            int frame = Mathf.Min(cast.Frames.Count - 1, (int)((Time.unscaledTime - castStart) * ArenaSimulation.TickRate));
+            reveal = frame == cast.Frames.Count - 1;
             RenderFrame(cast.Frames[frame], reveal ? cast.BrokenVials : 0);
         }
 
@@ -97,8 +97,8 @@ namespace SpellDuel
         {
             foreach (var t in trails) Destroy(t);
             trails.Clear();
-            if (trace.Frames.Length < 2) return;
-            for (int i = 0; i < trace.Frames[0].Length; i++)
+            if (trace.Frames.Count < 2) return;
+            for (int i = 0; i < trace.Frames[0].Count; i++)
             {
                 var obj = new GameObject("Shadow trajectory");
                 obj.transform.SetParent(transform);
@@ -111,7 +111,7 @@ namespace SpellDuel
                 line.endColor = new Color(color.r, color.g, color.b, .12f);
                 line.startWidth = .045f;
                 line.endWidth = .016f;
-                int count = trace.Frames.Length;
+                int count = trace.Frames.Count;
                 line.positionCount = count;
                 for (int sample = 0; sample < count; sample++)
                     line.SetPosition(sample, Point(trace.Frames[sample][i].Position));
@@ -127,7 +127,7 @@ namespace SpellDuel
             return trail;
         }
 
-        private void RenderFrame(Cube[] frame, int broken)
+        private void RenderFrame(IReadOnlyList<Cube> frame, int broken)
         {
             foreach (var model in cubes.Values) model.SetActive(false);
             foreach (var body in frame)

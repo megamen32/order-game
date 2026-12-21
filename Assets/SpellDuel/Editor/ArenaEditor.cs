@@ -46,10 +46,10 @@ namespace SpellDuel
             var aimedFlank = match.Evaluate(new[] { new Lane(1, 1, new[] { create, aimed }) });
             Require(aimedFlank.BrokenVials == 1, "The modifier must steer the flank shot into the other vial.");
             var repeated = match.Evaluate(new[] { attacking, defending });
-            Require(shielded.Frames.Length == repeated.Frames.Length && shielded.BrokenVials == repeated.BrokenVials,
+            Require(shielded.Frames.Count == repeated.Frames.Count && shielded.BrokenVials == repeated.BrokenVials,
                 "Same complete input must replay the same result.");
-            for (int i = 0; i < repeated.Frames.Length; i++)
-            for (int j = 0; j < repeated.Frames[i].Length; j++)
+            for (int i = 0; i < repeated.Frames.Count; i++)
+            for (int j = 0; j < repeated.Frames[i].Count; j++)
             {
                 var a = shielded.Frames[i][j];
                 var b = repeated.Frames[i][j];
@@ -57,7 +57,7 @@ namespace SpellDuel
                     a.Velocity.Equals(b.Velocity) && a.AngularVelocity.Equals(b.AngularVelocity),
                     "The replay diverged at frame " + i);
             }
-            Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Length == 0,
+            Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Count == 0,
                 "A deleted lane must not leave the old spell in the ECS world.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
