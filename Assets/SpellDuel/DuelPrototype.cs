@@ -29,10 +29,14 @@ namespace SpellDuel
                 new GameObject("Spell Duel").AddComponent<DuelPrototype>();
         }
 
-        private void Awake()
+        private void Awake() => InitializeArena();
+
+        internal Camera InitializeArena()
         {
+            if (match != null) return GetComponentInChildren<Camera>();
             match = new DuelEcs(StartSnapshot());
             var cam = new GameObject("Arena Camera").AddComponent<Camera>();
+            cam.transform.SetParent(transform);
             cam.transform.position = new Vector3(0, 10.1f, -11.2f);
             cam.transform.LookAt(new Vector3(0, 0, .35f));
             cam.orthographic = true;
@@ -40,6 +44,7 @@ namespace SpellDuel
             cam.backgroundColor = new Color(.035f, .06f, .11f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             var sun = new GameObject("Key light").AddComponent<Light>();
+            sun.transform.SetParent(transform);
             sun.type = LightType.Directional;
             sun.intensity = 1.4f;
             sun.transform.rotation = Quaternion.Euler(49, -32, 0);
@@ -76,6 +81,7 @@ namespace SpellDuel
             cards[2].Add(new Card(CardKind.CreateCube));
             cards[2].Add(new Card(CardKind.Push));
             Refresh();
+            return cam;
         }
 
         private Lane[] Lanes() => new[]
@@ -111,7 +117,7 @@ namespace SpellDuel
 
         private void BuildTrails(RoundTrace trace)
         {
-            foreach (var t in trails) Destroy(t);
+            foreach (var t in trails) Release(t);
             trails.Clear();
             if (trace.Frames.Count < 2) return;
             for (int i = 0; i < trace.Frames[0].Count; i++)
@@ -199,7 +205,11 @@ namespace SpellDuel
             model.transform.SetParent(transform);
             model.transform.position = Point(xyz);
             var collider = model.GetComponent<UnityEngine.Collider>();
-            if (collider != null) { collider.enabled = false; Destroy(collider); }
+            if (collider != null)
+            {
+                collider.enabled = false;
+                Release(collider);
+            }
             var scale = Point(dimension);
             if (shape == PrimitiveType.Cylinder) scale.y *= .5f;
             model.transform.localScale = scale;
@@ -214,7 +224,13 @@ namespace SpellDuel
         private void OnDestroy()
         {
             match?.Dispose();
-            foreach (var m in materials) Destroy(m);
+            foreach (var m in materials) Release(m);
+        }
+
+        private static void Release(UnityEngine.Object value)
+        {
+            if (Application.isPlaying) Destroy(value);
+            else DestroyImmediate(value);
         }
 
         private void OnGUI()
