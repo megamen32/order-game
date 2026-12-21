@@ -6,16 +6,21 @@ namespace SpellDuel
     {
         private bool showFlatCards = true;
 
-        private static Rect FlatPanelRect(float width)
+        private float FlatStride => Mathf.Min(79f, 201f / cards.Count);
+
+        private Rect FlatPanelRect(float width)
         {
-            float panelWidth = Mathf.Min(width - 510, 650f);
-            return new Rect((width - panelWidth) * .5f, 19, panelWidth, 168);
+            float panelWidth = Mathf.Min(width - 490, 663f);
+            return new Rect((width - panelWidth) * .5f, 19, panelWidth, 20 + cards.Count * FlatStride);
         }
 
-        private static Rect FlatRowRect(float width, int side)
+        private Rect FlatRowRect(float width, int target)
         {
             Rect p = FlatPanelRect(width);
-            return new Rect(p.x + 82, p.y + 7 + side * 79, p.width - 92, 75);
+            int side = laneSides[target];
+            int index = sideLanes[side].IndexOf(target) + (side == 0 ? 0 : sideLanes[0].Count);
+            return new Rect(p.x + 85, p.y + 5 + index * FlatStride + (side == 0 ? 0 : 10),
+                p.width - 95, Mathf.Max(1, FlatStride - 4));
         }
 
         private static Rect FlatToggleRect(float left, float wide) => new(left + wide - 221, 123, 221, 30);
@@ -24,36 +29,35 @@ namespace SpellDuel
         {
             float naturalWidth = 58, stride = naturalWidth + 6;
             float total = Mathf.Max(1, count) * stride - 6;
-            float scale = Mathf.Min(1, (row.width - 8) / total);
+            float scale = Mathf.Min(1, (row.width - 8) / total, Mathf.Max(.01f, row.height - 2) / 72);
             return new Rect(row.center.x - total * scale * .5f + index * stride * scale,
                 row.center.y - 36 * scale, naturalWidth * scale, 72 * scale);
         }
 
-        private bool TryFlatRow(Vector2 position, out int side, out Rect row)
+        private bool TryFlatRow(Vector2 position, out int target, out Rect row)
         {
             if (showFlatCards)
             {
                 float width = Screen.width / HudScale;
-                for (int i = 0; i < 2; i++)
+                for (int i = 0; i < cards.Count; i++)
                 {
                     row = FlatRowRect(width, i);
                     if (row.Contains(position))
                     {
-                        side = i;
+                        target = i;
                         return true;
                     }
                 }
             }
-            side = -1;
+            target = -1;
             row = default;
             return false;
         }
 
         private bool TryFlatInsertion(Vector2 point, out int target, out int at)
         {
-            if (TryFlatRow(point, out int side, out Rect row))
+            if (TryFlatRow(point, out target, out Rect row))
             {
-                target = shownLanes[side];
                 int count = cards[target].Count;
                 Rect first = FlatCardRect(row, count, 0);
                 float stride = first.width * (64f / 58f);
@@ -66,9 +70,8 @@ namespace SpellDuel
 
         private bool TryFlatCard(Vector2 point, out int target, out int at)
         {
-            if (TryFlatRow(point, out int side, out Rect row))
+            if (TryFlatRow(point, out target, out Rect row))
             {
-                target = shownLanes[side];
                 int count = cards[target].Count;
                 for (int i = 0; i < count; i++)
                     if (FlatCardRect(row, count, i).Contains(point))
@@ -95,17 +98,18 @@ namespace SpellDuel
 
             Rect panel = FlatPanelRect(width);
             Panel(panel, wood, border);
-            for (int side = 0; side < 2; side++)
+            for (int target = 0; target < cards.Count; target++)
             {
-                Rect strip = FlatRowRect(width, side);
+                int side = laneSides[target];
+                Rect strip = FlatRowRect(width, target);
                 Color tint = side == 0 ? new Color(.58f,.78f,.84f) : new Color(.93f,.68f,.36f);
-                Label(new Rect(panel.x + 4, strip.y + 14, 74, 30), side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ",
-                    11, tint, TextAnchor.MiddleCenter, true);
-                int target = shownLanes[side];
                 int index = sideLanes[side].IndexOf(target) + 1;
-                Label(new Rect(panel.x + 4, strip.y + 36, 74, 20), $"{index}/{sideLanes[side].Count}",
-                    10, Parchment, TextAnchor.MiddleCenter);
-
+                var rowArea = new Rect(panel.x + 4, strip.y, panel.width - 8, strip.height);
+                Panel(rowArea, side == 0 ? new Color(.12f,.18f,.19f) : new Color(.21f,.134f,.076f),
+                    target == lane ? tint * .74f : border * .71f);
+                Label(new Rect(panel.x + 4, strip.y, 74, strip.height),
+                    $"{(side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ")} {index}",
+                    10, tint, TextAnchor.MiddleCenter, true);
                 int count = cards[target].Count;
                 if (count == 0)
                     Label(strip, "Перетащи сюда карту", 13, Parchment, TextAnchor.MiddleCenter);
@@ -146,8 +150,8 @@ namespace SpellDuel
 
         private bool VerifyFlatCardView()
         {
-            int target = shownLanes[0], count = cards[target].Count;
-            Rect row = FlatRowRect(Screen.width / HudScale, 0);
+            int target = sideLanes[0][0], count = cards[target].Count;
+            Rect row = FlatRowRect(Screen.width / HudScale, target);
             var third = FlatCardRect(row,count,2).center;
             bool sharedCard = FindTableCard(third, out int selectedTarget, out int selectedIndex) &&
                               selectedTarget == target && selectedIndex == 2 &&

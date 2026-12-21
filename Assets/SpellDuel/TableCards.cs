@@ -5,15 +5,15 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        private const float TableCardY = .026f, RowDepth = 1.10f, TableRowHalfWidth = 2.70f;
+        private const float TableCardY = .026f, TableRowHalfWidth = 2.70f;
         private const float WorldCardWidth = .68f, WorldCardDepth = .91f, WorldCardGap = .055f;
         private static readonly Color InkBlue = new(.28f,.48f,.57f), InkGold = new(.62f,.35f,.13f);
-        private readonly List<GameObject>[] tableCardViews = { new(), new() };
+        private readonly List<List<GameObject>> tableCardViews = new();
         private Mesh cardQuad;
         private UnityEngine.Material tableCardMaterial;
         private MaterialPropertyBlock tableProperties;
         private GameObject worldInsertion;
-        private readonly GameObject[] emptyCardZones = new GameObject[2];
+        private readonly List<GameObject> cardRails = new();
 
         private void PrepareTableCards()
         {
@@ -37,47 +37,43 @@ namespace SpellDuel
             worldInsertion = Ornament("Left or right of card", new Unity.Mathematics.float3(0),
                 new Unity.Mathematics.float3(.028f,.018f,.89f), Brass, .16f);
             worldInsertion.SetActive(false);
-            for (int side = 0; side < emptyCardZones.Length; side++)
-            {
-                var outline = new GameObject("Empty card placement outline");
-                outline.transform.SetParent(transform);
-                outline.transform.position = new Vector3(0, TableCardY, RowZ(side));
-                for (int sign = -1; sign <= 1; sign += 2)
-                {
-                    var color = side == 0 ? InkBlue : InkGold;
-                    var cross = Ornament("Placement guide", new Unity.Mathematics.float3(0, TableCardY,
-                        RowZ(side) + sign * .38f), new Unity.Mathematics.float3(.54f,.006f,.012f), color, .1f);
-                    var length = Ornament("Placement guide", new Unity.Mathematics.float3(sign * .27f,
-                        TableCardY, RowZ(side)), new Unity.Mathematics.float3(.012f,.006f,.76f), color, .1f);
-                    cross.transform.SetParent(outline.transform);
-                    length.transform.SetParent(outline.transform);
-                }
-                emptyCardZones[side] = outline;
-            }
         }
 
-        private static float RowZ(int side) => side == 0 ? -.66f : .89f;
+        private (float Center, float Depth) TableBand(int target)
+        {
+            int side = laneSides[target];
+            int i = sideLanes[side].IndexOf(target);
+            int count = sideLanes[side].Count;
+            float depth = Mathf.Min(1.13f, 2.00f / count);
+            float groupCenter = side == 0 ? -.67f : 1.46f;
+            return (groupCenter + (i - (count - 1) * .5f) * depth, depth);
+        }
 
-        private static float TableCardScale(int count) => Mathf.Min(1f, (2 * TableRowHalfWidth - .10f) /
-            (Mathf.Max(1, count) * (WorldCardWidth + WorldCardGap) - WorldCardGap));
+        private float TableCardScale(int target, int count) =>
+            Mathf.Min(1f, (2 * TableRowHalfWidth - .10f) /
+                (Mathf.Max(1, count) * (WorldCardWidth + WorldCardGap) - WorldCardGap),
+                (TableBand(target).Depth - Mathf.Min(.095f, TableBand(target).Depth * .18f)) / WorldCardDepth);
 
-        private static Vector3 CardOnTable(int side, int count, int index) => new(
-            (index - (count - 1) * .5f) * (WorldCardWidth + WorldCardGap) * TableCardScale(count),
-            TableCardY, RowZ(side));
+        private Vector3 CardOnTable(int target, int count, int index) => new(
+            (index - (count - 1) * .5f) * (WorldCardWidth + WorldCardGap) * TableCardScale(target, count),
+            TableCardY, TableBand(target).Center);
 
-        private static int TableInsertion(int side, int count, float x)
+        private int TableInsertion(int target, int count, float x)
         {
             if (count == 0) return 0;
-            float first = CardOnTable(side, count, 0).x;
-            float stride = (WorldCardWidth + WorldCardGap) * TableCardScale(count);
+            float first = CardOnTable(target, count, 0).x;
+            float stride = (WorldCardWidth + WorldCardGap) * TableCardScale(target, count);
             return Mathf.Clamp(Mathf.FloorToInt((x - first) / stride) + 1, 0, count);
         }
 
-        private static int TableRowOf(Vector3 point)
+        private int TableRowOf(Vector3 point)
         {
             if (Mathf.Abs(point.x) > TableRowHalfWidth) return -1;
-            for (int side = 0; side < 2; side++)
-                if (Mathf.Abs(point.z - RowZ(side)) < RowDepth * .5f) return side;
+            for (int target = 0; target < cards.Count; target++)
+            {
+                var band = TableBand(target);
+                if (Mathf.Abs(point.z - band.Center) < band.Depth * .5f) return target;
+            }
             return -1;
         }
 
@@ -101,7 +97,7 @@ namespace SpellDuel
             return new Vector2(screen.x, Screen.height - screen.y) / HudScale;
         }
 
-        private Vector2 TestTableDrop(int side, float x) => TableToHud(new Vector3(x, TableCardY, RowZ(side)));
+        private Vector2 TestTableDrop(int target, float x) => TableToHud(new Vector3(x, TableCardY, TableBand(target).Center));
 
         private bool FindInsertion(Vector2 point, out int target, out int index)
         {
@@ -109,11 +105,10 @@ namespace SpellDuel
             if (OverFlatPanel(point)) return false;
             if (TryTablePoint(HudToScreen(point), out Vector3 position))
             {
-                int side = TableRowOf(position);
-                if (side >= 0)
+                target = TableRowOf(position);
+                if (target >= 0)
                 {
-                    target = shownLanes[side];
-                    index = TableInsertion(side, cards[target].Count, position.x);
+                    index = TableInsertion(target, cards[target].Count, position.x);
                     return true;
                 }
             }
@@ -127,14 +122,13 @@ namespace SpellDuel
             if (OverFlatPanel(point)) return false;
             target = index = -1;
             if (!TryTablePoint(HudToScreen(point), out var world)) return false;
-            int side = TableRowOf(world);
-            if (side < 0) return false;
-            target = shownLanes[side];
+            target = TableRowOf(world);
+            if (target < 0) return false;
             int count = cards[target].Count;
-            float scale = TableCardScale(count);
+            float scale = TableCardScale(target, count);
             for (int i = 0; i < count; i++)
             {
-                var center = CardOnTable(side, count, i);
+                var center = CardOnTable(target, count, i);
                 if (Mathf.Abs(world.x - center.x) <= WorldCardWidth * scale * .5f &&
                     Mathf.Abs(world.z - center.z) <= WorldCardDepth * scale * .5f)
                 {
@@ -147,12 +141,24 @@ namespace SpellDuel
 
         private void RenderTableCards(Vector2 pointer)
         {
-            for (int side = 0; side < 2; side++)
+            while (tableCardViews.Count < cards.Count)
             {
-                var list = tableCardViews[side];
-                int visible = shownLanes[side];
-                int count = cards[visible].Count;
-                float scale = TableCardScale(count);
+                int id = tableCardViews.Count;
+                tableCardViews.Add(new List<GameObject>());
+                var rail = Ornament("Inlaid spell row", new Unity.Mathematics.float3(0),
+                    new Unity.Mathematics.float3(1), laneSides[id] == 0 ? InkBlue : InkGold, .12f);
+                cardRails.Add(rail);
+            }
+            for (int target = 0; target < cards.Count; target++)
+            {
+                int side = laneSides[target];
+                var list = tableCardViews[target];
+                var band = TableBand(target);
+                int count = cards[target].Count;
+                float scale = TableCardScale(target, count);
+                var rail = cardRails[target].transform;
+                rail.position = new Vector3(0, .008f, band.Center - band.Depth * .46f);
+                rail.localScale = new Vector3(TableRowHalfWidth * 1.8f, .008f, target == lane ? .025f : .012f);
                 while (list.Count < count)
                 {
                     var card = new GameObject("Parchment spell card");
@@ -169,18 +175,17 @@ namespace SpellDuel
                     list.Add(card);
                 }
 
-                emptyCardZones[side].SetActive(count == 0);
                 for (int i = 0; i < list.Count; i++)
                 {
                     var card = list[i];
                     card.SetActive(i < count);
                     if (i >= count) continue;
-                    bool chosen = visible == lane && i == selected;
-                    var pose = CardOnTable(side, count, i);
+                    bool chosen = target == lane && i == selected;
+                    var pose = CardOnTable(target, count, i);
                     if (chosen) pose.y += .014f;
                     card.transform.SetPositionAndRotation(pose, Quaternion.identity);
                     card.transform.localScale = new Vector3(WorldCardWidth * scale, 1, WorldCardDepth * scale);
-                    Card value = cards[visible][i];
+                    Card value = cards[target][i];
                     int face = Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
                     tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
                     tableProperties.SetColor("_Accent", chosen ? Brass : side == 0 ? InkBlue : InkGold);
@@ -205,18 +210,18 @@ namespace SpellDuel
                 }
             }
             bool showMarker = false;
-            if (DraggingCard && dragMoved && !OverFlatPanel(pointer) && FindInsertion(pointer, out int target, out int at))
+            if (DraggingCard && dragMoved && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
             {
-                int side = target == shownLanes[0] ? 0 : 1;
-                int count = cards[target].Count;
+                int count = cards[destination].Count;
                 float x = 0;
                 if (count > 0)
                 {
-                    float scale = TableCardScale(count);
-                    var nearest = CardOnTable(side, count, Mathf.Min(count - 1, at));
+                    float scale = TableCardScale(destination, count);
+                    var nearest = CardOnTable(destination, count, Mathf.Min(count - 1, at));
                     x = nearest.x + (at == count ? 1 : -1) * (WorldCardWidth + WorldCardGap) * scale * .5f;
                 }
-                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, RowZ(side));
+                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, TableBand(destination).Center);
+                worldInsertion.transform.localScale = new Vector3(.028f,.018f,TableBand(destination).Depth * .86f);
                 showMarker = true;
             }
             worldInsertion.SetActive(showMarker);
@@ -226,7 +231,7 @@ namespace SpellDuel
         {
             const int count = 18;
             Vector3 first = CardOnTable(0, count, 0), last = CardOnTable(0, count, count - 1);
-            float scale = TableCardScale(count);
+            float scale = TableCardScale(0, count);
             bool inside = first.x - WorldCardWidth * scale * .5f > -TableRowHalfWidth &&
                           last.x + WorldCardWidth * scale * .5f < TableRowHalfWidth;
             bool projection = TryTablePoint(HudToScreen(TestTableDrop(1, .2f)), out var roundTrip) &&

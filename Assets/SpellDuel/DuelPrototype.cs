@@ -81,13 +81,12 @@ namespace SpellDuel
             cards.Add(new List<Card>());
             laneSides.Add(side);
             sideLanes[side].Add(index);
-            SelectLane(side, index);
+            SelectLane(index);
             return index;
         }
 
-        private void SelectLane(int side, int index)
+        private void SelectLane(int index)
         {
-            shownLanes[side] = index;
             lane = index;
             selected = -1;
         }
