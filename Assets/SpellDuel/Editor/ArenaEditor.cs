@@ -76,12 +76,19 @@ namespace SpellDuel
                 new Lane(-1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), split }),
                 new Lane(1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisY) })
             });
-            Require(geometry.Frames[0].Count == 5 && geometry.Frames[0][3].Shape == BodyShape.Hemisphere &&
-                    geometry.Frames[geometry.Frames.Count - 1][3].Shape == BodyShape.Hemisphere,
+            Require(geometry.Frames[0].Count == 5 && geometry.Frames[0][3].Shape == BodyShape.SphereSegment &&
+                    geometry.Frames[geometry.Frames.Count - 1][3].Shape == BodyShape.SphereSegment,
                 "Box, ellipsoid and hemisphere colliders must go through the same solver and preserve shape.");
-            var quads = match.Evaluate(new[] { new Lane(-1, 0, new[] { create, split, push }) });
+            var quads = match.Evaluate(new[] { new Lane(-1, 0, new[] { create, split, new Card(CardKind.Split, Modifier.AxisY), push }) });
             Require(quads.Frames[0].Count == 6 && quads.Frames[5].Count == 6,
                 "All four box parts and both vials must stay in the same simulation.");
+            var roundPieces = match.Evaluate(new[]
+            {
+                new Lane(-1, 0, new[] { sphere, new Card(CardKind.Split, Modifier.AxisY),
+                    new Card(CardKind.Split, Modifier.AxisZ), push })
+            });
+            Require(roundPieces.Frames[0].Count == 6 && roundPieces.Frames[4][2].CutAxes == 6,
+                "Quarter-sphere shapes must be realized by the Unity solver and keep both cuts in the trace.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
         }

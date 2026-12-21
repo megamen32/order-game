@@ -8,8 +8,8 @@ namespace SpellDuel
     {
         private readonly List<Card>[] cards = { new(), new(), new(), new() };
         private readonly Dictionary<int, GameObject> cubes = new();
-        private readonly Dictionary<int, BodyShape> drawnShapes = new();
-        private Mesh hemisphere;
+        private readonly Dictionary<int, (BodyShape Shape, int Axes, int Signs)> drawnShapes = new();
+        private readonly Dictionary<(int Axes, int Signs), Mesh> sections = new();
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
@@ -143,16 +143,17 @@ namespace SpellDuel
                     mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, 0, 0));
                     continue;
                 }
-                if (!cubes.TryGetValue(body.Id, out var model) || drawnShapes[body.Id] != body.Shape)
+                var renderedShape = (body.Shape, body.CutAxes, body.PositiveCuts);
+                if (!cubes.TryGetValue(body.Id, out var model) || drawnShapes[body.Id] != renderedShape)
                 {
                     if (model != null) Release(model);
                     var kind = body.Shape == BodyShape.Box ? PrimitiveType.Cube : PrimitiveType.Sphere;
                     model = Visual("Body " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
                         SpellModel.IsLeftObject(body.Id) ? Blue : Gold, kind);
-                    if (body.Shape == BodyShape.Hemisphere)
-                        model.GetComponent<MeshFilter>().sharedMesh = HemisphereMesh();
+                    if (body.Shape == BodyShape.SphereSegment)
+                        model.GetComponent<MeshFilter>().sharedMesh = SectionMesh(body.CutAxes, body.PositiveCuts);
                     cubes[body.Id] = model;
-                    drawnShapes[body.Id] = body.Shape;
+                    drawnShapes[body.Id] = renderedShape;
                 }
                 model.SetActive(true);
                 model.transform.localScale = Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
@@ -160,18 +161,17 @@ namespace SpellDuel
             }
         }
 
-        private Mesh HemisphereMesh()
+        private Mesh SectionMesh(int axes, int signs)
         {
-            if (hemisphere != null) return hemisphere;
-            var points = RoundGeometry.Hemisphere();
-            var vertices = new Vector3[points.Length + 1];
+            if (sections.TryGetValue((axes, signs), out var mesh)) return mesh;
+            var (points, faces) = RoundGeometry.SphereSection(axes, signs);
+            var vertices = new Vector3[points.Length];
             for (int i = 0; i < points.Length; i++) vertices[i] = Point(points[i]);
-            hemisphere = new Mesh { name = "Cut hemisphere" };
-            hemisphere.vertices = vertices;
-            hemisphere.triangles = RoundGeometry.HemisphereFaces(points);
-            hemisphere.RecalculateNormals();
-            hemisphere.RecalculateBounds();
-            return hemisphere;
+            mesh = new Mesh { name = "Cut sphere segment", vertices = vertices, triangles = faces };
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            sections.Add((axes, signs), mesh);
+            return mesh;
         }
 
         private static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
@@ -221,7 +221,7 @@ namespace SpellDuel
         {
             match?.Dispose();
             foreach (var m in materials) Release(m);
-            if (hemisphere != null) Release(hemisphere);
+            foreach (var mesh in sections.Values) Release(mesh);
         }
 
         private static void Release(UnityEngine.Object value)
@@ -251,6 +251,7 @@ namespace SpellDuel
                     var c = cards[row][k];
                     string label = CardLabel(c.Kind);
                     if (c.Black == Modifier.AimAtVial) label += " ♠";
+                    if ((c.Kind is CardKind.Split or CardKind.Compress) && (c.Black is Modifier.None or Modifier.AxisX)) label += " X";
                     if (c.Black == Modifier.AxisY) label += " Y";
                     if (c.Black == Modifier.AxisZ) label += " Z";
                     if (lane == row && selected == k) label = "[" + label + "]";
@@ -286,8 +287,8 @@ namespace SpellDuel
                     card.Black == Modifier.AimAtVial ? Modifier.None : Modifier.AimAtVial);
                 Refresh();
             }
-            GUI.enabled = build && selected >= 0 && cards[lane][selected].Kind == CardKind.Compress;
-            if (GUILayout.Button("Ось сжатия") && selected >= 0)
+            GUI.enabled = build && selected >= 0 && (cards[lane][selected].Kind is CardKind.Compress or CardKind.Split);
+            if (GUILayout.Button("Ось X / Y / Z") && selected >= 0)
             {
                 var axis = cards[lane][selected].Black switch
                 {
@@ -295,7 +296,7 @@ namespace SpellDuel
                     Modifier.AxisZ => Modifier.AxisX,
                     _ => Modifier.AxisY
                 };
-                cards[lane][selected] = new Card(CardKind.Compress, axis);
+                cards[lane][selected] = new Card(cards[lane][selected].Kind, axis);
                 Refresh();
             }
             GUI.enabled = true;
@@ -331,7 +332,7 @@ namespace SpellDuel
 
         private void Insert(Card card)
         {
-            if (cast != null || cards[lane].Count >= 3) return;
+            if (cast != null || cards[lane].Count >= 5) return;
             cards[lane].Insert(selected < 0 ? cards[lane].Count : selected, card);
             if (selected >= 0) selected++;
             Refresh();

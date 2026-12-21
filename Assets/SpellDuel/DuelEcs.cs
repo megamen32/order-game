@@ -14,14 +14,15 @@ namespace SpellDuel
         public float Scale, Mass;
         public float3 Aspect;
         public BodyShape Shape;
+        public int CutAxes, PositiveCuts;
 
         public ArenaBody(BodyState cube)
         {
             Id = cube.Id; Position = cube.Position; Velocity = cube.Velocity;
-            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale; Mass = cube.Mass; Aspect = cube.Aspect; Shape = cube.Shape;
+            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale; Mass = cube.Mass; Aspect = cube.Aspect; Shape = cube.Shape; CutAxes = cube.CutAxes; PositiveCuts = cube.PositiveCuts;
         }
 
-        public BodyState ToValue() => new BodyState(Id, Position, Velocity, Rotation, AngularVelocity, Scale, Mass, Aspect, Shape);
+        public BodyState ToValue() => new BodyState(Id, Position, Velocity, Rotation, AngularVelocity, Scale, Mass, Aspect, Shape, CutAxes, PositiveCuts);
     }
 
     internal struct SpellLane : IComponentData

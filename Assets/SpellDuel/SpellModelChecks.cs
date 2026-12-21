@@ -50,16 +50,27 @@ namespace SpellDuel
             Require(independent.Length == 2 && independent[0].Id != independent[1].Id,
                 "Independent lanes must keep distinct object identities.");
 
-            var split = SpellModel.Compile(new[] { create, new Card(CardKind.Split) })(context, Array.Empty<BodyState>());
-            Require(split.Count == 4, "A cross-cut cube must produce four pieces.");
+            var splitX = new Card(CardKind.Split, Modifier.AxisX);
+            var splitY = new Card(CardKind.Split, Modifier.AxisY);
+            var splitZ = new Card(CardKind.Split, Modifier.AxisZ);
+            var halves = SpellModel.Compile(new[] { create, splitX })(context, Array.Empty<BodyState>());
+            Require(halves.Count == 2 && halves[0].Aspect.x == .5f && halves[0].Aspect.y == 1f,
+                "One X cut creates two half-width boxes.");
+            var split = SpellModel.Compile(new[] { create, splitX, splitY })(context, Array.Empty<BodyState>());
+            Require(split.Count == 4, "An X cut followed by a Y cut must produce four pieces.");
             var seen = new System.Collections.Generic.HashSet<int>();
+            int lower = 0;
             foreach (var part in split)
+            {
                 Require(seen.Add(part.Id) && part.Mass == .25f && part.Aspect.x == .5f &&
                         part.Aspect.y == .5f && part.Aspect.z == 1f,
                     "The four parts must have unique IDs, quarter mass and the correct box proportions.");
-            Require(split[0].Position.y == split[1].Position.y && split[2].Position.y == split[3].Position.y &&
-                    split[0].Position.y < split[2].Position.y && split[0].Position.z == split[2].Position.z,
-                "One vertical and one horizontal cut must produce two physical tiers.");
+                if (part.Position.y < .42f) lower++;
+            }
+            Require(lower == 2, "The cross cut has two lower and two upper pieces.");
+            var eight = SpellModel.Compile(new[] { create, splitX, splitY, splitZ })(context, Array.Empty<BodyState>());
+            Require(eight.Count == 8 && eight[0].Mass == .125f && eight[0].Aspect.z == .5f,
+                "Three perpendicular cuts on a cube create eight smaller cubes.");
             var sphere = new Card(CardKind.CreateSphere);
             var shaped = SpellModel.Compile(new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), new Card(CardKind.Grow) })
                 (context, Array.Empty<BodyState>())[0];
@@ -69,9 +80,16 @@ namespace SpellDuel
             var light = SpellModel.Compile(new[] { create, new Card(CardKind.Lighter), push })(context, Array.Empty<BodyState>())[0];
             Require(heavy.Mass == 2f && light.Mass == .5f && Math.Abs(heavy.Velocity.x) < Math.Abs(light.Velocity.x),
                 "Mass changes acceleration from the same push, not object size.");
-            var hemispheres = SpellModel.Compile(new[] { sphere, new Card(CardKind.Split) })(context, Array.Empty<BodyState>());
-            Require(hemispheres.Count == 2 && hemispheres[0].Shape == BodyShape.Hemisphere &&
-                    hemispheres[1].Shape == BodyShape.Hemisphere, "A sphere splits into hemispheres, not smaller spheres.");
+            var hemispheres = SpellModel.Compile(new[] { sphere, splitZ })(context, Array.Empty<BodyState>());
+            Require(hemispheres.Count == 2 && hemispheres[0].Shape == BodyShape.SphereSegment &&
+                    hemispheres[0].CutAxes == 4 && hemispheres[1].PositiveCuts == 4,
+                "The chosen axis defines the two halves of a sphere.");
+            var quarters = SpellModel.Compile(new[] { sphere, splitX, splitY })(context, Array.Empty<BodyState>());
+            Require(quarters.Count == 4 && quarters[0].CutAxes == 3 && quarters[3].PositiveCuts == 3,
+                "A second orthogonal plane divides each sphere half.");
+            var samePlane = SpellModel.Compile(new[] { sphere, splitY, splitY })(context, Array.Empty<BodyState>());
+            Require(samePlane.Count == 2, "A plane that already bounds a section does not cut it again.");
+
         }
 
         private static void Require(bool condition, string message)

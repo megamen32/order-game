@@ -19,7 +19,7 @@ namespace SpellDuel
         public Lane(int side, int slot, IReadOnlyList<Card> whites) { Side = side; Slot = slot; Whites = whites; }
     }
 
-    internal enum BodyShape { Box, Sphere, Hemisphere }
+    internal enum BodyShape { Box, Sphere, SphereSegment }
 
     internal readonly struct BodyState
     {
@@ -29,16 +29,17 @@ namespace SpellDuel
         public readonly float Scale, Mass;
         public readonly float3 Aspect;
         public readonly BodyShape Shape;
-        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f, float3? aspect = null, BodyShape shape = BodyShape.Box)
+        public readonly int CutAxes, PositiveCuts;
+        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f, float3? aspect = null, BodyShape shape = BodyShape.Box, int cutAxes = 0, int positiveCuts = 0)
         {
-            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass; Aspect = aspect ?? new float3(1f); Shape = shape;
+            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass; Aspect = aspect ?? new float3(1f); Shape = shape; CutAxes = cutAxes; PositiveCuts = positiveCuts;
         }
 
         public BodyState With(int? id = null, float3? position = null, float3? velocity = null,
             quaternion? rotation = null, float3? angular = null, float? scale = null, float? mass = null,
-            float3? aspect = null, BodyShape? shape = null) => new BodyState(id ?? Id, position ?? Position,
+            float3? aspect = null, BodyShape? shape = null, int? cutAxes = null, int? positiveCuts = null) => new BodyState(id ?? Id, position ?? Position,
                 velocity ?? Velocity, rotation ?? Rotation, angular ?? AngularVelocity, scale ?? Scale,
-                mass ?? Mass, aspect ?? Aspect, shape ?? Shape);
+                mass ?? Mass, aspect ?? Aspect, shape ?? Shape, cutAxes ?? CutAxes, positiveCuts ?? PositiveCuts);
     }
 
 
@@ -131,33 +132,43 @@ namespace SpellDuel
             return body.With(aspect: aspect);
         }
 
-        private static IReadOnlyList<BodyState> Split(SpellContext _, IReadOnlyList<BodyState> current)
+        private static IReadOnlyList<BodyState> Split(SpellContext context, IReadOnlyList<BodyState> current)
         {
-            if (current.Count != 1 || current[0].Id >= FragmentBit) return current;
-            var body = current[0];
-            var axis = math.rotate(body.Rotation, new float3(1, 0, 0));
-            int a = body.Id | FragmentBit, b = body.Id | (FragmentBit << 1);
-            float half = body.Mass * .5f;
-            if (body.Shape == BodyShape.Sphere)
+            int axis = context.Axis;
+            int cut = 1 << axis;
+            var result = new List<BodyState>(current.Count * 2);
+            foreach (var body in current)
             {
-                return new[]
+                int path = body.Id / FragmentBit;
+                if (path == 0) path = 1;
+                bool sphere = body.Shape != BodyShape.Box;
+                // Bound the prototype to three cuts per piece. A centered plane already cut on a
+                // spherical segment is its boundary, so repeating the same plane has no effect.
+                if (path >= 8 || (sphere && (body.CutAxes & cut) != 0))
                 {
-                    body.With(id: a, position: body.Position - axis * .004f,
-                        rotation: math.mul(body.Rotation, quaternion.RotateY(math.PI)), mass: half, shape: BodyShape.Hemisphere),
-                    body.With(id: b, position: body.Position + axis * .004f, mass: half, shape: BodyShape.Hemisphere)
-                };
+                    result.Add(body);
+                    continue;
+                }
+                var localOffset = float3.zero;
+                float half = body.Mass * .5f;
+                var aspect = body.Aspect;
+                if (sphere)
+                    localOffset[axis] = .004f;
+                else
+                {
+                    localOffset[axis] = BaseSize * body.Scale * aspect[axis] * .25f + .004f;
+                    aspect[axis] *= .5f;
+                }
+                var offset = math.rotate(body.Rotation, localOffset);
+                int id = RootId(body.Id) | ((path * 2) * FragmentBit);
+                var shape = sphere ? BodyShape.SphereSegment : body.Shape;
+                int axes = sphere ? body.CutAxes | cut : 0;
+                result.Add(body.With(id: id, position: body.Position - offset, mass: half,
+                    aspect: aspect, shape: shape, cutAxes: axes, positiveCuts: body.PositiveCuts & ~cut));
+                result.Add(body.With(id: id | FragmentBit, position: body.Position + offset, mass: half,
+                    aspect: aspect, shape: shape, cutAxes: axes, positiveCuts: sphere ? body.PositiveCuts | cut : 0));
             }
-            var quadrants = new BodyState[4];
-            var aspect = body.Aspect * new float3(.5f, .5f, 1);
-            var x = BaseSize * body.Scale * body.Aspect.x * .25f + .004f;
-            var y = BaseSize * body.Scale * body.Aspect.y * .25f;
-            for (int i = 0; i < quadrants.Length; i++)
-            {
-                var local = new float3((i & 1) == 0 ? -x : x, (i & 2) == 0 ? -y : y, 0);
-                quadrants[i] = body.With(id: body.Id | ((i + 1) * FragmentBit),
-                    position: body.Position + math.rotate(body.Rotation, local), mass: half * .5f, aspect: aspect);
-            }
-            return quadrants;
+            return result;
         }
 
         public static SpellRule Compile(IReadOnlyList<Card> cards)
@@ -185,7 +196,7 @@ namespace SpellDuel
                     Modifier.None => action,
                     Modifier.AimAtVial when card.Kind == CardKind.Push =>
                         (context, current) => captured(context.WithAim(), current),
-                    Modifier.AxisX or Modifier.AxisY or Modifier.AxisZ when card.Kind == CardKind.Compress =>
+                    Modifier.AxisX or Modifier.AxisY or Modifier.AxisZ when card.Kind is CardKind.Compress or CardKind.Split =>
                         (context, current) => captured(context.WithAxis((int)card.Black - (int)Modifier.AxisX), current),
                     _ => throw new System.ArgumentException("Modifier does not apply to this white card.")
                 };

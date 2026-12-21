@@ -168,14 +168,9 @@ namespace SpellDuel
                 return SphereCollider.Create(new SphereGeometry
                     { Center = float3.zero, Radius = CubeSize * body.Aspect.x * .5f }, CollisionFilter.Default, material);
             }
-            var half = RoundGeometry.Hemisphere();
-            bool full = body.Shape == BodyShape.Sphere;
-            var points = new float3[half.Length * (full ? 2 : 1)];
-            for (int i = 0; i < half.Length; i++)
-            {
-                points[i] = half[i] * body.Aspect * CubeSize;
-                if (full) points[i + half.Length] = points[i] * new float3(-1, 1, 1);
-            }
+            var (points, _) = RoundGeometry.SphereSection(body.CutAxes, body.PositiveCuts, cap: false);
+            for (int i = 0; i < points.Length; i++)
+                points[i] = points[i] * body.Aspect * CubeSize;
             var hull = ConvexHullGenerationParameters.Default;
             hull.BevelRadius = .005f;
             hull.SimplificationTolerance = .004f;
