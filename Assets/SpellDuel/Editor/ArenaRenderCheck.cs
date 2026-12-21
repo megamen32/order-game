@@ -25,7 +25,7 @@ namespace SpellDuel
                 var camera = root.AddComponent<DuelPrototype>().InitializeArena();
                 var request = new RenderPipeline.StandardRequest { destination = image.Target };
                 RenderPipeline.SubmitRenderRequest(camera, request);
-                foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderTrail", "OrderMana" })
+                foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana" })
                 {
                     var shader = Resources.Load<Shader>(name);
                     if (shader == null || !shader.isSupported || ShaderUtil.ShaderHasError(shader))

@@ -6,10 +6,13 @@ namespace SpellDuel
     {
         internal static void Run()
         {
-            var initialScore = new MatchScore();
-            var scored = initialScore.After(1).After(2).After(0);
-            Require(scored.Left == 1 && scored.Right == 1 && initialScore.Left == 0 && initialScore.Right == 0,
-                "Scoring cannot change an existing value; a broken vial scores for the other side.");
+            Require(RoundPlayback.Frame(7, 5, false) == 2 && RoundPlayback.Frame(7, 5, true) == 4,
+                "An uncounted loop wraps; the final pass stops on the last frame of the same result.");
+            Require(RoundPlayback.Verdict(1) == RoundVerdict.RightWins &&
+                    RoundPlayback.Verdict(2) == RoundVerdict.LeftWins &&
+                    RoundPlayback.Verdict(0) == RoundVerdict.Pending &&
+                    RoundPlayback.Verdict(3) == RoundVerdict.Pending,
+                "Only the final outcome matters. There is no score.");
             var create = new Card(CardKind.CreateCube);
             var push = new Card(CardKind.Push);
             var aimed = new Card(CardKind.Push, Modifier.AimAtVial);

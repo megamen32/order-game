@@ -78,7 +78,7 @@ namespace SpellDuel
             Require(UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline is
                 UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset,
                 "The default render pipeline must be URP.");
-            foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderTrail", "OrderMana" })
+            foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana" })
                 Require(Resources.Load<Shader>(name) != null, "Missing URP shader: " + name);
         }
 

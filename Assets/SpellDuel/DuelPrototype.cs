@@ -8,7 +8,6 @@ namespace SpellDuel
     {
         private readonly List<Card>[] cards = { new(), new(), new(), new() };
         private readonly Dictionary<int, GameObject> cubes = new();
-        private readonly List<GameObject> trails = new();
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
@@ -18,9 +17,9 @@ namespace SpellDuel
         private RoundTrace shadow, cast;
         private DuelEcs match;
         private int lane, selected = -1;
-        private float castStart;
+        private float playbackStart;
         private bool reveal;
-        private MatchScore score;
+        private RoundVerdict verdict;
         private Vector2 scroll;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -97,64 +96,32 @@ namespace SpellDuel
         {
             cast = null;
             reveal = false;
+            verdict = RoundVerdict.Pending;
             shadow = match.Evaluate(Lanes());
-            BuildTrails(shadow);
+            playbackStart = Time.unscaledTime;
             RenderFrame(shadow, 0, 0);
         }
 
         private void Cast()
         {
             if (cast != null || shadow == null) return;
-            foreach (var t in trails) t.SetActive(false);
             cast = shadow;
-            castStart = Time.unscaledTime;
-            reveal = false;
+            playbackStart = Time.unscaledTime;
         }
 
         private void Update()
         {
-            if (cast == null) return;
-            int frame = Mathf.Min(cast.Frames.Count - 1, (int)((Time.unscaledTime - castStart) * ArenaSimulation.TickRate));
-            if (!reveal && frame == cast.Frames.Count - 1)
+            if (shadow == null) return;
+            var trace = cast ?? shadow;
+            int ticks = Mathf.Max(0, (int)((Time.unscaledTime - playbackStart) * ArenaSimulation.TickRate));
+            int frame = RoundPlayback.Frame(ticks, trace.Frames.Count, cast != null);
+            if (cast != null && !reveal && frame == trace.Frames.Count - 1)
             {
                 reveal = true;
-                score = score.After(cast.BrokenVials);
+                verdict = RoundPlayback.Verdict(trace.BrokenVials);
             }
-            RenderFrame(cast, frame, reveal ? cast.BrokenVials : 0);
-        }
-
-        private void BuildTrails(RoundTrace trace)
-        {
-            foreach (var t in trails) Release(t);
-            trails.Clear();
-            if (trace.Frames.Count < 2) return;
-            for (int i = 0; i < trace.Frames[0].Count; i++)
-            {
-                var obj = new GameObject("Shadow trajectory");
-                obj.transform.SetParent(transform);
-                trails.Add(obj);
-                var line = obj.AddComponent<LineRenderer>();
-                line.useWorldSpace = true;
-                line.sharedMaterial = TrailMaterial();
-                Color color = SpellModel.IsLeftObject(trace.Frames[0][i].Id) ? Blue : Gold;
-                line.startColor = color;
-                line.endColor = new Color(color.r, color.g, color.b, .12f);
-                line.startWidth = trace.Frames[0][i].Id < 0 ? .026f : .045f;
-                line.endWidth = .016f;
-                int count = trace.Frames.Count;
-                line.positionCount = count;
-                for (int sample = 0; sample < count; sample++)
-                    line.SetPosition(sample, Point(trace.Frames[sample][i].Position));
-            }
-        }
-
-        private UnityEngine.Material trail;
-        private UnityEngine.Material TrailMaterial()
-        {
-            if (trail != null) return trail;
-            trail = new UnityEngine.Material(Resources.Load<Shader>("OrderTrail"));
-            materials.Add(trail);
-            return trail;
+            // The broken vial is also visible during the uncounted loop.
+            RenderFrame(trace, frame, frame == trace.Frames.Count - 1 ? trace.BrokenVials : 0);
         }
 
         private void RenderFrame(RoundTrace trace, int frame, int broken)
@@ -247,7 +214,7 @@ namespace SpellDuel
             var rect = new Rect(16, 16, Mathf.Min(510, Screen.width - 32), Mathf.Min(350, Screen.height - 32));
             GUILayout.BeginArea(rect, GUI.skin.box);
             scroll = GUILayout.BeginScrollView(scroll);
-            GUILayout.Label($"ORDER   /   СИНИЕ {score.Left} : {score.Right} ЯНТАРНЫЕ");
+            GUILayout.Label("ORDER   /   ДУЭЛЬ ЗАКЛИНАНИЙ");
             bool build = cast == null;
             GUI.enabled = build;
             GUILayout.Label("Выбери дорожку, затем белую карту. Чёрная крепится к выбранному толчку.");
@@ -305,9 +272,9 @@ namespace SpellDuel
             if (GUILayout.Button("Новый раунд")) Refresh();
             GUI.enabled = true;
             GUILayout.EndHorizontal();
-            GUILayout.Label(cast == null ? "ТЕНЬ · траектории выложенных карт" : !reveal ? "РОЗЫГРЫШ" :
-                cast.BrokenVials switch { 1 => "Янтарные разбили склянку", 2 => "Синие разбили склянку",
-                    3 => "Обе склянки разбиты", _ => "Обе склянки целы" });
+            GUILayout.Label(cast == null ? "ПОВТОР РАСКЛАДКИ · БЕЗ ЗАЧЁТА" : !reveal ? "ФИНАЛЬНЫЙ ПРОГОН" :
+                verdict switch { RoundVerdict.LeftWins => "Победа синих", RoundVerdict.RightWins => "Победа янтарных",
+                    _ => "Победитель не определён" });
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }

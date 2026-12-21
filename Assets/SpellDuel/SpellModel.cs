@@ -32,14 +32,24 @@ namespace SpellDuel
     }
 
 
-    internal readonly struct MatchScore
-    {
-        public readonly int Left, Right;
-        private MatchScore(int left, int right) { Left = left; Right = right; }
+    internal enum RoundVerdict { Pending, LeftWins, RightWins }
 
-        public MatchScore After(int brokenVials) => new MatchScore(
-            Left + ((brokenVials & 2) != 0 ? 1 : 0),
-            Right + ((brokenVials & 1) != 0 ? 1 : 0));
+    internal static class RoundPlayback
+    {
+        public static int Frame(int elapsedTicks, int frameCount, bool finalPass)
+        {
+            if (frameCount <= 1) return 0;
+            int ticks = System.Math.Max(0, elapsedTicks);
+            return finalPass ? System.Math.Min(ticks, frameCount - 1) : ticks % frameCount;
+        }
+
+        // Until a simultaneous-break rule is chosen, only a single broken vial settles the duel.
+        public static RoundVerdict Verdict(int brokenVials) => brokenVials switch
+        {
+            1 => RoundVerdict.RightWins,
+            2 => RoundVerdict.LeftWins,
+            _ => RoundVerdict.Pending
+        };
     }
 
     internal readonly struct SpellContext
