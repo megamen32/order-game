@@ -137,14 +137,22 @@ namespace SpellDuel
                     if (model != null) Release(model);
                     var kind = body.Shape == BodyShape.Box ? PrimitiveType.Cube : PrimitiveType.Sphere;
                     var color = SpellModel.IsLeftObject(body.Id) ? Blue : Gold;
+                    bool wooden = body.Shape == BodyShape.Box;
+                    Color finish = wooden
+                        ? Color.Lerp(new Color(.65f, .43f, .25f), color, .17f)
+                        : Color.Lerp(DarkAlloy, color, .72f);
                     model = Visual("Body " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
-                        Color.Lerp(DarkAlloy, color, .72f), kind);
+                        finish, kind);
                     var surface = model.GetComponent<MeshRenderer>();
-                    surface.sharedMaterial.SetFloat("_Metal", .52f);
-                    surface.sharedMaterial.SetFloat("_Glow", .12f);
-                    surface.sharedMaterial.SetFloat("_OrientationMark", 1f);
-                    if (body.Shape == BodyShape.Box)
+                    surface.sharedMaterial.SetFloat("_Metal", wooden ? .09f : .52f);
+                    surface.sharedMaterial.SetFloat("_Glow", wooden ? 0f : .12f);
+                    surface.sharedMaterial.SetFloat("_OrientationMark", wooden ? 0f : 1f);
+                    if (wooden)
+                    {
                         model.GetComponent<MeshFilter>().sharedMesh = BeveledBlock();
+                        surface.sharedMaterial.SetFloat("_WoodBlock", 1f);
+                        surface.sharedMaterial.SetColor("_TeamInk", color);
+                    }
                     if (body.Shape == BodyShape.SphereSegment)
                         model.GetComponent<MeshFilter>().sharedMesh = SectionMesh(body.CutAxes, body.PositiveCuts);
                     cubes[body.Id] = model;

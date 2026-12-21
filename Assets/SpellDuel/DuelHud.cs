@@ -64,7 +64,7 @@ namespace SpellDuel
             if (!cube || !push || !beforePush || !start || !end || !extra || !moved ||
                 cards[0].Count != expected.Length ||
                 !System.Linq.Enumerable.SequenceEqual(System.Linq.Enumerable.Select(cards[0], c => c.Kind), expected) ||
-                DropCard(6, true, Vector2.zero, shelfBounds) || !compact)
+                DropCard(6, true, Vector2.zero, shelfBounds) || !compact || !VerifyFlatCardView())
             {
                 Debug.LogError($"ORDER_HUD_POINTER_CHECK_FAILED cube={cube} push={push} between={beforePush} " +
                     $"start={start} end={end} extra={extra} move={moved} compact={compact}; " +
@@ -123,10 +123,17 @@ namespace SpellDuel
             Panel(new Rect(left + wide - 221, 34, 221, 42), Tile, statusColor * .5f);
             Label(new Rect(left + wide - 214, 34, 208, 42), status, 13, statusColor, TextAnchor.MiddleCenter, true);
             DrawCameraControls(left, wide);
+            DrawFlatCardView(width, left, wide);
 
             Panel(new Rect(left, top, wide, 44), new Color(.12f, .087f, .063f), new Color(.33f, .24f, .15f));
             Label(new Rect(left + 15, top + 8, 155, 28), "ЗАКЛИНАНИЯ", 14, Letter, TextAnchor.MiddleLeft, true);
-            string hint = selected >= 0 ? "Добавление перед выбранной картой" : "Перетащи карту в любое место цепочки";
+            string hint = "Перетащи карту в любое место цепочки";
+            if (selected >= 0)
+            {
+                Card detail = cards[lane][selected];
+                string mod = ModifierLabel(detail);
+                hint = mod.Length > 0 ? CardLabel(detail.Kind) + "  ·  " + mod : CardLabel(detail.Kind);
+            }
             Label(new Rect(left + 167, top + 8, wide - 590, 28), hint, 13, Muted);
             if (selected >= 0 && editing)
             {

@@ -105,6 +105,8 @@ namespace SpellDuel
 
         private bool FindInsertion(Vector2 point, out int target, out int index)
         {
+            if (TryFlatInsertion(point, out target, out index)) return true;
+            if (OverFlatPanel(point)) return false;
             if (TryTablePoint(HudToScreen(point), out Vector3 position))
             {
                 int side = TableRowOf(position);
@@ -121,6 +123,8 @@ namespace SpellDuel
 
         private bool FindTableCard(Vector2 point, out int target, out int index)
         {
+            if (TryFlatCard(point, out target, out index)) return true;
+            if (OverFlatPanel(point)) return false;
             target = index = -1;
             if (!TryTablePoint(HudToScreen(point), out var world)) return false;
             int side = TableRowOf(world);
@@ -201,7 +205,7 @@ namespace SpellDuel
                 }
             }
             bool showMarker = false;
-            if (DraggingCard && dragMoved && FindInsertion(pointer, out int target, out int at))
+            if (DraggingCard && dragMoved && !OverFlatPanel(pointer) && FindInsertion(pointer, out int target, out int at))
             {
                 int side = target == shownLanes[0] ? 0 : 1;
                 int count = cards[target].Count;

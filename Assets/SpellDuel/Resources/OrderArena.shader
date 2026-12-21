@@ -8,6 +8,8 @@ Shader "Order/URP Arena"
         _Deck ("Oak grain", Range(0, 1)) = 0
         _Stone ("Limestone grain", Range(0, 1)) = 0
         _OrientationMark ("Engraved orientation mark", Range(0, 1)) = 0
+        _WoodBlock ("Carved wooden piece", Range(0, 1)) = 0
+        _TeamInk ("Team tint", Color) = (.4,.2,.1,1)
     }
     SubShader
     {
@@ -23,7 +25,8 @@ Shader "Order/URP Arena"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
-                half _Metal, _Glow, _Deck, _OrientationMark, _Stone;
+                half _Metal, _Glow, _Deck, _OrientationMark, _Stone, _WoodBlock;
+                half4 _TeamInk;
             CBUFFER_END
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
             struct Varyings
@@ -76,6 +79,19 @@ Shader "Order/URP Arena"
                 float lower = 1 - smoothstep(.018, .035, abs(p.z - .19 + p.y * .32));
                 float engraving = max(streak * smoothstep(.12, .33, p.y) * smoothstep(-.40, -.25, p.z),
                                       max(crest * smoothstep(.10, .36, p.y), lower * smoothstep(.24, .45, p.x)));
+                // Grain and the natural knot are local to the piece, so they rotate with it.
+                float2 k = (p.xz - float2(.19,-.17)) * float2(1.0,1.58);
+                float knotDist = length(k);
+                float bend = .086 * exp(-knotDist * 7.5) * sin(p.x * 17 - p.z * 3);
+                float flow = p.z + p.y * .37 + .027 * sin(p.x * 11+p.y*5.7) + bend;
+                float coarse = sin(flow * 78 + sin(p.x * 10) * .75);
+                float fineCut = sin(flow * 178 - p.x * 8);
+                half nearTop = smoothstep(.20,.45,p.y);
+                half knot = (1-smoothstep(.095,.18,knotDist)) * nearTop;
+                half darkRing = (.5 + .5 * sin(knotDist * 111)) * knot;
+                half woodFinish = .89h + .105h * coarse + .043h * fineCut - knot * .18h - darkRing * .16h;
+                shaded *= lerp(1, woodFinish, _WoodBlock);
+                shaded = lerp(shaded, _TeamInk.rgb * .58h, _WoodBlock * edge * .19h);
                 shaded *= 1 - engraving * .62h * _OrientationMark;
                 shaded += half3(.65h, .42h, .23h) * edge * .035h;
                 shaded += sheen * half3(.66h, .72h, .82h) + _BaseColor.rgb * _Glow * 1.4h;

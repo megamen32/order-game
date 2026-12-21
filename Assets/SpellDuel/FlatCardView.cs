@@ -1,0 +1,161 @@
+using UnityEngine;
+
+namespace SpellDuel
+{
+    internal sealed partial class DuelPrototype
+    {
+        private bool showFlatCards = true;
+
+        private static Rect FlatPanelRect(float width)
+        {
+            float panelWidth = Mathf.Min(width - 510, 650f);
+            return new Rect((width - panelWidth) * .5f, 19, panelWidth, 168);
+        }
+
+        private static Rect FlatRowRect(float width, int side)
+        {
+            Rect p = FlatPanelRect(width);
+            return new Rect(p.x + 82, p.y + 7 + side * 79, p.width - 92, 75);
+        }
+
+        private static Rect FlatToggleRect(float left, float wide) => new(left + wide - 221, 123, 221, 30);
+
+        private static Rect FlatCardRect(Rect row, int count, int index)
+        {
+            float naturalWidth = 58, stride = naturalWidth + 6;
+            float total = Mathf.Max(1, count) * stride - 6;
+            float scale = Mathf.Min(1, (row.width - 8) / total);
+            return new Rect(row.center.x - total * scale * .5f + index * stride * scale,
+                row.center.y - 36 * scale, naturalWidth * scale, 72 * scale);
+        }
+
+        private bool TryFlatRow(Vector2 position, out int side, out Rect row)
+        {
+            if (showFlatCards)
+            {
+                float width = Screen.width / HudScale;
+                for (int i = 0; i < 2; i++)
+                {
+                    row = FlatRowRect(width, i);
+                    if (row.Contains(position))
+                    {
+                        side = i;
+                        return true;
+                    }
+                }
+            }
+            side = -1;
+            row = default;
+            return false;
+        }
+
+        private bool TryFlatInsertion(Vector2 point, out int target, out int at)
+        {
+            if (TryFlatRow(point, out int side, out Rect row))
+            {
+                target = shownLanes[side];
+                int count = cards[target].Count;
+                Rect first = FlatCardRect(row, count, 0);
+                float stride = first.width * (64f / 58f);
+                at = Mathf.Clamp(Mathf.FloorToInt((point.x - first.center.x) / stride) + 1, 0, count);
+                return true;
+            }
+            target = at = -1;
+            return false;
+        }
+
+        private bool TryFlatCard(Vector2 point, out int target, out int at)
+        {
+            if (TryFlatRow(point, out int side, out Rect row))
+            {
+                target = shownLanes[side];
+                int count = cards[target].Count;
+                for (int i = 0; i < count; i++)
+                    if (FlatCardRect(row, count, i).Contains(point))
+                    {
+                        at = i;
+                        return true;
+                    }
+            }
+            target = at = -1;
+            return false;
+        }
+
+        private bool OverFlatPanel(Vector2 position) =>
+            showFlatCards && FlatPanelRect(Screen.width / HudScale).Contains(position);
+
+        private void DrawFlatCardView(float width, float left, float wide)
+        {
+            var wood = new Color(.16f,.108f,.070f,.96f);
+            var border = new Color(.40f,.285f,.16f);
+            if (Button(FlatToggleRect(left, wide), showFlatCards ? "Скрыть раскладку" : "Показать раскладку",
+                wood, Parchment, !DraggingCard))
+                showFlatCards = !showFlatCards;
+            if (!showFlatCards) return;
+
+            Rect panel = FlatPanelRect(width);
+            Panel(panel, wood, border);
+            for (int side = 0; side < 2; side++)
+            {
+                Rect strip = FlatRowRect(width, side);
+                Color tint = side == 0 ? new Color(.58f,.78f,.84f) : new Color(.93f,.68f,.36f);
+                Label(new Rect(panel.x + 4, strip.y + 19, 74, 30), side == 0 ? "СИНИЕ" : "ЯНТАРНЫЕ",
+                    11, tint, TextAnchor.MiddleCenter, true);
+                int target = shownLanes[side];
+                int count = cards[target].Count;
+                if (count == 0)
+                    Label(strip, "Перетащи сюда карту", 13, Parchment, TextAnchor.MiddleCenter);
+                for (int i = 0; i < count; i++)
+                {
+                    var r = FlatCardRect(strip, count, i);
+                    var card = cards[target][i];
+                    DrawSpellCard(r, card, target == lane && i == selected ? tint : border, i + 1);
+                    string badge = ModifierLabel(card);
+                    if (badge.Length > 0 && card.Black != Modifier.None)
+                    {
+                        float scale = r.width / 58f;
+                        float badgeWidth = badge == "В цель" ? 41 * scale : 24 * scale;
+                        var b = new Rect(r.xMax - badgeWidth - 3 * scale, r.y + r.height * .15f,
+                            badgeWidth, 16 * scale);
+                        Panel(b, new Color(.11f,.075f,.055f), tint * .74f);
+                        Label(b, badge, Mathf.Max(6, Mathf.RoundToInt(10 * scale)), Parchment,
+                            TextAnchor.MiddleCenter, true);
+                    }
+                }
+                var e = Event.current;
+                if (DraggingCard && dragMoved && TryFlatInsertion(e.mousePosition, out int dest, out int at) &&
+                    dest == target)
+                {
+                    var r = FlatCardRect(strip, Mathf.Max(1,count), Mathf.Min(Mathf.Max(0,count - 1), at));
+                    float x = count == 0 ? strip.center.x : at == count ? r.xMax + 2 : r.x - 3;
+                    Fill(new Rect(x, r.y - 1, 3, r.height + 2), tint);
+                }
+            }
+        }
+
+        private static string ModifierLabel(Card value) => value.Kind switch
+        {
+            CardKind.Push => value.Black == Modifier.AimAtVial ? "В цель" : "",
+            CardKind.Split or CardKind.Compress => Axis(value.Black),
+            _ => ""
+        };
+
+        private bool VerifyFlatCardView()
+        {
+            int target = shownLanes[0], count = cards[target].Count;
+            Rect row = FlatRowRect(Screen.width / HudScale, 0);
+            var third = FlatCardRect(row,count,2).center;
+            bool sharedCard = FindTableCard(third, out int selectedTarget, out int selectedIndex) &&
+                              selectedTarget == target && selectedIndex == 2 &&
+                              cards[selectedTarget][selectedIndex].Kind == CardKind.CreateCube;
+            bool insertion = FindInsertion(new Vector2(row.xMax - 1,row.center.y), out int flatTarget,
+                out int flatAt) && flatTarget == target && flatAt == count;
+            var trace = shadow;
+            showFlatCards = false;
+            bool hidden = !OverFlatPanel(third) && ReferenceEquals(trace, shadow);
+            showFlatCards = true;
+            return sharedCard && insertion && hidden &&
+                ModifierLabel(new Card(CardKind.Push, Modifier.AimAtVial)) == "В цель";
+        }
+    }
+}
