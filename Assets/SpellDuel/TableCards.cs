@@ -1,0 +1,239 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace SpellDuel
+{
+    internal sealed partial class DuelPrototype
+    {
+        private const float TableCardY = .026f, RowDepth = 1.10f, TableRowHalfWidth = 2.70f;
+        private const float WorldCardWidth = .68f, WorldCardDepth = .91f, WorldCardGap = .055f;
+        private static readonly Color InkBlue = new(.28f,.48f,.57f), InkGold = new(.62f,.35f,.13f);
+        private readonly List<GameObject>[] tableCardViews = { new(), new() };
+        private Mesh cardQuad;
+        private UnityEngine.Material tableCardMaterial;
+        private MaterialPropertyBlock tableProperties;
+        private GameObject worldInsertion;
+        private readonly GameObject[] emptyCardZones = new GameObject[2];
+
+        private void PrepareTableCards()
+        {
+            var shader = Resources.Load<Shader>("OrderTableCard");
+            tableCardMaterial = new UnityEngine.Material(shader);
+            materials.Add(tableCardMaterial);
+            tableCardMaterial.SetTexture("_BaseMap", Resources.Load<Texture2D>("SpellCardFaces"));
+            tableProperties = new MaterialPropertyBlock();
+            // The front looks upward. The illustration remains anchored in tabletop space.
+            cardQuad = new Mesh
+            {
+                name = "Flat tabletop card",
+                vertices = new[] { new Vector3(-.5f,0,-.5f), new Vector3(-.5f,0,.5f),
+                    new Vector3(.5f,0,.5f), new Vector3(.5f,0,-.5f) },
+                uv = new[] { new Vector2(0,0), new Vector2(0,1), new Vector2(1,1), new Vector2(1,0) },
+                triangles = new[] { 0,1,2, 0,2,3 }
+            };
+            cardQuad.RecalculateBounds();
+            cardQuad.RecalculateNormals();
+            Keep(cardQuad);
+            worldInsertion = Ornament("Left or right of card", new Unity.Mathematics.float3(0),
+                new Unity.Mathematics.float3(.028f,.018f,.89f), Brass, .16f);
+            worldInsertion.SetActive(false);
+            for (int side = 0; side < emptyCardZones.Length; side++)
+            {
+                var outline = new GameObject("Empty card placement outline");
+                outline.transform.SetParent(transform);
+                outline.transform.position = new Vector3(0, TableCardY, RowZ(side));
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    var color = side == 0 ? InkBlue : InkGold;
+                    var cross = Ornament("Placement guide", new Unity.Mathematics.float3(0, TableCardY,
+                        RowZ(side) + sign * .38f), new Unity.Mathematics.float3(.54f,.006f,.012f), color, .1f);
+                    var length = Ornament("Placement guide", new Unity.Mathematics.float3(sign * .27f,
+                        TableCardY, RowZ(side)), new Unity.Mathematics.float3(.012f,.006f,.76f), color, .1f);
+                    cross.transform.SetParent(outline.transform);
+                    length.transform.SetParent(outline.transform);
+                }
+                emptyCardZones[side] = outline;
+            }
+        }
+
+        private static float RowZ(int side) => side == 0 ? -.66f : .89f;
+
+        private static float TableCardScale(int count) => Mathf.Min(1f, (2 * TableRowHalfWidth - .10f) /
+            (Mathf.Max(1, count) * (WorldCardWidth + WorldCardGap) - WorldCardGap));
+
+        private static Vector3 CardOnTable(int side, int count, int index) => new(
+            (index - (count - 1) * .5f) * (WorldCardWidth + WorldCardGap) * TableCardScale(count),
+            TableCardY, RowZ(side));
+
+        private static int TableInsertion(int side, int count, float x)
+        {
+            if (count == 0) return 0;
+            float first = CardOnTable(side, count, 0).x;
+            float stride = (WorldCardWidth + WorldCardGap) * TableCardScale(count);
+            return Mathf.Clamp(Mathf.FloorToInt((x - first) / stride) + 1, 0, count);
+        }
+
+        private static int TableRowOf(Vector3 point)
+        {
+            if (Mathf.Abs(point.x) > TableRowHalfWidth) return -1;
+            for (int side = 0; side < 2; side++)
+                if (Mathf.Abs(point.z - RowZ(side)) < RowDepth * .5f) return side;
+            return -1;
+        }
+
+        private bool TryTablePoint(Vector2 screen, out Vector3 point)
+        {
+            point = default;
+            if (orbitCamera == null || !orbitCamera.pixelRect.Contains(screen)) return false;
+            Ray ray = orbitCamera.ScreenPointToRay(screen);
+            var plane = new Plane(Vector3.up, new Vector3(0, TableCardY, 0));
+            if (!plane.Raycast(ray, out float distance)) return false;
+            point = ray.GetPoint(distance);
+            return true;
+        }
+
+        private static float HudScale => Mathf.Min(Screen.width / 1120f, Screen.height / 730f);
+        private static Vector2 HudToScreen(Vector2 point) =>
+            new(point.x * HudScale, Screen.height - point.y * HudScale);
+        private Vector2 TableToHud(Vector3 point)
+        {
+            var screen = orbitCamera.WorldToScreenPoint(point);
+            return new Vector2(screen.x, Screen.height - screen.y) / HudScale;
+        }
+
+        private Vector2 TestTableDrop(int side, float x) => TableToHud(new Vector3(x, TableCardY, RowZ(side)));
+
+        private bool FindInsertion(Vector2 point, out int target, out int index)
+        {
+            if (TryTablePoint(HudToScreen(point), out Vector3 position))
+            {
+                int side = TableRowOf(position);
+                if (side >= 0)
+                {
+                    target = shownLanes[side];
+                    index = TableInsertion(side, cards[target].Count, position.x);
+                    return true;
+                }
+            }
+            target = index = -1;
+            return false;
+        }
+
+        private bool FindTableCard(Vector2 point, out int target, out int index)
+        {
+            target = index = -1;
+            if (!TryTablePoint(HudToScreen(point), out var world)) return false;
+            int side = TableRowOf(world);
+            if (side < 0) return false;
+            target = shownLanes[side];
+            int count = cards[target].Count;
+            float scale = TableCardScale(count);
+            for (int i = 0; i < count; i++)
+            {
+                var center = CardOnTable(side, count, i);
+                if (Mathf.Abs(world.x - center.x) <= WorldCardWidth * scale * .5f &&
+                    Mathf.Abs(world.z - center.z) <= WorldCardDepth * scale * .5f)
+                {
+                    index = i;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private void RenderTableCards(Vector2 pointer)
+        {
+            for (int side = 0; side < 2; side++)
+            {
+                var list = tableCardViews[side];
+                int visible = shownLanes[side];
+                int count = cards[visible].Count;
+                float scale = TableCardScale(count);
+                while (list.Count < count)
+                {
+                    var card = new GameObject("Parchment spell card");
+                    card.transform.SetParent(transform);
+                    card.AddComponent<MeshFilter>().sharedMesh = cardQuad;
+                    card.AddComponent<MeshRenderer>().sharedMaterial = tableCardMaterial;
+                    var modifier = new GameObject("Overlaid dark modifier card");
+                    modifier.transform.SetParent(card.transform, false);
+                    modifier.transform.localPosition = new Vector3(.35f,.012f,.28f);
+                    modifier.transform.localRotation = Quaternion.Euler(0, -11, 0);
+                    modifier.transform.localScale = new Vector3(.43f,1,.45f);
+                    modifier.AddComponent<MeshFilter>().sharedMesh = cardQuad;
+                    modifier.AddComponent<MeshRenderer>().sharedMaterial = tableCardMaterial;
+                    list.Add(card);
+                }
+
+                emptyCardZones[side].SetActive(count == 0);
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var card = list[i];
+                    card.SetActive(i < count);
+                    if (i >= count) continue;
+                    bool chosen = visible == lane && i == selected;
+                    var pose = CardOnTable(side, count, i);
+                    if (chosen) pose.y += .014f;
+                    card.transform.SetPositionAndRotation(pose, Quaternion.identity);
+                    card.transform.localScale = new Vector3(WorldCardWidth * scale, 1, WorldCardDepth * scale);
+                    Card value = cards[visible][i];
+                    int face = Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
+                    tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
+                    tableProperties.SetColor("_Accent", chosen ? Brass : side == 0 ? InkBlue : InkGold);
+                    tableProperties.SetVector("_Badge", Vector4.zero);
+                    card.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
+                    var modifier = card.transform.GetChild(0).gameObject;
+                    float badge = value.Black switch
+                    {
+                        Modifier.AxisX => 1,
+                        Modifier.AxisY => 2,
+                        Modifier.AxisZ => 3,
+                        Modifier.AimAtVial => 4,
+                        _ => 0
+                    };
+                    modifier.SetActive(badge > 0);
+                    if (badge > 0)
+                    {
+                        tableProperties.SetVector("_Badge", new Vector4(0,0,badge,1));
+                        tableProperties.SetColor("_Accent", Brass);
+                        modifier.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
+                    }
+                }
+            }
+            bool showMarker = false;
+            if (DraggingCard && dragMoved && FindInsertion(pointer, out int target, out int at))
+            {
+                int side = target == shownLanes[0] ? 0 : 1;
+                int count = cards[target].Count;
+                float x = 0;
+                if (count > 0)
+                {
+                    float scale = TableCardScale(count);
+                    var nearest = CardOnTable(side, count, Mathf.Min(count - 1, at));
+                    x = nearest.x + (at == count ? 1 : -1) * (WorldCardWidth + WorldCardGap) * scale * .5f;
+                }
+                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, RowZ(side));
+                showMarker = true;
+            }
+            worldInsertion.SetActive(showMarker);
+        }
+
+        private bool VerifyCompactTableChain()
+        {
+            const int count = 18;
+            Vector3 first = CardOnTable(0, count, 0), last = CardOnTable(0, count, count - 1);
+            float scale = TableCardScale(count);
+            bool inside = first.x - WorldCardWidth * scale * .5f > -TableRowHalfWidth &&
+                          last.x + WorldCardWidth * scale * .5f < TableRowHalfWidth;
+            bool projection = TryTablePoint(HudToScreen(TestTableDrop(1, .2f)), out var roundTrip) &&
+                TableRowOf(roundTrip) == 1 && Mathf.Abs(roundTrip.x - .2f) < .02f;
+            bool noCardColliders = true;
+            foreach (var list in tableCardViews)
+                foreach (var go in list) noCardColliders &= go.GetComponentsInChildren<Collider>(true).Length == 0;
+            return scale < 1 && inside &&
+                TableInsertion(0, count, -TableRowHalfWidth) == 0 &&
+                TableInsertion(0, count, TableRowHalfWidth) == count &&
+                TableInsertion(0, count, 0) == 9 && projection && noCardColliders;
+        }
+    }
+}

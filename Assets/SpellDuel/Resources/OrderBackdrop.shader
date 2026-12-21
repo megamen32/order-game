@@ -27,15 +27,16 @@ Shader "Order/URP Backdrop"
             half4 Frag(Varyings i) : SV_Target
             {
                 float2 xy = i.plane;
-                float2 ellipse = (xy - float2(.6,.95)) / float2(10.0,7.2);
-                half wash = pow(saturate(1 - dot(ellipse, ellipse)), 1.45);
-                half shade = smoothstep(0.1, .6, max(abs(xy.x)/10,abs(xy.y)/6));
-                half3 cool = half3(.014h,.036h,.087h);
-                half3 warm = half3(.060h,.028h,.021h);
-                half3 from = lerp(cool, warm, smoothstep(-7,8,xy.x));
-                half2 a = abs(frac(xy*.50 + .5) - .5);
-                half rule = smoothstep(.491,.5,max(a.x,a.y)) * wash * .085h;
-                return half4(_BaseColor.rgb * (.35h + shade * .32h) + wash * from + rule * half3(.14h,.25h,.49h), 1);
+                float2 ellipse = (xy - float2(.1,.45)) / float2(10.8,7.8);
+                half wash = pow(saturate(1 - dot(ellipse, ellipse)), 1.95);
+                float row = floor(xy.y / 1.22);
+                float2 block = float2(xy.x / 1.77 + frac(row * .5), xy.y / 1.22);
+                float2 f = frac(block);
+                float2 edge = min(f, 1 - f);
+                half mortar = 1 - smoothstep(.007, .023, min(edge.x, edge.y));
+                half stone = .77h + .26h * frac(sin(dot(floor(block), float2(14.1, 93.7))) * 113.1);
+                half textureGrain = .94h + .11h * frac(sin(dot(floor(xy * 49), float2(31.3, 57.19))) * 3951.4);
+                return half4(_BaseColor.rgb * (.16h + .83h * wash) * stone * textureGrain * (1 - mortar * .48h), 1);
             }
             ENDHLSL
         }

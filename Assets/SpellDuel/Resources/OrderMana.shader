@@ -3,7 +3,7 @@ Shader "Order/URP Mana Surface"
     Properties
     {
         _BaseColor ("Mana color", Color) = (0.25, 0.8, 1, 0.9)
-        _Tilt ("Slope XZ", Vector) = (0, 0, 0, 0)
+        _Tilt ("Slope XZ / speed tint", Vector) = (0, 0, 0, 0)
     }
     SubShader
     {
@@ -35,7 +35,8 @@ Shader "Order/URP Mana Surface"
             half4 Frag(Varyings i) : SV_Target
             {
                 half edge = smoothstep(0.35h, 0.5h, length(i.planar));
-                return half4(saturate(_BaseColor.rgb + edge * 0.4h), _BaseColor.a);
+                half3 tint = lerp(_BaseColor.rgb, half3(.88h, .085h, .035h), saturate(_Tilt.z));
+                return half4(saturate(tint + edge * tint * .42h + edge * .12h), _BaseColor.a);
             }
             ENDHLSL
         }

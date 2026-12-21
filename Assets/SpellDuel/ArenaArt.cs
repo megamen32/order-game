@@ -10,89 +10,117 @@ namespace SpellDuel
         private readonly List<Mesh> artMeshes = new();
         private Mesh blockMesh;
         private Mesh BeveledBlock() => blockMesh ??= Keep(ChamferedPlatform());
-        private static readonly Color Stone = new(.105f, .153f, .23f);
-        private static readonly Color Alloy = new(.29f, .33f, .42f);
-        private static readonly Color DarkAlloy = new(.075f, .10f, .16f);
+        private static readonly Color Stone = new(.49f, .43f, .34f);
+        private static readonly Color Alloy = new(.53f, .34f, .16f);
+        private static readonly Color DarkAlloy = new(.21f, .13f, .085f);
+        private static readonly Color Oak = new(.45f, .25f, .13f);
+        private static readonly Color Brass = new(.64f, .47f, .24f);
 
         private void BuildArenaArt()
         {
-            Visual("Distant floor", ArenaSimulation.LowerFloorCenter, ArenaSimulation.LowerFloorSize,
-                new Color(.025f, .044f, .081f), shader: "OrderBackdrop");
-            var deck = Visual("Obsidian deck", ArenaSimulation.FloorCenter, ArenaSimulation.FloorSize, Stone);
+            Visual("Old flagstone floor", ArenaSimulation.LowerFloorCenter, ArenaSimulation.LowerFloorSize,
+                new Color(.22f, .177f, .127f), shader: "OrderBackdrop");
+            var deck = Visual("Heavy oak duelling table", ArenaSimulation.FloorCenter, ArenaSimulation.FloorSize, Oak);
             deck.GetComponent<MeshFilter>().sharedMesh = Keep(ChamferedPlatform());
-            var mat = deck.GetComponent<MeshRenderer>().sharedMaterial;
-            mat.SetFloat("_Deck", 1);
-            mat.SetFloat("_Metal", .26f);
+            MaterialOf(deck).SetFloat("_Deck", 1);
 
-            Ornament("Lower bevel", new float3(0, -.53f, .6f), new float3(10.75f, .17f, 5.76f), DarkAlloy, .32f);
+            Ornament("Carved table skirt", new float3(0, -.54f, .6f),
+                new float3(10.73f, .18f, 5.76f), DarkAlloy, .05f);
             for (int face = -1; face <= 1; face += 2)
             {
-                Ornament("Long deck edge", new float3(0, -.16f, .6f + face * 3.013f),
-                    new float3(9.8f, .048f, .041f), Alloy, .76f);
-                Ornament("End deck edge", new float3(face * 5.508f, -.16f, .6f),
-                    new float3(.046f, .048f, 4.94f), Alloy, .76f);
-                for (int i = -4; i <= 4; i++)
-                {
-                    float x = i * 1.16f;
-                    var color = i < 0 ? Blue : i > 0 ? Gold : new Color(.47f, .58f, .76f);
-                    Ornament("Edge indicator", new float3(x, -.092f, .6f + face * 3.018f),
-                        new float3(i == 0 ? .30f : .14f, .031f, .05f), color, .1f, .72f);
-                }
+                Ornament("Burnished long edge", new float3(0, -.22f, .6f + face * 3.005f),
+                    new float3(9.8f, .056f, .028f), DarkAlloy, .06f);
+                Ornament("Burnished end edge", new float3(face * 5.502f, -.22f, .6f),
+                    new float3(.035f, .05f, 4.94f), DarkAlloy, .06f);
+                for (int i = -3; i <= 3; i += 2)
+                    Ornament("Hammered brass stud", new float3(i * 1.48f, -.22f, .6f + face * 3.025f),
+                        new float3(.072f, .072f, .039f), Brass, .33f, shape: PrimitiveType.Sphere);
+                for (int side = -1; side <= 1; side += 2)
+                    Ornament("Squared oak foot", new float3(side * 4.65f, -.70f, .6f + face * 2.34f),
+                        new float3(.48f, .34f, .48f), DarkAlloy, .05f);
             }
 
-            var center = new float3(0, .008f, .18f);
-            Ring("Duel seal outer", center, 1.04f, .027f, new Color(.31f, .41f, .58f), .13f, full: false);
-            Ring("Duel seal inner", center, .73f, .020f, new Color(.29f, .38f, .54f), .11f);
-            Ornament("Seal diamond", center + new float3(0, .002f, 0), new float3(.23f, .012f, .23f), Alloy, .42f)
-                .transform.localRotation = Quaternion.Euler(0, 45, 0);
+            // Shallow, dark-brass inlay is drawn onto the wood, not light emitted from it.
+            var center = new float3(0, .009f, .15f);
+            var inlay = new Color(.52f, .366f, .19f);
+            Ring("Inlaid compass outer", center, .91f, .026f, inlay, 0, full: false);
+            Ring("Inlaid compass inner", center, .71f, .017f, inlay, 0);
+            for (int i = 0; i < 8; i++)
+            {
+                float a = i * Mathf.PI / 4f;
+                var point = center + new float3(Mathf.Sin(a) * .80f, .002f, Mathf.Cos(a) * .80f);
+                Ornament("Compass notch", point, new float3(.028f, .012f, i % 2 == 0 ? .22f : .115f),
+                    Brass, .26f).transform.rotation = Quaternion.Euler(0, i * 45, 0);
+            }
+            Ornament("Compass center", center + new float3(0, .002f, 0), new float3(.13f, .012f, .13f),
+                inlay, .26f).transform.rotation = Quaternion.Euler(0, 45, 0);
             for (int side = -1; side <= 1; side += 2)
             {
-                var tint = side < 0 ? Blue : Gold;
                 float x = side * 4f;
-                Ring("Pedestal outer mark", new float3(x, .015f, 0), .78f, .042f, tint, .34f, full: false);
-                Ring("Pedestal inner mark", new float3(x, .014f, 0), .61f, .022f, tint, .16f);
-                for (int i = 0; i < 4; i++)
-                {
-                    float z = .89f + i * .27f;
-                    Ornament("Station index", new float3(x, .012f, z), new float3(.026f, .011f, .13f),
-                        tint * (i == 0 ? .85f : .39f), .10f, .17f);
-                }
-                BuildManaStation(side, tint);
+                Ring("Brass station inlay", new float3(x, .012f, 0), .69f, .023f, inlay, 0);
+                BuildManaStation(side, side < 0 ? Blue : Gold);
+                BuildCandles(side);
             }
         }
+
+        private void BuildCandles(int side)
+        {
+            var basePos = new float3(side * 4.96f, 0, 2.85f);
+            Ornament("Brass candlestick tray", basePos + new float3(0, .036f, 0),
+                new float3(.64f, .072f, .36f), Alloy, .30f, shape: PrimitiveType.Cylinder);
+            for (int i = 0; i < 2; i++)
+            {
+                float h = i == 0 ? .38f : .25f;
+                var at = basePos + new float3(i == 0 ? -.14f : .16f, .07f, i == 0 ? .015f : -.055f);
+                Ornament("Beeswax candle", at + new float3(0, h * .5f, 0),
+                    new float3(.112f, h, .112f), new Color(.84f, .69f, .43f), .02f,
+                    shape: PrimitiveType.Cylinder);
+                Ornament("Candle flame", at + new float3(0, h + .037f, 0),
+                    new float3(.064f, .14f, .064f), new Color(1f, .62f, .22f), 0, .68f,
+                    PrimitiveType.Sphere);
+            }
+        }
+
+        private static UnityEngine.Material MaterialOf(GameObject model) =>
+            model.GetComponent<MeshRenderer>().sharedMaterial;
 
         private void BuildManaStation(int side, Color tint)
         {
             int index = side < 0 ? 0 : 1;
             var pedestal = ArenaSimulation.Pedestal(side);
             var pos = SpellModel.Vial(side);
-            var root = Ornament("Raised pedestal", pedestal, ArenaSimulation.PedestalSize, DarkAlloy, .68f);
+            var root = Ornament("Carved limestone pedestal", pedestal, ArenaSimulation.PedestalSize, Stone, .11f);
             root.GetComponent<MeshFilter>().sharedMesh = Keep(ChamferedPlatform());
-            Ornament("Pedestal foot", pedestal + new float3(0, -.61f, 0), new float3(.69f, .10f, .69f), Alloy, .75f);
-            Ornament("Pedestal crown", pos + new float3(0, -.38f, 0), new float3(.65f, .07f, .65f), Alloy, .78f);
+            MaterialOf(root).SetFloat("_Stone", 1);
+            var foot = Ornament("Limestone plinth", pedestal + new float3(0, -.61f, 0),
+                new float3(.69f, .12f, .69f), Stone * .74f, .06f);
+            MaterialOf(foot).SetFloat("_Stone", 1);
+            var crown = Ornament("Limestone capital", pos + new float3(0, -.38f, 0),
+                new float3(.65f, .11f, .65f), Stone * 1.14f, .08f);
+            MaterialOf(crown).SetFloat("_Stone", 1);
+            for (int y = -1; y <= 1; y += 2)
+                Ornament("Pedestal moulding", pedestal + new float3(0, y * .48f, 0),
+                    new float3(.53f, .042f, .53f), Stone * .81f, .09f);
             for (int face = -1; face <= 1; face += 2)
-            {
-                Ornament("Inset mana seam", pedestal + new float3(0, -.01f, face * .242f),
-                    new float3(.044f, .89f, .015f), tint, .25f, .8f);
-                Ornament("Inset mana seam", pedestal + new float3(face * .242f, -.01f, 0),
-                    new float3(.015f, .89f, .044f), tint, .25f, .8f);
-            }
+                Ornament("Carved lozenge", pedestal + new float3(0, .015f, face * .245f),
+                    new float3(.15f, .15f, .015f), Brass, .31f)
+                    .transform.localRotation = Quaternion.Euler(0, 0, 45);
 
             var vial = new GameObject(side < 0 ? "Glacial mana vial" : "Amber mana vial");
             vial.transform.SetParent(transform);
             vial.transform.position = Point(pos);
             vials[index] = vial;
             var shell = Visual("Shaped glass", pos, ArenaSimulation.VialSize,
-                new Color(tint.r, tint.g, tint.b, .24f), shader: "OrderGlass");
+                new Color(.83f, .74f, .59f, .17f), shader: "OrderGlass");
             shell.GetComponent<MeshFilter>().sharedMesh = Keep(VialShell());
             shell.transform.SetParent(vial.transform);
-            var stopper = Ornament("Brushed-metal cap", pos + new float3(0, .335f, 0), new float3(.216f, .105f, .216f),
-                Alloy, .92f, shape: PrimitiveType.Cylinder);
+            var stopper = Ornament("Cork stopper", pos + new float3(0, .335f, 0), new float3(.216f, .105f, .216f),
+                new Color(.47f, .289f, .14f), .06f, shape: PrimitiveType.Cylinder);
             stopper.transform.SetParent(vial.transform);
             var band = Ornament("Vial base ring", pos + new float3(0, -.299f, 0), new float3(.35f, .052f, .35f),
                 Alloy, .82f, shape: PrimitiveType.Cylinder);
             band.transform.SetParent(vial.transform);
-            var stopperLight = Ring("Cap accent", pos + new float3(0, .39f, 0), .102f, .012f, tint, .50f);
+            var stopperLight = Ring("Brass cap trim", pos + new float3(0, .39f, 0), .102f, .012f, Brass, 0);
             stopperLight.transform.SetParent(vial.transform);
             var meniscus = Visual("Liquid surface", pos + new float3(0, -.045f, 0), new float3(.445f, .035f, .445f),
                 new Color(tint.r, tint.g, tint.b, .94f), PrimitiveType.Cylinder, "OrderMana");

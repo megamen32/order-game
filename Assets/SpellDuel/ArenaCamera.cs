@@ -125,12 +125,9 @@ namespace SpellDuel
             float left = (width - Mathf.Min(1150, width - 52)) * .5f;
             float wide = width - 2 * left;
             if (guiPoint.y >= height - 157 || CameraControlsRect(left, wide).Contains(guiPoint)) return false;
-            for (int side = 0; side < laneStrips.Length; side++)
-            {
-                Rect strip = ChainStrip(width, height, side);
-                if (strip.Contains(guiPoint) || ChainControlRect(strip).Contains(guiPoint)) return false;
-            }
-            return true;
+            for (int side = 0; side < 2; side++)
+                if (SideControls(left + side * 115, height, side).Contains(guiPoint)) return false;
+            return !TryTablePoint(point, out Vector3 world) || TableRowOf(world) < 0;
         }
 
         private void Orbit(Vector2 pixels)

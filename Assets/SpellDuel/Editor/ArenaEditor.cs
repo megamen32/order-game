@@ -126,6 +126,8 @@ namespace SpellDuel
             var tilt = DuelPrototype.ManaTilt(attack, hit, vial, Quaternion.identity);
             Require(hit > 0 && tilt.magnitude > .16f && Vector2.Dot(tilt, impulse) < 0,
                 "The visual mana surface must tilt visibly against a lateral impact.");
+            Require(DuelPrototype.ManaDanger(0) == 0 && DuelPrototype.ManaDanger(2.4f) > 0 &&
+                    DuelPrototype.ManaDanger(2.7f) == 1, "The mana speed tint must switch smoothly and fully.");
             Debug.Log($"ORDER_MANA_IMPACT_OK tick={hit}, tilt={tilt.magnitude:F2}");
         }
 
@@ -140,7 +142,7 @@ namespace SpellDuel
             Require(UnityEngine.Rendering.GraphicsSettings.defaultRenderPipeline is
                 UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset,
                 "The default render pipeline must be URP.");
-            foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana", "OrderBackdrop" })
+            foreach (string name in new[] { "OrderArena", "OrderGlass", "OrderMana", "OrderBackdrop", "OrderTableCard" })
                 Require(Resources.Load<Shader>(name) != null, "Missing URP shader: " + name);
         }
 

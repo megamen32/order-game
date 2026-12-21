@@ -43,12 +43,13 @@ namespace SpellDuel
             cam.transform.LookAt(new Vector3(0, .45f, .48f));
             cam.orthographic = true;
             cam.orthographicSize = 4.35f;
-            cam.backgroundColor = new Color(.012f, .022f, .046f);
+            cam.backgroundColor = new Color(.055f, .035f, .021f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             var sun = new GameObject("Key light").AddComponent<Light>();
             sun.transform.SetParent(transform);
             sun.type = LightType.Directional;
-            sun.intensity = 1.4f;
+            sun.intensity = 1.42f;
+            sun.color = new Color(1f, .88f, .72f);
             sun.transform.rotation = Quaternion.Euler(49, -28, 0);
 
             BuildArenaArt();
@@ -113,7 +114,7 @@ namespace SpellDuel
                     vials[vial].transform.SetPositionAndRotation(Point(body.Position), rotation);
                     vials[vial].SetActive((broken & (1 << vial)) == 0);
                     var tilt = ManaTilt(trace, frame, i, rotation);
-                    mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, 0, 0));
+                    mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, ManaDanger(math.length(body.Velocity)), 0));
                     continue;
                 }
                 var renderedShape = (body.Shape, body.CutAxes, body.PositiveCuts);
@@ -153,6 +154,9 @@ namespace SpellDuel
             sections.Add((axes, signs), mesh);
             return mesh;
         }
+
+        internal static float ManaDanger(float speed) => Mathf.SmoothStep(0f, 1f,
+            Mathf.InverseLerp(2.2f, 2.7f, speed));
 
         // A visual-only response to the same recorded motion used by the replay.
         internal static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
