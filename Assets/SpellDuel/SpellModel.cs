@@ -24,10 +24,10 @@ namespace SpellDuel
         public readonly int Id;
         public readonly float3 Position, Velocity, AngularVelocity;
         public readonly quaternion Rotation;
-        public readonly float Scale;
-        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f)
+        public readonly float Scale, Mass;
+        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f)
         {
-            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale;
+            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass;
         }
     }
 
@@ -59,7 +59,8 @@ namespace SpellDuel
     internal static class SpellModel
     {
         public static int VialId(int side) => side < 0 ? -2 : -1;
-        public static float3 Vial(int side) => new float3(side * 4f, .94f, 0);
+        public const float PedestalHeight = 1.35f;
+        public static float3 Vial(int side) => new float3(side * 4f, PedestalHeight + .34f, 0);
         public static bool IsLeftObject(int id) => (id & 1) == 0;
 
         public static SpellRule Then(SpellRule first, SpellRule second) =>
@@ -76,14 +77,18 @@ namespace SpellDuel
         {
             if (!current.HasValue) return null;
             var cube = current.Value;
+            const float pushSpeed = 11f;
             var direction = new float3(-context.Side, 0, 0);
+            var impulse = direction * pushSpeed;
             if (context.AimAtVial)
             {
                 var delta = Vial(-context.Side) - cube.Position;
-                delta.y = 0;
-                direction = math.normalizesafe(delta, direction);
+                var flat = new float3(delta.x, 0, delta.z);
+                var travel = math.max(.12f, math.length(flat) / pushSpeed);
+                impulse = math.normalizesafe(flat, direction) * pushSpeed;
+                impulse.y = delta.y / travel + 4.905f * travel;
             }
-            return new BodyState(cube.Id, cube.Position, cube.Velocity + direction * 11f, cube.Rotation, cube.AngularVelocity, cube.Scale);
+            return new BodyState(cube.Id, cube.Position, cube.Velocity + impulse, cube.Rotation, cube.AngularVelocity, cube.Scale, cube.Mass);
         }
 
         private static BodyState? Shrink(SpellContext context, BodyState? current)
@@ -91,7 +96,7 @@ namespace SpellDuel
             if (!current.HasValue) return null;
             var cube = current.Value;
             return new BodyState(cube.Id, cube.Position, cube.Velocity, cube.Rotation, cube.AngularVelocity,
-                math.max(.25f, cube.Scale * .5f));
+                math.max(.25f, cube.Scale * .5f), cube.Mass);
         }
 
         private static BodyState? Spin(SpellContext context, BodyState? current)
@@ -99,7 +104,7 @@ namespace SpellDuel
             if (!current.HasValue) return null;
             var cube = current.Value;
             return new BodyState(cube.Id, cube.Position, cube.Velocity, cube.Rotation,
-                cube.AngularVelocity + new float3(2f, context.Side * 5f, 0), cube.Scale);
+                cube.AngularVelocity + new float3(2f, context.Side * 5f, 0), cube.Scale, cube.Mass);
         }
 
         public static SpellRule Compile(IReadOnlyList<Card> cards)

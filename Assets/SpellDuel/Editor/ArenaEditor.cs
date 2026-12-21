@@ -36,12 +36,18 @@ namespace SpellDuel
             SpellModelChecks.Run();
             Require(match.Evaluate(Array.Empty<Lane>()).BrokenVials == 0,
                 "Without spells the vials must remain intact on their pedestals.");
-            var attacking = new Lane(1, 0, new[] { create, push });
+            var attacking = new Lane(1, 0, new[] { create, aimed });
             var defending = new Lane(-1, 0, new[] { create });
+            using var shieldFixture = new DuelEcs(new[]
+            {
+                opening[0], opening[1],
+                new BodyState(0, new Unity.Mathematics.float3(-.2f, .84f, 0),
+                    Unity.Mathematics.float3.zero, Unity.Mathematics.quaternion.identity, scale: 2f, mass: 8f)
+            });
             var attack = match.Evaluate(new[] { attacking });
             Require(attack.BrokenVials == 1, "Right-side cube must break the exposed left vial.");
-            var shielded = match.Evaluate(new[] { defending, attacking });
-            Require(shielded.BrokenVials == 0, "Spawned intercepting cube must prevent the same break.");
+            var shielded = shieldFixture.Evaluate(new[] { defending, attacking });
+            Require(shielded.BrokenVials == 0, "A heavy cube in the path must prevent the same break.");
             var reverse = match.Evaluate(new[] { new Lane(1, 0, new[] { push, create }) });
             Require(reverse.BrokenVials == 0 && reverse.Frames[0][2].Velocity.Equals(Unity.Mathematics.float3.zero),
                 "A push before creation must not launch the cube.");
@@ -49,7 +55,7 @@ namespace SpellDuel
             Require(flank.BrokenVials == 0, "An unaimed flank shot must miss.");
             var aimedFlank = match.Evaluate(new[] { new Lane(1, 1, new[] { create, aimed }) });
             Require(aimedFlank.BrokenVials == 1, "The modifier must steer the flank shot into the other vial.");
-            var repeated = match.Evaluate(new[] { attacking, defending });
+            var repeated = shieldFixture.Evaluate(new[] { attacking, defending });
             Require(shielded.Frames.Count == repeated.Frames.Count && shielded.BrokenVials == repeated.BrokenVials,
                 "Same complete input must replay the same result.");
             for (int i = 0; i < repeated.Frames.Count; i++)

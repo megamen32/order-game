@@ -26,13 +26,15 @@ namespace SpellDuel
         private const float BreakSpeed = 2.35f;
         public static float3 FloorSize => new float3(11f, .5f, 6f);
         public static float3 FloorCenter => new float3(0, -.25f, .6f);
+        public static float3 LowerFloorSize => new float3(35f, .5f, 30f);
+        public static float3 LowerFloorCenter => new float3(0, -1.05f, .6f);
         public static float3 VialSize => new float3(.58f, .68f, .58f);
-        public static float3 PedestalSize => new float3(.42f, .60f, .42f);
-        public static float3 Pedestal(int side) => new float3(side * 4f, .30f, 0);
+        public static float3 PedestalSize => new float3(.48f, SpellModel.PedestalHeight, .48f);
+        public static float3 Pedestal(int side) => new float3(side * 4f, SpellModel.PedestalHeight / 2f, 0);
         public static BodyState[] OpeningSnapshot() => new[]
         {
-            new BodyState(SpellModel.VialId(-1), SpellModel.Vial(-1), float3.zero, quaternion.identity),
-            new BodyState(SpellModel.VialId(1), SpellModel.Vial(1), float3.zero, quaternion.identity)
+            new BodyState(SpellModel.VialId(-1), SpellModel.Vial(-1), float3.zero, quaternion.identity, mass: .24f),
+            new BodyState(SpellModel.VialId(1), SpellModel.Vial(1), float3.zero, quaternion.identity, mass: .24f)
         };
         public const float CubeSize = .84f;
 
@@ -45,9 +47,10 @@ namespace SpellDuel
             int n = bodies.Length, broken = 0;
             var cubeShape = Shape(new float3(CubeSize), .84f);
             var floorShape = Shape(FloorSize, .84f);
+            var lowerFloorShape = Shape(LowerFloorSize, .71f);
             var vialShape = Shape(VialSize, .18f);
             var pedestalShape = Shape(PedestalSize, .22f);
-            var world = new PhysicsWorld(3, n, 0);
+            var world = new PhysicsWorld(4, n, 0);
             var context = new SimulationContext();
             var frames = new List<BodyState[]>(Horizon + 1) { bodies };
             try
@@ -63,7 +66,7 @@ namespace SpellDuel
                     var shape = isVial ? vialShape : cubeShape;
                     rigid[i] = Body(shape, pose, i, bodies[i].Scale);
                     var mass = shape.Value.MassProperties;
-                    var physicalMass = isVial ? .24f : 1f;
+                    var physicalMass = bodies[i].Mass;
                     mass.Scale(bodies[i].Scale);
                     motion[i] = new MotionData
                     {
@@ -83,8 +86,9 @@ namespace SpellDuel
                     };
                 }
                 rigid[n] = Body(floorShape, new RigidTransform(quaternion.identity, FloorCenter), n);
-                rigid[n + 1] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(-1)), n + 1);
-                rigid[n + 2] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(1)), n + 2);
+                rigid[n + 1] = Body(lowerFloorShape, new RigidTransform(quaternion.identity, LowerFloorCenter), n + 1);
+                rigid[n + 2] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(-1)), n + 2);
+                rigid[n + 3] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(1)), n + 3);
                 world.UpdateIndexMaps();
 
                 var gravity = new float3(0, -9.81f, 0);
@@ -113,7 +117,7 @@ namespace SpellDuel
                     {
                         int a = hit.BodyIndexA, b = hit.BodyIndexB;
                         // Only a sufficiently hard contact with the arena floor shatters glass.
-                        int vial = a == n ? b : b == n ? a : -1;
+                        int vial = a == n || a == n + 1 ? b : b == n || b == n + 1 ? a : -1;
                         if (vial < 0 || vial >= n || bodies[vial].Id >= 0) continue;
                         if (before[vial].y <= -BreakSpeed)
                             broken |= bodies[vial].Id == SpellModel.VialId(-1) ? 1 : 2;
@@ -124,7 +128,7 @@ namespace SpellDuel
                     {
                         var pose = motion[i].WorldFromMotion;
                         next[i] = new BodyState(bodies[i].Id, pose.pos, velocity[i].LinearVelocity, pose.rot,
-                            velocity[i].AngularVelocity, bodies[i].Scale);
+                            velocity[i].AngularVelocity, bodies[i].Scale, bodies[i].Mass);
                     }
                     frames.Add(next);
                 }
@@ -136,6 +140,7 @@ namespace SpellDuel
                 world.Dispose();
                 cubeShape.Dispose();
                 floorShape.Dispose();
+                lowerFloorShape.Dispose();
                 vialShape.Dispose();
                 pedestalShape.Dispose();
             }

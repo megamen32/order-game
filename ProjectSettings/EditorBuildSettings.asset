@@ -4,5 +4,8 @@
 EditorBuildSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 2
-  m_Scenes: []
+  m_Scenes:
+  - enabled: 1
+    path: Assets/SpellDuel/Arena.unity
+    guid: 1d18f36e191af4eee9a0b18673fa71a2
   m_configObjects: {}

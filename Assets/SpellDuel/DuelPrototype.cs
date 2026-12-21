@@ -50,6 +50,8 @@ namespace SpellDuel
             sun.intensity = 1.4f;
             sun.transform.rotation = Quaternion.Euler(49, -32, 0);
 
+            Visual("Lower arena floor", ArenaSimulation.LowerFloorCenter, ArenaSimulation.LowerFloorSize,
+                new Color(.035f, .055f, .081f));
             Visual("Arena", ArenaSimulation.FloorCenter, ArenaSimulation.FloorSize, new Color(.11f, .19f, .29f));
             for (int i = 0; i < 2; i++)
             {
@@ -80,7 +82,7 @@ namespace SpellDuel
                     new Color(.23f, .35f, .49f));
 
             cards[2].Add(new Card(CardKind.CreateCube));
-            cards[2].Add(new Card(CardKind.Push));
+            cards[2].Add(new Card(CardKind.Push, Modifier.AimAtVial));
             Refresh();
             return cam;
         }
