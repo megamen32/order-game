@@ -79,6 +79,9 @@ namespace SpellDuel
             Require(geometry.Frames[0].Count == 5 && geometry.Frames[0][3].Shape == BodyShape.Hemisphere &&
                     geometry.Frames[geometry.Frames.Count - 1][3].Shape == BodyShape.Hemisphere,
                 "Box, ellipsoid and hemisphere colliders must go through the same solver and preserve shape.");
+            var quads = match.Evaluate(new[] { new Lane(-1, 0, new[] { create, split, push }) });
+            Require(quads.Frames[0].Count == 6 && quads.Frames[5].Count == 6,
+                "All four box parts and both vials must stay in the same simulation.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
         }

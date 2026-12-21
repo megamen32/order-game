@@ -147,13 +147,17 @@ namespace SpellDuel
                     body.With(id: b, position: body.Position + axis * .004f, mass: half, shape: BodyShape.Hemisphere)
                 };
             }
-            var offset = axis * (BaseSize * body.Scale * body.Aspect.x * .25f + .004f);
-            var aspect = body.Aspect * new float3(.5f, 1, 1);
-            return new[]
+            var quadrants = new BodyState[4];
+            var aspect = body.Aspect * new float3(.5f, 1, .5f);
+            var x = BaseSize * body.Scale * body.Aspect.x * .25f + .004f;
+            var z = BaseSize * body.Scale * body.Aspect.z * .25f + .004f;
+            for (int i = 0; i < quadrants.Length; i++)
             {
-                body.With(id: a, position: body.Position - offset, mass: half, aspect: aspect),
-                body.With(id: b, position: body.Position + offset, mass: half, aspect: aspect)
-            };
+                var local = new float3((i & 1) == 0 ? -x : x, 0, (i & 2) == 0 ? -z : z);
+                quadrants[i] = body.With(id: body.Id | ((i + 1) * FragmentBit),
+                    position: body.Position + math.rotate(body.Rotation, local), mass: half * .5f, aspect: aspect);
+            }
+            return quadrants;
         }
 
         public static SpellRule Compile(IReadOnlyList<Card> cards)

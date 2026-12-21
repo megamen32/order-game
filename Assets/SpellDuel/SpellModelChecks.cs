@@ -51,8 +51,12 @@ namespace SpellDuel
                 "Independent lanes must keep distinct object identities.");
 
             var split = SpellModel.Compile(new[] { create, new Card(CardKind.Split) })(context, Array.Empty<BodyState>());
-            Require(split.Count == 2 && split[0].Id != split[1].Id && split[0].Mass + split[1].Mass == 1f &&
-                    split[0].Aspect.x == .5f, "Splitting makes two distinct half-mass boxes.");
+            Require(split.Count == 4, "A cross-cut cube must produce four pieces.");
+            var seen = new System.Collections.Generic.HashSet<int>();
+            foreach (var part in split)
+                Require(seen.Add(part.Id) && part.Mass == .25f && part.Aspect.x == .5f &&
+                        part.Aspect.y == 1f && part.Aspect.z == .5f,
+                    "The four parts must have unique IDs, quarter mass and the correct box proportions.");
             var sphere = new Card(CardKind.CreateSphere);
             var shaped = SpellModel.Compile(new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), new Card(CardKind.Grow) })
                 (context, Array.Empty<BodyState>())[0];
