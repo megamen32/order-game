@@ -146,6 +146,8 @@ namespace SpellDuel
                 }
                 Vector3 e = Corner(i, .5f, .482f), f = Corner(next, .5f, .482f);
                 Face(vertices, indices, e, f, new Vector3(0, .5f, 0), new Vector3(0, .5f, 0), Vector3.up);
+                Vector3 g = Corner(i, -.5f, .465f), k = Corner(next, -.5f, .465f);
+                Face(vertices, indices, g, k, new Vector3(0, -.5f, 0), new Vector3(0, -.5f, 0), Vector3.down);
             }
             return MeshFrom("Chamfered stone", vertices, indices);
 

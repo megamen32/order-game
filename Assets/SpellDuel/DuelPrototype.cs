@@ -85,6 +85,7 @@ namespace SpellDuel
 
         private void Update()
         {
+            UpdateArenaCamera();
             if (shadow == null) return;
             var trace = cast ?? shadow;
             int ticks = Mathf.Max(0, (int)((Time.unscaledTime - playbackStart) * ArenaSimulation.TickRate));

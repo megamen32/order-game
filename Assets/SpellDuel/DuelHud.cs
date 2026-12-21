@@ -31,6 +31,7 @@ namespace SpellDuel
             Input.simulateMouseWithTouches = true;
             camera.rect = new Rect(0, .23f, 1, .72f);
             camera.orthographicSize = 3.65f;
+            PrepareArenaCamera(camera);
             hudReady = true;
             var captureFile = System.Environment.GetEnvironmentVariable("ORDER_HUD_CAPTURE");
             if (!string.IsNullOrWhiteSpace(captureFile)) StartCoroutine(CaptureHud(captureFile));
@@ -59,6 +60,13 @@ namespace SpellDuel
                 yield break;
             }
             Debug.Log("ORDER_HUD_POINTER_CHECK_OK");
+            if (!VerifyArenaCamera())
+            {
+                Debug.LogError("ORDER_CAMERA_CHECK_FAILED");
+                Application.Quit(1);
+                yield break;
+            }
+            Debug.Log("ORDER_CAMERA_CHECK_OK");
             yield return new WaitForSecondsRealtime(.18f);
             yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(file);
@@ -101,6 +109,7 @@ namespace SpellDuel
             var statusColor = reveal && verdict == RoundVerdict.RightWins ? Gold : Blue;
             Panel(new Rect(left + wide - 221, 34, 221, 42), Tile, statusColor * .5f);
             Label(new Rect(left + wide - 214, 34, 208, 42), status, 13, statusColor, TextAnchor.MiddleCenter, true);
+            DrawCameraControls(left, wide);
 
             Panel(new Rect(left, top, wide, PanelHeight), Ink, new Color(.24f, .33f, .44f));
             Fill(new Rect(left + 1, top + 1, wide - 2, 2), new Color(.24f, .38f, .56f));
