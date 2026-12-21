@@ -30,25 +30,41 @@ namespace SpellDuel
             var relaid = new[] { create, push };
             var savedSpell = SpellModel.Compile(relaid);
             relaid[1] = aimed;
-            var saved = savedSpell(context, null).Value;
-            var modified = SpellModel.Compile(relaid)(context, null).Value;
+            var saved = savedSpell(context, Array.Empty<BodyState>())[0];
+            var modified = SpellModel.Compile(relaid)(context, Array.Empty<BodyState>())[0];
             Require(saved.Id == modified.Id && saved.Position.Equals(modified.Position),
                 "A black card must not rebind the lane target.");
             Require(saved.Velocity.z == 0 && modified.Velocity.z < 0,
                 "Saved spell is a reusable value; replacing a card produces a different rule.");
 
-            var mixed = SpellModel.Compile(new[] { create, aimed, push })(context, null).Value;
+            var mixed = SpellModel.Compile(new[] { create, aimed, push })(context, Array.Empty<BodyState>())[0];
             Require(mixed.Velocity.z.Equals(modified.Velocity.z) && mixed.Velocity.x < modified.Velocity.x,
                 "A black card changes only its own white card, not the next push.");
             var shrink = new Card(CardKind.Shrink);
             var spin = new Card(CardKind.Spin);
-            var altered = SpellModel.Compile(new[] { create, shrink, spin })(context, null).Value;
+            var altered = SpellModel.Compile(new[] { create, shrink, spin })(context, Array.Empty<BodyState>())[0];
             Require(altered.Scale == .5f && altered.AngularVelocity.y != 0,
                 "Size and spin must be explicit inputs to the same physics, not render-only effects.");
             var otherLane = new Lane(-1, 0, new[] { create });
             var independent = SpellModel.Compose(shelf, new[] { plain, otherLane });
             Require(independent.Length == 2 && independent[0].Id != independent[1].Id,
                 "Independent lanes must keep distinct object identities.");
+
+            var split = SpellModel.Compile(new[] { create, new Card(CardKind.Split) })(context, Array.Empty<BodyState>());
+            Require(split.Count == 2 && split[0].Id != split[1].Id && split[0].Mass + split[1].Mass == 1f &&
+                    split[0].Aspect.x == .5f, "Splitting makes two distinct half-mass boxes.");
+            var sphere = new Card(CardKind.CreateSphere);
+            var shaped = SpellModel.Compile(new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), new Card(CardKind.Grow) })
+                (context, Array.Empty<BodyState>())[0];
+            Require(shaped.Shape == BodyShape.Sphere && shaped.Aspect.z == .5f && shaped.Aspect.y == 1f && shaped.Scale == 1.5f,
+                "Axial compression and uniform scale are independent.");
+            var heavy = SpellModel.Compile(new[] { create, new Card(CardKind.Heavier), push })(context, Array.Empty<BodyState>())[0];
+            var light = SpellModel.Compile(new[] { create, new Card(CardKind.Lighter), push })(context, Array.Empty<BodyState>())[0];
+            Require(heavy.Mass == 2f && light.Mass == .5f && Math.Abs(heavy.Velocity.x) < Math.Abs(light.Velocity.x),
+                "Mass changes acceleration from the same push, not object size.");
+            var hemispheres = SpellModel.Compile(new[] { sphere, new Card(CardKind.Split) })(context, Array.Empty<BodyState>());
+            Require(hemispheres.Count == 2 && hemispheres[0].Shape == BodyShape.Hemisphere &&
+                    hemispheres[1].Shape == BodyShape.Hemisphere, "A sphere splits into hemispheres, not smaller spheres.");
         }
 
         private static void Require(bool condition, string message)

@@ -8,6 +8,8 @@ namespace SpellDuel
     {
         private readonly List<Card>[] cards = { new(), new(), new(), new() };
         private readonly Dictionary<int, GameObject> cubes = new();
+        private readonly Dictionary<int, BodyShape> drawnShapes = new();
+        private Mesh hemisphere;
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
@@ -141,16 +143,35 @@ namespace SpellDuel
                     mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, 0, 0));
                     continue;
                 }
-                if (!cubes.TryGetValue(body.Id, out var model))
+                if (!cubes.TryGetValue(body.Id, out var model) || drawnShapes[body.Id] != body.Shape)
                 {
-                    model = Visual("Cube " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
-                        SpellModel.IsLeftObject(body.Id) ? Blue : Gold);
-                    cubes.Add(body.Id, model);
+                    if (model != null) Release(model);
+                    var kind = body.Shape == BodyShape.Box ? PrimitiveType.Cube : PrimitiveType.Sphere;
+                    model = Visual("Body " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
+                        SpellModel.IsLeftObject(body.Id) ? Blue : Gold, kind);
+                    if (body.Shape == BodyShape.Hemisphere)
+                        model.GetComponent<MeshFilter>().sharedMesh = HemisphereMesh();
+                    cubes[body.Id] = model;
+                    drawnShapes[body.Id] = body.Shape;
                 }
                 model.SetActive(true);
-                model.transform.localScale = Vector3.one * (ArenaSimulation.CubeSize * body.Scale);
+                model.transform.localScale = Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
                 model.transform.SetPositionAndRotation(Point(body.Position), rotation);
             }
+        }
+
+        private Mesh HemisphereMesh()
+        {
+            if (hemisphere != null) return hemisphere;
+            var points = RoundGeometry.Hemisphere();
+            var vertices = new Vector3[points.Length + 1];
+            for (int i = 0; i < points.Length; i++) vertices[i] = Point(points[i]);
+            hemisphere = new Mesh { name = "Cut hemisphere" };
+            hemisphere.vertices = vertices;
+            hemisphere.triangles = RoundGeometry.HemisphereFaces(points);
+            hemisphere.RecalculateNormals();
+            hemisphere.RecalculateBounds();
+            return hemisphere;
         }
 
         private static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
@@ -200,6 +221,7 @@ namespace SpellDuel
         {
             match?.Dispose();
             foreach (var m in materials) Release(m);
+            if (hemisphere != null) Release(hemisphere);
         }
 
         private static void Release(UnityEngine.Object value)
@@ -227,15 +249,10 @@ namespace SpellDuel
                 for (int k = 0; k < cards[row].Count; k++)
                 {
                     var c = cards[row][k];
-                    string label = c.Kind switch
-                    {
-                        CardKind.CreateCube => "Создать куб",
-                        CardKind.Push => "Толкнуть",
-                        CardKind.Shrink => "Уменьшить",
-                        CardKind.Spin => "Закрутить",
-                        _ => "?"
-                    };
+                    string label = CardLabel(c.Kind);
                     if (c.Black == Modifier.AimAtVial) label += " ♠";
+                    if (c.Black == Modifier.AxisY) label += " Y";
+                    if (c.Black == Modifier.AxisZ) label += " Z";
                     if (lane == row && selected == k) label = "[" + label + "]";
                     if (GUILayout.Button(label)) { lane = row; selected = k; }
                 }
@@ -243,10 +260,16 @@ namespace SpellDuel
             }
             GUILayout.Label(selected < 0 ? "Позиция вставки: в конец" : "Позиция вставки: перед выбранной картой");
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("+ Создать куб")) Insert(new Card(CardKind.CreateCube));
-            if (GUILayout.Button("+ Толкнуть")) Insert(new Card(CardKind.Push));
-            if (GUILayout.Button("+ Уменьшить")) Insert(new Card(CardKind.Shrink));
-            if (GUILayout.Button("+ Закрутить")) Insert(new Card(CardKind.Spin));
+            foreach (var kind in new[] { CardKind.CreateCube, CardKind.CreateSphere, CardKind.Push, CardKind.Split })
+                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            foreach (var kind in new[] { CardKind.Shrink, CardKind.Grow, CardKind.Compress })
+                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            foreach (var kind in new[] { CardKind.Heavier, CardKind.Lighter, CardKind.Spin })
+                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
             if (GUILayout.Button("В конец")) selected = -1;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
@@ -261,6 +284,18 @@ namespace SpellDuel
                 var card = cards[lane][selected];
                 cards[lane][selected] = new Card(CardKind.Push,
                     card.Black == Modifier.AimAtVial ? Modifier.None : Modifier.AimAtVial);
+                Refresh();
+            }
+            GUI.enabled = build && selected >= 0 && cards[lane][selected].Kind == CardKind.Compress;
+            if (GUILayout.Button("Ось сжатия") && selected >= 0)
+            {
+                var axis = cards[lane][selected].Black switch
+                {
+                    Modifier.AxisY => Modifier.AxisZ,
+                    Modifier.AxisZ => Modifier.AxisX,
+                    _ => Modifier.AxisY
+                };
+                cards[lane][selected] = new Card(CardKind.Compress, axis);
                 Refresh();
             }
             GUI.enabled = true;
@@ -278,6 +313,21 @@ namespace SpellDuel
             GUILayout.EndScrollView();
             GUILayout.EndArea();
         }
+
+        private static string CardLabel(CardKind kind) => kind switch
+        {
+            CardKind.CreateCube => "Куб",
+            CardKind.CreateSphere => "Шар",
+            CardKind.Push => "Толкнуть",
+            CardKind.Split => "Разделить",
+            CardKind.Shrink => "Уменьшить",
+            CardKind.Grow => "Увеличить",
+            CardKind.Compress => "Сжать",
+            CardKind.Heavier => "Утяжелить",
+            CardKind.Lighter => "Облегчить",
+            CardKind.Spin => "Закрутить",
+            _ => "?"
+        };
 
         private void Insert(Card card)
         {

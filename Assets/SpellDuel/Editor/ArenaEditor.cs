@@ -69,6 +69,16 @@ namespace SpellDuel
             }
             Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Count == 2,
                 "A deleted lane must not leave the old spell in the ECS world.");
+            var sphere = new Card(CardKind.CreateSphere);
+            var split = new Card(CardKind.Split);
+            var geometry = match.Evaluate(new[]
+            {
+                new Lane(-1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), split }),
+                new Lane(1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisY) })
+            });
+            Require(geometry.Frames[0].Count == 5 && geometry.Frames[0][3].Shape == BodyShape.Hemisphere &&
+                    geometry.Frames[geometry.Frames.Count - 1][3].Shape == BodyShape.Hemisphere,
+                "Box, ellipsoid and hemisphere colliders must go through the same solver and preserve shape.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
         }

@@ -3,8 +3,8 @@ using Unity.Mathematics;
 
 namespace SpellDuel
 {
-    internal enum CardKind { CreateCube, Push, Shrink, Spin }
-    internal enum Modifier { None, AimAtVial }
+    internal enum CardKind { CreateCube, Push, Shrink, Spin, CreateSphere, Grow, Compress, Heavier, Lighter, Split }
+    internal enum Modifier { None, AimAtVial, AxisX, AxisY, AxisZ }
     internal readonly struct Card
     {
         public readonly CardKind Kind;
@@ -19,16 +19,26 @@ namespace SpellDuel
         public Lane(int side, int slot, IReadOnlyList<Card> whites) { Side = side; Slot = slot; Whites = whites; }
     }
 
+    internal enum BodyShape { Box, Sphere, Hemisphere }
+
     internal readonly struct BodyState
     {
         public readonly int Id;
         public readonly float3 Position, Velocity, AngularVelocity;
         public readonly quaternion Rotation;
         public readonly float Scale, Mass;
-        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f)
+        public readonly float3 Aspect;
+        public readonly BodyShape Shape;
+        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f, float3? aspect = null, BodyShape shape = BodyShape.Box)
         {
-            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass;
+            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass; Aspect = aspect ?? new float3(1f); Shape = shape;
         }
+
+        public BodyState With(int? id = null, float3? position = null, float3? velocity = null,
+            quaternion? rotation = null, float3? angular = null, float? scale = null, float? mass = null,
+            float3? aspect = null, BodyShape? shape = null) => new BodyState(id ?? Id, position ?? Position,
+                velocity ?? Velocity, rotation ?? Rotation, angular ?? AngularVelocity, scale ?? Scale,
+                mass ?? Mass, aspect ?? Aspect, shape ?? Shape);
     }
 
 
@@ -56,15 +66,17 @@ namespace SpellDuel
     {
         public readonly int Side, Slot, ObjectId;
         public readonly bool AimAtVial;
-        public SpellContext(int side, int slot, bool aimAtVial = false)
+        public readonly int Axis;
+        public SpellContext(int side, int slot, bool aimAtVial = false, int axis = 0)
         {
-            Side = side; Slot = slot; ObjectId = side < 0 ? 2 * slot : 2 * slot + 1; AimAtVial = aimAtVial;
+            Side = side; Slot = slot; ObjectId = side < 0 ? 2 * slot : 2 * slot + 1; AimAtVial = aimAtVial; Axis = axis;
         }
-        public SpellContext WithAim() => new SpellContext(Side, Slot, true);
+        public SpellContext WithAim() => new SpellContext(Side, Slot, true, Axis);
+        public SpellContext WithAxis(int axis) => new SpellContext(Side, Slot, AimAtVial, axis);
     }
 
     // White cards are rules over a lane's object; a black card transforms a rule.
-    internal delegate BodyState? SpellRule(SpellContext context, BodyState? current);
+    internal delegate IReadOnlyList<BodyState> SpellRule(SpellContext context, IReadOnlyList<BodyState> current);
 
     internal static class SpellModel
     {
@@ -76,17 +88,28 @@ namespace SpellDuel
         public static SpellRule Then(SpellRule first, SpellRule second) =>
             (context, current) => second(context, first(context, current));
 
-        private static SpellRule Aim(SpellRule action) =>
-            (context, current) => action(context.WithAim(), current);
 
-        private static BodyState? Create(SpellContext context, BodyState? current) =>
-            current ?? new BodyState(context.ObjectId, new float3(context.Side * 1.65f, .42f, context.Slot * 1.5f),
-                float3.zero, quaternion.identity);
+        public const float BaseSize = .84f;
+        private const int FragmentBit = 1 << 22;
+        private static int RootId(int id) => id < 0 ? id : id & (FragmentBit - 1);
 
-        private static BodyState? Push(SpellContext context, BodyState? current)
+        private static SpellRule Map(System.Func<SpellContext, BodyState, BodyState> effect) =>
+            (context, current) =>
+            {
+                var result = new BodyState[current.Count];
+                for (int i = 0; i < result.Length; i++) result[i] = effect(context, current[i]);
+                return result;
+            };
+
+        private static SpellRule Create(BodyShape shape) => (context, current) =>
+            current.Count != 0 ? current : new[]
+            {
+                new BodyState(context.ObjectId, new float3(context.Side * 1.65f, .42f, context.Slot * 1.5f),
+                    float3.zero, quaternion.identity, shape: shape)
+            };
+
+        private static BodyState Push(SpellContext context, BodyState cube)
         {
-            if (!current.HasValue) return null;
-            var cube = current.Value;
             const float pushSpeed = 11f;
             var direction = new float3(-context.Side, 0, 0);
             var impulse = direction * pushSpeed;
@@ -98,23 +121,39 @@ namespace SpellDuel
                 impulse = math.normalizesafe(flat, direction) * pushSpeed;
                 impulse.y = delta.y / travel + 4.905f * travel;
             }
-            return new BodyState(cube.Id, cube.Position, cube.Velocity + impulse, cube.Rotation, cube.AngularVelocity, cube.Scale, cube.Mass);
+            return cube.With(velocity: cube.Velocity + impulse / cube.Mass);
         }
 
-        private static BodyState? Shrink(SpellContext context, BodyState? current)
+        private static BodyState Compress(SpellContext context, BodyState body)
         {
-            if (!current.HasValue) return null;
-            var cube = current.Value;
-            return new BodyState(cube.Id, cube.Position, cube.Velocity, cube.Rotation, cube.AngularVelocity,
-                math.max(.25f, cube.Scale * .5f), cube.Mass);
+            var aspect = body.Aspect;
+            aspect[context.Axis] = math.max(.25f, aspect[context.Axis] * .5f);
+            return body.With(aspect: aspect);
         }
 
-        private static BodyState? Spin(SpellContext context, BodyState? current)
+        private static IReadOnlyList<BodyState> Split(SpellContext _, IReadOnlyList<BodyState> current)
         {
-            if (!current.HasValue) return null;
-            var cube = current.Value;
-            return new BodyState(cube.Id, cube.Position, cube.Velocity, cube.Rotation,
-                cube.AngularVelocity + new float3(2f, context.Side * 5f, 0), cube.Scale, cube.Mass);
+            if (current.Count != 1 || current[0].Id >= FragmentBit) return current;
+            var body = current[0];
+            var axis = math.rotate(body.Rotation, new float3(1, 0, 0));
+            int a = body.Id | FragmentBit, b = body.Id | (FragmentBit << 1);
+            float half = body.Mass * .5f;
+            if (body.Shape == BodyShape.Sphere)
+            {
+                return new[]
+                {
+                    body.With(id: a, position: body.Position - axis * .004f,
+                        rotation: math.mul(body.Rotation, quaternion.RotateY(math.PI)), mass: half, shape: BodyShape.Hemisphere),
+                    body.With(id: b, position: body.Position + axis * .004f, mass: half, shape: BodyShape.Hemisphere)
+                };
+            }
+            var offset = axis * (BaseSize * body.Scale * body.Aspect.x * .25f + .004f);
+            var aspect = body.Aspect * new float3(.5f, 1, 1);
+            return new[]
+            {
+                body.With(id: a, position: body.Position - offset, mass: half, aspect: aspect),
+                body.With(id: b, position: body.Position + offset, mass: half, aspect: aspect)
+            };
         }
 
         public static SpellRule Compile(IReadOnlyList<Card> cards)
@@ -124,16 +163,26 @@ namespace SpellDuel
             {
                 SpellRule action = card.Kind switch
                 {
-                    CardKind.CreateCube => Create,
-                    CardKind.Push => Push,
-                    CardKind.Shrink => Shrink,
-                    CardKind.Spin => Spin,
+                    CardKind.CreateCube => Create(BodyShape.Box),
+                    CardKind.CreateSphere => Create(BodyShape.Sphere),
+                    CardKind.Push => Map(Push),
+                    CardKind.Shrink => Map((_, b) => b.With(scale: math.max(.25f, b.Scale * .5f))),
+                    CardKind.Grow => Map((_, b) => b.With(scale: math.min(2f, b.Scale * 1.5f))),
+                    CardKind.Heavier => Map((_, b) => b.With(mass: math.min(8f, b.Mass * 2f))),
+                    CardKind.Lighter => Map((_, b) => b.With(mass: math.max(.125f, b.Mass * .5f))),
+                    CardKind.Compress => Map(Compress),
+                    CardKind.Split => Split,
+                    CardKind.Spin => Map((context, b) => b.With(angular: b.AngularVelocity + new float3(2, context.Side * 5f, 0))),
                     _ => throw new System.ArgumentException("Unknown white card.")
                 };
+                var captured = action;
                 action = card.Black switch
                 {
                     Modifier.None => action,
-                    Modifier.AimAtVial when card.Kind == CardKind.Push => Aim(action),
+                    Modifier.AimAtVial when card.Kind == CardKind.Push =>
+                        (context, current) => captured(context.WithAim(), current),
+                    Modifier.AxisX or Modifier.AxisY or Modifier.AxisZ when card.Kind == CardKind.Compress =>
+                        (context, current) => captured(context.WithAxis((int)card.Black - (int)Modifier.AxisX), current),
                     _ => throw new System.ArgumentException("Modifier does not apply to this white card.")
                 };
                 chain = Then(chain, action);
@@ -141,17 +190,19 @@ namespace SpellDuel
             return chain;
         }
 
-        // This slice supports one output object per lane and no cross-lane card references.
         public static BodyState[] Compose(IReadOnlyList<BodyState> snapshot, IReadOnlyList<Lane> lanes)
         {
             var bodies = new SortedDictionary<int, BodyState>();
-            foreach (var cube in snapshot) bodies.Add(cube.Id, cube);
+            foreach (var body in snapshot) bodies.Add(body.Id, body);
             foreach (var lane in lanes)
             {
                 var context = new SpellContext(lane.Side, lane.Slot);
-                BodyState? current = bodies.TryGetValue(context.ObjectId, out var previous) ? previous : null;
+                var current = new List<BodyState>();
+                foreach (var body in bodies.Values)
+                    if (RootId(body.Id) == context.ObjectId) current.Add(body);
                 var next = Compile(lane.Whites)(context, current);
-                if (next.HasValue) bodies[context.ObjectId] = next.Value;
+                foreach (var body in current) bodies.Remove(body.Id);
+                foreach (var body in next) bodies.Add(body.Id, body);
             }
             var result = new BodyState[bodies.Count];
             bodies.Values.CopyTo(result, 0);

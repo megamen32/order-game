@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Unity.Collections;
 using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Physics;
@@ -36,7 +37,7 @@ namespace SpellDuel
             new BodyState(SpellModel.VialId(-1), SpellModel.Vial(-1), float3.zero, quaternion.identity, mass: .24f),
             new BodyState(SpellModel.VialId(1), SpellModel.Vial(1), float3.zero, quaternion.identity, mass: .24f)
         };
-        public const float CubeSize = .84f;
+        public const float CubeSize = SpellModel.BaseSize;
 
         // Both preview and commit call this entry point. The world and context are local to the call.
         public static RoundTrace Evaluate(IReadOnlyList<BodyState> snapshot, IReadOnlyList<Lane> lanes)
@@ -45,7 +46,7 @@ namespace SpellDuel
             if (bodies.Length == 0) return new RoundTrace(new[] { bodies }, 0);
 
             int n = bodies.Length, broken = 0;
-            var cubeShape = Shape(new float3(CubeSize), .84f);
+            var bodyShapes = new BlobAssetReference<Collider>[n];
             var floorShape = Shape(FloorSize, .84f);
             var lowerFloorShape = Shape(LowerFloorSize, .71f);
             var vialShape = Shape(VialSize, .18f);
@@ -63,15 +64,17 @@ namespace SpellDuel
                 {
                     var pose = new RigidTransform(bodies[i].Rotation, bodies[i].Position);
                     bool isVial = bodies[i].Id < 0;
-                    var shape = isVial ? vialShape : cubeShape;
+                    var shape = isVial ? vialShape : DynamicShape(bodies[i]);
+                    if (!isVial) bodyShapes[i] = shape;
                     rigid[i] = Body(shape, pose, i, bodies[i].Scale);
                     var mass = shape.Value.MassProperties;
                     var physicalMass = bodies[i].Mass;
                     mass.Scale(bodies[i].Scale);
+                    var bodyFromMotion = mass.MassDistribution.Transform;
                     motion[i] = new MotionData
                     {
-                        WorldFromMotion = pose,
-                        BodyFromMotion = RigidTransform.identity,
+                        WorldFromMotion = math.mul(pose, bodyFromMotion),
+                        BodyFromMotion = bodyFromMotion,
                         LinearDamping = .025f,
                         AngularDamping = .08f
                     };
@@ -81,7 +84,7 @@ namespace SpellDuel
                         InverseInertia = math.rcp(mass.MassDistribution.InertiaTensor * physicalMass),
                         AngularExpansionFactor = mass.AngularExpansionFactor,
                         LinearVelocity = bodies[i].Velocity,
-                        AngularVelocity = bodies[i].AngularVelocity,
+                        AngularVelocity = math.rotate(math.inverse(bodyFromMotion.rot), bodies[i].AngularVelocity),
                         GravityFactor = 1f
                     };
                 }
@@ -105,7 +108,7 @@ namespace SpellDuel
                     {
                         before[i] = velocity[i].LinearVelocity;
                         var rb = rigid[i];
-                        rb.WorldFromBody = motion[i].WorldFromMotion;
+                        rb.WorldFromBody = math.mul(motion[i].WorldFromMotion, math.inverse(motion[i].BodyFromMotion));
                         rigid[i] = rb;
                     }
                     world.CollisionWorld.BuildBroadphase(ref world, Step, gravity, tick == 0);
@@ -126,9 +129,9 @@ namespace SpellDuel
                     var next = new BodyState[n];
                     for (int i = 0; i < n; i++)
                     {
-                        var pose = motion[i].WorldFromMotion;
-                        next[i] = new BodyState(bodies[i].Id, pose.pos, velocity[i].LinearVelocity, pose.rot,
-                            velocity[i].AngularVelocity, bodies[i].Scale, bodies[i].Mass);
+                        var pose = math.mul(motion[i].WorldFromMotion, math.inverse(motion[i].BodyFromMotion));
+                        next[i] = bodies[i].With(position: pose.pos, velocity: velocity[i].LinearVelocity, rotation: pose.rot,
+                            angular: math.rotate(motion[i].BodyFromMotion.rot, velocity[i].AngularVelocity));
                     }
                     frames.Add(next);
                 }
@@ -138,7 +141,7 @@ namespace SpellDuel
             {
                 context.Dispose();
                 world.Dispose();
-                cubeShape.Dispose();
+                foreach (var shape in bodyShapes) if (shape.IsCreated) shape.Dispose();
                 floorShape.Dispose();
                 lowerFloorShape.Dispose();
                 vialShape.Dispose();
@@ -152,6 +155,33 @@ namespace SpellDuel
                 Collider = shape, WorldFromBody = pose, Scale = scale,
                 Entity = new Entity { Index = index + 1, Version = 1 }
             };
+
+        private static BlobAssetReference<Collider> DynamicShape(BodyState body)
+        {
+            if (body.Shape == BodyShape.Box) return Shape(body.Aspect * CubeSize, .84f);
+            var material = Material.Default;
+            material.Friction = .84f;
+            material.Restitution = .02f;
+            material.CollisionResponse = CollisionResponsePolicy.CollideRaiseCollisionEvents;
+            if (body.Shape == BodyShape.Sphere && body.Aspect.x == body.Aspect.y && body.Aspect.y == body.Aspect.z)
+            {
+                return SphereCollider.Create(new SphereGeometry
+                    { Center = float3.zero, Radius = CubeSize * body.Aspect.x * .5f }, CollisionFilter.Default, material);
+            }
+            var half = RoundGeometry.Hemisphere();
+            bool full = body.Shape == BodyShape.Sphere;
+            var points = new float3[half.Length * (full ? 2 : 1)];
+            for (int i = 0; i < half.Length; i++)
+            {
+                points[i] = half[i] * body.Aspect * CubeSize;
+                if (full) points[i + half.Length] = points[i] * new float3(-1, 1, 1);
+            }
+            var hull = ConvexHullGenerationParameters.Default;
+            hull.BevelRadius = .005f;
+            hull.SimplificationTolerance = .004f;
+            using var vertices = new NativeArray<float3>(points, Allocator.Temp);
+            return ConvexCollider.Create(vertices, hull, CollisionFilter.Default, material);
+        }
 
         private static BlobAssetReference<Collider> Shape(float3 size, float friction)
         {
