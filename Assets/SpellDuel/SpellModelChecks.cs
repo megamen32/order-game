@@ -55,8 +55,11 @@ namespace SpellDuel
             var seen = new System.Collections.Generic.HashSet<int>();
             foreach (var part in split)
                 Require(seen.Add(part.Id) && part.Mass == .25f && part.Aspect.x == .5f &&
-                        part.Aspect.y == 1f && part.Aspect.z == .5f,
+                        part.Aspect.y == .5f && part.Aspect.z == 1f,
                     "The four parts must have unique IDs, quarter mass and the correct box proportions.");
+            Require(split[0].Position.y == split[1].Position.y && split[2].Position.y == split[3].Position.y &&
+                    split[0].Position.y < split[2].Position.y && split[0].Position.z == split[2].Position.z,
+                "One vertical and one horizontal cut must produce two physical tiers.");
             var sphere = new Card(CardKind.CreateSphere);
             var shaped = SpellModel.Compile(new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), new Card(CardKind.Grow) })
                 (context, Array.Empty<BodyState>())[0];

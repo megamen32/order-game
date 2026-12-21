@@ -148,12 +148,12 @@ namespace SpellDuel
                 };
             }
             var quadrants = new BodyState[4];
-            var aspect = body.Aspect * new float3(.5f, 1, .5f);
+            var aspect = body.Aspect * new float3(.5f, .5f, 1);
             var x = BaseSize * body.Scale * body.Aspect.x * .25f + .004f;
-            var z = BaseSize * body.Scale * body.Aspect.z * .25f + .004f;
+            var y = BaseSize * body.Scale * body.Aspect.y * .25f;
             for (int i = 0; i < quadrants.Length; i++)
             {
-                var local = new float3((i & 1) == 0 ? -x : x, 0, (i & 2) == 0 ? -z : z);
+                var local = new float3((i & 1) == 0 ? -x : x, (i & 2) == 0 ? -y : y, 0);
                 quadrants[i] = body.With(id: body.Id | ((i + 1) * FragmentBit),
                     position: body.Position + math.rotate(body.Rotation, local), mass: half * .5f, aspect: aspect);
             }
