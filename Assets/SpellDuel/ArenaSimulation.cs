@@ -23,7 +23,8 @@ namespace SpellDuel
     {
         public const int TickRate = 120;
         private const float Step = 1f / TickRate;
-        private const int Horizon = TickRate * 2;
+        public const int ReplaySeconds = 30;
+        private const int Horizon = TickRate * ReplaySeconds;
         private const float BreakSpeed = 2.35f;
         public static float3 FloorSize => new float3(16f, .5f, 6f);
         public static float3 FloorCenter => new float3(0, -.25f, .6f);

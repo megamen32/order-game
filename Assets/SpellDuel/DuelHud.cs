@@ -86,6 +86,13 @@ namespace SpellDuel
                 yield break;
             }
             Debug.Log("ORDER_CAMERA_CHECK_OK");
+            if (!VerifyReplaySeek())
+            {
+                Debug.LogError("ORDER_REPLAY_SEEK_FAILED");
+                Application.Quit(1);
+                yield break;
+            }
+            Debug.Log("ORDER_REPLAY_SEEK_OK");
             yield return new WaitForSecondsRealtime(.18f);
             yield return new WaitForEndOfFrame();
             ScreenCapture.CaptureScreenshot(file);
@@ -130,6 +137,7 @@ namespace SpellDuel
             Label(new Rect(left + wide - 214, 34, 208, 42), status, 13, statusColor, TextAnchor.MiddleCenter, true);
             DrawCameraControls(left, wide);
             DrawFlatCardView(width, left, wide);
+            DrawReplayBar(left, wide, height);
 
             Panel(new Rect(left, top, wide, 44), new Color(.12f, .087f, .063f), new Color(.33f, .24f, .15f));
             Label(new Rect(left + 15, top + 8, 155, 28), "ЗАКЛИНАНИЯ", 14, Letter, TextAnchor.MiddleLeft, true);

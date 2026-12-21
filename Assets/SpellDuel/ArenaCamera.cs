@@ -125,7 +125,8 @@ namespace SpellDuel
             float left = (width - Mathf.Min(1150, width - 52)) * .5f;
             float wide = width - 2 * left;
             if (guiPoint.y >= height - 157 || CameraControlsRect(left, wide).Contains(guiPoint) ||
-                FlatToggleRect(left, wide).Contains(guiPoint) || OverFlatControl(guiPoint)) return false;
+                FlatToggleRect(left, wide).Contains(guiPoint) || OverFlatControl(guiPoint) ||
+                ReplayBarRect(left, wide, height).Contains(guiPoint)) return false;
             return !TryTablePoint(point, out Vector3 world) || TableRowOf(world) < 0;
         }
 

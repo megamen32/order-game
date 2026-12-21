@@ -17,6 +17,9 @@ namespace SpellDuel
         private readonly GameObject[] vials = new GameObject[2];
         private readonly GameObject[] vialFragments = new GameObject[2];
         private const int BreakHoldTicks = 54;
+        private readonly HashSet<int> visibleBodies = new();
+        private RoundTrace renderedTrace;
+        private int renderedFrame = -1;
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
         private static BodyState[] StartSnapshot() => ArenaSimulation.OpeningSnapshot();
         private static readonly Color Blue = new(.23f, .8f, .95f);
@@ -24,7 +27,7 @@ namespace SpellDuel
         private RoundTrace shadow, cast;
         private DuelEcs match;
         private int lane, selected = -1;
-        private float playbackStart;
+
         private bool reveal;
         private RoundVerdict verdict;
 
@@ -58,7 +61,12 @@ namespace SpellDuel
             sun.transform.rotation = Quaternion.Euler(49, -28, 0);
 
             BuildArenaArt();
-            if (Application.isPlaying) PrepareHud(cam);
+            if (Application.isPlaying)
+            {
+                QualitySettings.vSyncCount = 0;
+                SetDisplayRate(Application.isFocused);
+                PrepareHud(cam);
+            }
 
             cards[1].Add(new Card(CardKind.CreateCube));
             cards[1].Add(new Card(CardKind.Push, Modifier.AimAtVial));
@@ -103,39 +111,33 @@ namespace SpellDuel
             reveal = false;
             verdict = RoundVerdict.Pending;
             shadow = match.Evaluate(Lanes());
-            playbackStart = Time.unscaledTime;
-            RenderFrame(shadow, 0, 0);
+            StartReplay();
+            UpdateReplayFrame();
         }
 
         private void Cast()
         {
             if (cast != null || shadow == null) return;
             cast = shadow;
-            playbackStart = Time.unscaledTime;
+            StartReplay();
+        }
+
+        private static void SetDisplayRate(bool focused) => Application.targetFrameRate = focused ? 60 : 20;
+
+        private void OnApplicationFocus(bool focused)
+        {
+            if (Application.isPlaying) SetDisplayRate(focused);
         }
 
         private void Update()
         {
             UpdateArenaCamera();
-            if (shadow == null) return;
-            var trace = cast ?? shadow;
-            int ticks = Mathf.Max(0, (int)((Time.unscaledTime - playbackStart) * ArenaSimulation.TickRate));
-            int hold = trace.BrokenVials == 0 ? 0 : BreakHoldTicks;
-            int frame = cast == null && hold > 0
-                ? Mathf.Min(ticks % (trace.Frames.Count + hold), trace.Frames.Count - 1)
-                : RoundPlayback.Frame(ticks, trace.Frames.Count, cast != null);
-            if (cast != null && !reveal && frame == trace.Frames.Count - 1)
-            {
-                reveal = true;
-                verdict = RoundPlayback.Verdict(trace.BrokenVials);
-            }
-            // The broken vial is also visible during the uncounted loop.
-            RenderFrame(trace, frame, frame == trace.Frames.Count - 1 ? trace.BrokenVials : 0);
+            AdvanceReplay(Time.unscaledDeltaTime);
         }
 
         private void RenderFrame(RoundTrace trace, int frame, int broken)
         {
-            foreach (var model in cubes.Values) model.SetActive(false);
+            visibleBodies.Clear();
             var bodies = trace.Frames[frame];
             for (int i = 0; i < bodies.Count; i++)
             {
@@ -146,8 +148,8 @@ namespace SpellDuel
                     int vial = body.Id == SpellModel.VialId(-1) ? 0 : 1;
                     vials[vial].transform.SetPositionAndRotation(Point(body.Position), rotation);
                     bool shattered = (broken & (1 << vial)) != 0;
-                    vials[vial].SetActive(!shattered);
-                    vialFragments[vial].SetActive(shattered);
+                    if (vials[vial].activeSelf == shattered) vials[vial].SetActive(!shattered);
+                    if (vialFragments[vial].activeSelf != shattered) vialFragments[vial].SetActive(shattered);
                     if (shattered)
                     {
                         var impact = Point(body.Position);
@@ -186,10 +188,13 @@ namespace SpellDuel
                     cubes[body.Id] = model;
                     drawnShapes[body.Id] = renderedShape;
                 }
-                model.SetActive(true);
+                visibleBodies.Add(body.Id);
+                if (!model.activeSelf) model.SetActive(true);
                 model.transform.localScale = Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
                 model.transform.SetPositionAndRotation(Point(body.Position), rotation);
             }
+            foreach (var pair in cubes)
+                if (pair.Value.activeSelf && !visibleBodies.Contains(pair.Key)) pair.Value.SetActive(false);
         }
 
         private Mesh SectionMesh(int axes, int signs)

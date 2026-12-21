@@ -12,6 +12,8 @@ namespace SpellDuel
         private Mesh cardQuad;
         private UnityEngine.Material tableCardMaterial;
         private MaterialPropertyBlock tableProperties;
+        private RoundTrace drawnCardsTrace;
+        private int drawnCardsLane = -1, drawnCardsSelected = -2, drawnLaneCount = -1;
         private GameObject worldInsertion, worldNewCard;
         private readonly GameObject[] newRowGuides = new GameObject[4];
         private readonly List<GameObject> cardRails = new();
@@ -160,6 +162,39 @@ namespace SpellDuel
 
         private void RenderTableCards(Vector2 pointer)
         {
+            if (!ReferenceEquals(drawnCardsTrace, shadow) || drawnCardsLane != lane ||
+                drawnCardsSelected != selected || drawnLaneCount != cards.Count)
+            {
+                DrawChangedTableCards();
+                drawnCardsTrace = shadow;
+                drawnCardsLane = lane;
+                drawnCardsSelected = selected;
+                drawnLaneCount = cards.Count;
+            }
+            bool showMarker = false;
+            bool moving = DraggingCard && dragMoved;
+            NewRowTarget pending = default;
+            bool newRow = moving && FindNewRow(pointer, out pending);
+            DrawNewWorldRows(moving, newRow && !pending.Flat, pending);
+            if (moving && !newRow && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
+            {
+                int count = cards[destination].Count;
+                float x = 0;
+                if (count > 0)
+                {
+                    float scale = TableCardScale(destination, count);
+                    var nearest = CardOnTable(destination, count, Mathf.Min(count - 1, at));
+                    x = nearest.x + (at == count ? 1 : -1) * (WorldCardWidth + WorldCardGap) * scale * .5f;
+                }
+                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, TableBand(destination).Center);
+                worldInsertion.transform.localScale = new Vector3(.028f,.018f,TableBand(destination).Depth * .86f);
+                showMarker = true;
+            }
+            if (worldInsertion.activeSelf != showMarker) worldInsertion.SetActive(showMarker);
+        }
+
+        private void DrawChangedTableCards()
+        {
             while (tableCardViews.Count < cards.Count)
             {
                 int id = tableCardViews.Count;
@@ -228,25 +263,6 @@ namespace SpellDuel
                     }
                 }
             }
-            bool showMarker = false;
-            bool moving = DraggingCard && dragMoved;
-            bool newRow = FindNewRow(pointer, out var pending) && moving;
-            DrawNewWorldRows(moving, newRow && !pending.Flat, pending);
-            if (moving && !newRow && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
-            {
-                int count = cards[destination].Count;
-                float x = 0;
-                if (count > 0)
-                {
-                    float scale = TableCardScale(destination, count);
-                    var nearest = CardOnTable(destination, count, Mathf.Min(count - 1, at));
-                    x = nearest.x + (at == count ? 1 : -1) * (WorldCardWidth + WorldCardGap) * scale * .5f;
-                }
-                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, TableBand(destination).Center);
-                worldInsertion.transform.localScale = new Vector3(.028f,.018f,TableBand(destination).Depth * .86f);
-                showMarker = true;
-            }
-            worldInsertion.SetActive(showMarker);
         }
 
         private void DrawNewWorldRows(bool moving, bool preview, NewRowTarget row)
@@ -256,13 +272,13 @@ namespace SpellDuel
                 int side = i / 2;
                 bool before = i % 2 == 0;
                 var guide = newRowGuides[i];
-                guide.SetActive(moving);
+                if (guide.activeSelf != moving) guide.SetActive(moving);
                 if (!moving) continue;
                 guide.transform.position = new Vector3(0, .012f, WorldNewRowZ(side, before));
                 guide.transform.localScale = new Vector3(4.5f,.008f,
                     preview && row.Side == side && row.Before == before ? .058f : .022f);
             }
-            worldNewCard.SetActive(preview);
+            if (worldNewCard.activeSelf != preview) worldNewCard.SetActive(preview);
             if (!preview) return;
             int face = Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
             tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
