@@ -7,11 +7,11 @@ namespace SpellDuel
 {
     internal sealed class RoundTrace
     {
-        public readonly IReadOnlyList<IReadOnlyList<Cube>> Frames;
+        public readonly IReadOnlyList<IReadOnlyList<BodyState>> Frames;
         public readonly int BrokenVials; // bit 0 = left, bit 1 = right
-        public RoundTrace(Cube[][] frames, int brokenVials)
+        public RoundTrace(BodyState[][] frames, int brokenVials)
         {
-            var views = new IReadOnlyList<Cube>[frames.Length];
+            var views = new IReadOnlyList<BodyState>[frames.Length];
             for (int i = 0; i < frames.Length; i++) views[i] = System.Array.AsReadOnly(frames[i]);
             Frames = System.Array.AsReadOnly(views);
             BrokenVials = brokenVials;
@@ -23,36 +23,47 @@ namespace SpellDuel
         public const int TickRate = 120;
         private const float Step = 1f / TickRate;
         private const int Horizon = TickRate * 2;
-        private const float BreakSpeed = 7f;
+        private const float BreakSpeed = 2.35f;
         public static float3 FloorSize => new float3(11f, .5f, 6f);
         public static float3 FloorCenter => new float3(0, -.25f, .6f);
-        public static float3 VialSize => new float3(.48f, 1.04f, .48f);
+        public static float3 VialSize => new float3(.58f, .68f, .58f);
+        public static float3 PedestalSize => new float3(.42f, .60f, .42f);
+        public static float3 Pedestal(int side) => new float3(side * 4f, .30f, 0);
+        public static BodyState[] OpeningSnapshot() => new[]
+        {
+            new BodyState(SpellModel.VialId(-1), SpellModel.Vial(-1), float3.zero, quaternion.identity),
+            new BodyState(SpellModel.VialId(1), SpellModel.Vial(1), float3.zero, quaternion.identity)
+        };
         public const float CubeSize = .84f;
 
         // Both preview and commit call this entry point. The world and context are local to the call.
-        public static RoundTrace Evaluate(IReadOnlyList<Cube> snapshot, IReadOnlyList<Lane> lanes)
+        public static RoundTrace Evaluate(IReadOnlyList<BodyState> snapshot, IReadOnlyList<Lane> lanes)
         {
             var bodies = SpellModel.Compose(snapshot, lanes);
             if (bodies.Length == 0) return new RoundTrace(new[] { bodies }, 0);
 
             int n = bodies.Length, broken = 0;
-            var cubeShape = Shape(new float3(CubeSize), .25f);
-            var floorShape = Shape(FloorSize, .25f);
-            var vialShape = Shape(VialSize, .25f);
+            var cubeShape = Shape(new float3(CubeSize), .84f);
+            var floorShape = Shape(FloorSize, .84f);
+            var vialShape = Shape(VialSize, .18f);
+            var pedestalShape = Shape(PedestalSize, .22f);
             var world = new PhysicsWorld(3, n, 0);
             var context = new SimulationContext();
-            var frames = new List<Cube[]>(Horizon + 1) { bodies };
+            var frames = new List<BodyState[]>(Horizon + 1) { bodies };
             try
             {
                 var rigid = world.Bodies;
                 var motion = world.MotionDatas;
                 var velocity = world.MotionVelocities;
-                var unitMass = cubeShape.Value.MassProperties;
+
                 for (int i = 0; i < n; i++)
                 {
                     var pose = new RigidTransform(bodies[i].Rotation, bodies[i].Position);
-                    rigid[i] = Body(cubeShape, pose, i, bodies[i].Scale);
-                    var mass = unitMass;
+                    bool isVial = bodies[i].Id < 0;
+                    var shape = isVial ? vialShape : cubeShape;
+                    rigid[i] = Body(shape, pose, i, bodies[i].Scale);
+                    var mass = shape.Value.MassProperties;
+                    var physicalMass = isVial ? .24f : 1f;
                     mass.Scale(bodies[i].Scale);
                     motion[i] = new MotionData
                     {
@@ -63,8 +74,8 @@ namespace SpellDuel
                     };
                     velocity[i] = new MotionVelocity
                     {
-                        InverseMass = 1f,
-                        InverseInertia = math.rcp(mass.MassDistribution.InertiaTensor),
+                        InverseMass = math.rcp(physicalMass),
+                        InverseInertia = math.rcp(mass.MassDistribution.InertiaTensor * physicalMass),
                         AngularExpansionFactor = mass.AngularExpansionFactor,
                         LinearVelocity = bodies[i].Velocity,
                         AngularVelocity = bodies[i].AngularVelocity,
@@ -72,8 +83,8 @@ namespace SpellDuel
                     };
                 }
                 rigid[n] = Body(floorShape, new RigidTransform(quaternion.identity, FloorCenter), n);
-                rigid[n + 1] = Body(vialShape, new RigidTransform(quaternion.identity, SpellModel.Vial(-1)), n + 1);
-                rigid[n + 2] = Body(vialShape, new RigidTransform(quaternion.identity, SpellModel.Vial(1)), n + 2);
+                rigid[n + 1] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(-1)), n + 1);
+                rigid[n + 2] = Body(pedestalShape, new RigidTransform(quaternion.identity, Pedestal(1)), n + 2);
                 world.UpdateIndexMaps();
 
                 var gravity = new float3(0, -9.81f, 0);
@@ -101,18 +112,18 @@ namespace SpellDuel
                     foreach (var hit in context.CollisionEvents)
                     {
                         int a = hit.BodyIndexA, b = hit.BodyIndexB;
-                        int vial = a < n ? b : a;
-                        int cube = a < n ? a : b;
-                        if (cube < 0 || cube >= n || vial < n + 1 || vial > n + 2) continue;
-                        if (math.abs(math.dot(before[cube], hit.Normal)) >= BreakSpeed)
-                            broken |= 1 << (vial - n - 1);
+                        // Only a sufficiently hard contact with the arena floor shatters glass.
+                        int vial = a == n ? b : b == n ? a : -1;
+                        if (vial < 0 || vial >= n || bodies[vial].Id >= 0) continue;
+                        if (before[vial].y <= -BreakSpeed)
+                            broken |= bodies[vial].Id == SpellModel.VialId(-1) ? 1 : 2;
                     }
 
-                    var next = new Cube[n];
+                    var next = new BodyState[n];
                     for (int i = 0; i < n; i++)
                     {
                         var pose = motion[i].WorldFromMotion;
-                        next[i] = new Cube(bodies[i].Id, pose.pos, velocity[i].LinearVelocity, pose.rot,
+                        next[i] = new BodyState(bodies[i].Id, pose.pos, velocity[i].LinearVelocity, pose.rot,
                             velocity[i].AngularVelocity, bodies[i].Scale);
                     }
                     frames.Add(next);
@@ -126,6 +137,7 @@ namespace SpellDuel
                 cubeShape.Dispose();
                 floorShape.Dispose();
                 vialShape.Dispose();
+                pedestalShape.Dispose();
             }
         }
 

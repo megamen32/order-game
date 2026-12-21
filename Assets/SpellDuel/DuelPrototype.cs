@@ -11,7 +11,8 @@ namespace SpellDuel
         private readonly List<GameObject> trails = new();
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
-        private static readonly Cube[] StartSnapshot = System.Array.Empty<Cube>();
+        private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
+        private static BodyState[] StartSnapshot() => ArenaSimulation.OpeningSnapshot();
         private static readonly Color Blue = new(.23f, .8f, .95f);
         private static readonly Color Gold = new(1f, .63f, .24f);
         private RoundTrace shadow, cast;
@@ -30,7 +31,7 @@ namespace SpellDuel
 
         private void Awake()
         {
-            match = new DuelEcs(StartSnapshot);
+            match = new DuelEcs(StartSnapshot());
             var cam = new GameObject("Arena Camera").AddComponent<Camera>();
             cam.transform.position = new Vector3(0, 10.1f, -11.2f);
             cam.transform.LookAt(new Vector3(0, 0, .35f));
@@ -49,9 +50,26 @@ namespace SpellDuel
                 int side = i == 0 ? -1 : 1;
                 Color color = i == 0 ? Blue : Gold;
                 var pos = SpellModel.Vial(side);
-                vials[i] = Visual("Mana vial", pos, ArenaSimulation.VialSize, color, PrimitiveType.Cylinder);
-                Visual("Cork", pos + new float3(0, .57f, 0), new float3(.19f, .18f, .19f),
+                Visual("Cube pedestal", ArenaSimulation.Pedestal(side), ArenaSimulation.PedestalSize,
+                    new Color(.26f, .32f, .45f));
+                var glass = new GameObject("Glass mana vial");
+                glass.transform.SetParent(transform);
+                glass.transform.position = Point(pos);
+                vials[i] = glass;
+
+                var shell = Visual("Glass shell", pos, ArenaSimulation.VialSize, color, PrimitiveType.Cylinder);
+                shell.transform.SetParent(glass.transform);
+                MakeGlass(shell.GetComponent<MeshRenderer>().sharedMaterial, color);
+                var stopper = Visual("Cork", pos + new float3(0, .37f, 0), new float3(.19f, .12f, .19f),
                     new Color(.55f, .39f, .27f), PrimitiveType.Cylinder);
+                stopper.transform.SetParent(glass.transform);
+                var meniscus = Visual("Mana plane", pos + new float3(0, -.03f, 0),
+                    new float3(.46f, .035f, .46f), color, PrimitiveType.Cylinder);
+                meniscus.transform.SetParent(glass.transform);
+                mana[i] = new UnityEngine.Material(Resources.Load<Shader>("OrderMana"));
+                mana[i].SetColor("_Color", new Color(color.r, color.g, color.b, .91f));
+                materials.Add(mana[i]);
+                meniscus.GetComponent<MeshRenderer>().sharedMaterial = mana[i];
             }
             for (int i = -4; i <= 4; i++)
                 Visual("Floor mark", new float3(i, .006f, 0), new float3(.035f, .01f, 1.1f),
@@ -74,7 +92,7 @@ namespace SpellDuel
             reveal = false;
             shadow = match.Evaluate(Lanes());
             BuildTrails(shadow);
-            RenderFrame(shadow.Frames[0], 0);
+            RenderFrame(shadow, 0, 0);
         }
 
         private void Cast()
@@ -90,7 +108,7 @@ namespace SpellDuel
             if (cast == null) return;
             int frame = Mathf.Min(cast.Frames.Count - 1, (int)((Time.unscaledTime - castStart) * ArenaSimulation.TickRate));
             reveal = frame == cast.Frames.Count - 1;
-            RenderFrame(cast.Frames[frame], reveal ? cast.BrokenVials : 0);
+            RenderFrame(cast, frame, reveal ? cast.BrokenVials : 0);
         }
 
         private void BuildTrails(RoundTrace trace)
@@ -109,7 +127,7 @@ namespace SpellDuel
                 Color color = SpellModel.IsLeftObject(trace.Frames[0][i].Id) ? Blue : Gold;
                 line.startColor = color;
                 line.endColor = new Color(color.r, color.g, color.b, .12f);
-                line.startWidth = .045f;
+                line.startWidth = trace.Frames[0][i].Id < 0 ? .026f : .045f;
                 line.endWidth = .016f;
                 int count = trace.Frames.Count;
                 line.positionCount = count;
@@ -127,11 +145,23 @@ namespace SpellDuel
             return trail;
         }
 
-        private void RenderFrame(IReadOnlyList<Cube> frame, int broken)
+        private void RenderFrame(RoundTrace trace, int frame, int broken)
         {
             foreach (var model in cubes.Values) model.SetActive(false);
-            foreach (var body in frame)
+            var bodies = trace.Frames[frame];
+            for (int i = 0; i < bodies.Count; i++)
             {
+                var body = bodies[i];
+                var rotation = QuaternionOf(body.Rotation);
+                if (body.Id < 0)
+                {
+                    int vial = body.Id == SpellModel.VialId(-1) ? 0 : 1;
+                    vials[vial].transform.SetPositionAndRotation(Point(body.Position), rotation);
+                    vials[vial].SetActive((broken & (1 << vial)) == 0);
+                    var tilt = ManaTilt(trace, frame, i, rotation);
+                    mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, 0, 0));
+                    continue;
+                }
                 if (!cubes.TryGetValue(body.Id, out var model))
                 {
                     model = Visual("Cube " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
@@ -140,11 +170,40 @@ namespace SpellDuel
                 }
                 model.SetActive(true);
                 model.transform.localScale = Vector3.one * (ArenaSimulation.CubeSize * body.Scale);
-                model.transform.SetPositionAndRotation(Point(body.Position),
-                    new Quaternion(body.Rotation.value.x, body.Rotation.value.y, body.Rotation.value.z, body.Rotation.value.w));
+                model.transform.SetPositionAndRotation(Point(body.Position), rotation);
             }
-            for (int i = 0; i < vials.Length; i++)
-                vials[i].SetActive((broken & (1 << i)) == 0);
+        }
+
+        private static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
+        {
+            var impulse = Vector3.zero;
+            for (int lag = 0; lag < Mathf.Min(frame, 42); lag++)
+            {
+                var v0 = trace.Frames[frame - lag - 1][body].Velocity;
+                var v1 = trace.Frames[frame - lag][body].Velocity;
+                var weight = Mathf.Cos(lag * .24f) * Mathf.Exp(-lag * .065f);
+                impulse += Point(v1 - v0) * weight;
+            }
+            var inverse = Quaternion.Inverse(rotation);
+            var up = inverse * Vector3.up;
+            var slope = inverse * impulse * .085f - up * .55f;
+            return Vector2.ClampMagnitude(new Vector2(slope.x, slope.z), .7f);
+        }
+
+        private static Quaternion QuaternionOf(quaternion q) =>
+            new Quaternion(q.value.x, q.value.y, q.value.z, q.value.w);
+
+        private static void MakeGlass(UnityEngine.Material material, Color tint)
+        {
+            material.SetFloat("_Mode", 3);
+            material.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.One);
+            material.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.SetInt("_ZWrite", 0);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_ALPHAPREMULTIPLY_ON");
+            material.renderQueue = 3000;
+            material.color = new Color(tint.r, tint.g, tint.b, .19f);
+            material.SetFloat("_Glossiness", .9f);
         }
 
         private GameObject Visual(string label, float3 xyz, float3 dimension, Color color,

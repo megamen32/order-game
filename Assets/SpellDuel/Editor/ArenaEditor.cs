@@ -27,12 +27,14 @@ namespace SpellDuel
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
         public static void Smoke()
         {
-            var empty = Array.Empty<Cube>();
-            using var match = new DuelEcs(empty);
+            var opening = ArenaSimulation.OpeningSnapshot();
+            using var match = new DuelEcs(opening);
             var create = new Card(CardKind.CreateCube);
             var push = new Card(CardKind.Push);
             var aimed = new Card(CardKind.Push, Modifier.AimAtVial);
             VerifyComposition(create, push, aimed);
+            Require(match.Evaluate(Array.Empty<Lane>()).BrokenVials == 0,
+                "Without spells the vials must remain intact on their pedestals.");
             var attacking = new Lane(1, 0, new[] { create, push });
             var defending = new Lane(-1, 0, new[] { create });
             var attack = match.Evaluate(new[] { attacking });
@@ -40,7 +42,7 @@ namespace SpellDuel
             var shielded = match.Evaluate(new[] { defending, attacking });
             Require(shielded.BrokenVials == 0, "Spawned intercepting cube must prevent the same break.");
             var reverse = match.Evaluate(new[] { new Lane(1, 0, new[] { push, create }) });
-            Require(reverse.BrokenVials == 0 && reverse.Frames[0][0].Velocity.Equals(Unity.Mathematics.float3.zero),
+            Require(reverse.BrokenVials == 0 && reverse.Frames[0][2].Velocity.Equals(Unity.Mathematics.float3.zero),
                 "A push before creation must not launch the cube.");
             var flank = match.Evaluate(new[] { new Lane(1, 1, new[] { create, push }) });
             Require(flank.BrokenVials == 0, "An unaimed flank shot must miss.");
@@ -58,7 +60,7 @@ namespace SpellDuel
                     a.Velocity.Equals(b.Velocity) && a.AngularVelocity.Equals(b.AngularVelocity) && a.Scale.Equals(b.Scale),
                     "The replay diverged at frame " + i);
             }
-            Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Count == 0,
+            Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Count == 2,
                 "A deleted lane must not leave the old spell in the ECS world.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
@@ -67,7 +69,7 @@ namespace SpellDuel
         private static void VerifyComposition(Card create, Card push, Card aimed)
         {
             var context = new SpellContext(1, 1);
-            var original = new Cube(context.ObjectId, new Unity.Mathematics.float3(2f, .42f, 1.5f),
+            var original = new BodyState(context.ObjectId, new Unity.Mathematics.float3(2f, .42f, 1.5f),
                 Unity.Mathematics.float3.zero, Unity.Mathematics.quaternion.identity);
             var shelf = new[] { original };
             var plain = new Lane(1, 1, new[] { push });

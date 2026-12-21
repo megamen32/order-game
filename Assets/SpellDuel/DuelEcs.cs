@@ -13,13 +13,13 @@ namespace SpellDuel
         public quaternion Rotation;
         public float Scale;
 
-        public ArenaBody(Cube cube)
+        public ArenaBody(BodyState cube)
         {
             Id = cube.Id; Position = cube.Position; Velocity = cube.Velocity;
             AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale;
         }
 
-        public Cube ToValue() => new Cube(Id, Position, Velocity, Rotation, AngularVelocity, Scale);
+        public BodyState ToValue() => new BodyState(Id, Position, Velocity, Rotation, AngularVelocity, Scale);
     }
 
     internal struct SpellLane : IComponentData
@@ -52,7 +52,7 @@ namespace SpellDuel
         {
             using var objects = bodyQuery.ToComponentDataArray<ArenaBody>(Allocator.Temp);
             using var layout = laneQuery.ToEntityArray(Allocator.Temp);
-            var bodies = new Cube[objects.Length];
+            var bodies = new BodyState[objects.Length];
             for (int i = 0; i < bodies.Length; i++) bodies[i] = objects[i].ToValue();
             Array.Sort(bodies, (a, b) => a.Id.CompareTo(b.Id));
 
@@ -77,7 +77,7 @@ namespace SpellDuel
         private readonly DuelEvaluationSystem runner;
         private readonly Dictionary<(int Side, int Slot), Entity> lanes = new();
 
-        public DuelEcs(IReadOnlyList<Cube> snapshot)
+        public DuelEcs(IReadOnlyList<BodyState> snapshot)
         {
             foreach (var cube in snapshot)
             {
