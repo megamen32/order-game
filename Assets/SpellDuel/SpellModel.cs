@@ -125,6 +125,11 @@ namespace SpellDuel
             return cube.With(velocity: cube.Velocity + impulse / cube.Mass);
         }
 
+        // A body on the arena needs enough initial angular speed to turn visibly
+        // before friction arrests it. The card still acts once, not as a motor.
+        private static BodyState Spin(SpellContext context, BodyState body) =>
+            body.With(angular: body.AngularVelocity + new float3(4, context.Side * 18f, 0));
+
         private static BodyState Compress(SpellContext context, BodyState body)
         {
             var aspect = body.Aspect;
@@ -187,7 +192,7 @@ namespace SpellDuel
                     CardKind.Lighter => Map((_, b) => b.With(mass: math.max(.125f, b.Mass * .5f))),
                     CardKind.Compress => Map(Compress),
                     CardKind.Split => Split,
-                    CardKind.Spin => Map((context, b) => b.With(angular: b.AngularVelocity + new float3(2, context.Side * 5f, 0))),
+                    CardKind.Spin => Map(Spin),
                     _ => throw new System.ArgumentException("Unknown white card.")
                 };
                 var captured = action;

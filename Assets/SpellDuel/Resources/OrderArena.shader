@@ -6,6 +6,7 @@ Shader "Order/URP Arena"
         _Metal ("Metal", Range(0, 1)) = 0.15
         _Glow ("Glow", Range(0, 1)) = 0
         _Deck ("Stone top", Range(0, 1)) = 0
+        _OrientationMark ("Engraved orientation mark", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -21,7 +22,7 @@ Shader "Order/URP Arena"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
-                half _Metal, _Glow, _Deck;
+                half _Metal, _Glow, _Deck, _OrientationMark;
             CBUFFER_END
             struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; };
             struct Varyings
@@ -29,6 +30,7 @@ Shader "Order/URP Arena"
                 float4 positionCS : SV_POSITION;
                 float3 positionWS : TEXCOORD0;
                 half3 normalWS : TEXCOORD1;
+                float3 positionOS : TEXCOORD2;
             };
             Varyings Vert(Attributes v)
             {
@@ -36,6 +38,7 @@ Shader "Order/URP Arena"
                 o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.positionOS = v.positionOS.xyz;
                 return o;
             }
             half4 Frag(Varyings i) : SV_Target
@@ -55,6 +58,13 @@ Shader "Order/URP Arena"
                 half3 tint = lerp(half3(.47h, .82h, 1), half3(1, .62h, .32h), smoothstep(-3.8, 3.8, position.x));
                 half3 shaded = _BaseColor.rgb * (.37h + .52h * sun.color * diffuse);
                 shaded *= 1 - (grid * .30h + grain * .12h) * deck;
+                float3 p = i.positionOS;
+                float streak = 1 - smoothstep(.024, .044, abs(p.x + .14 + p.z * .37));
+                float crest = 1 - smoothstep(.070, .091, length((p.xz - float2(.20, -.10)) * float2(1, 1.4)));
+                float lower = 1 - smoothstep(.018, .035, abs(p.z - .19 + p.y * .32));
+                float engraving = max(streak * smoothstep(.12, .33, p.y) * smoothstep(-.40, -.25, p.z),
+                                      max(crest * smoothstep(.10, .36, p.y), lower * smoothstep(.24, .45, p.x)));
+                shaded *= 1 - engraving * .62h * _OrientationMark;
                 shaded += tint * (edge * .07h + deck * .064h * (1 - abs(position.x) / 9));
                 shaded += sheen * half3(.66h, .72h, .82h) + _BaseColor.rgb * _Glow * 1.4h;
                 return half4(shaded, 1);

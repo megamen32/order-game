@@ -127,6 +127,7 @@ namespace SpellDuel
                     var surface = model.GetComponent<MeshRenderer>();
                     surface.sharedMaterial.SetFloat("_Metal", .52f);
                     surface.sharedMaterial.SetFloat("_Glow", .12f);
+                    surface.sharedMaterial.SetFloat("_OrientationMark", 1f);
                     if (body.Shape == BodyShape.Box)
                         model.GetComponent<MeshFilter>().sharedMesh = BeveledBlock();
                     if (body.Shape == BodyShape.SphereSegment)

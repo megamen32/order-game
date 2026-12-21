@@ -71,6 +71,19 @@ namespace SpellDuel
                 "A deleted lane must not leave the old spell in the ECS world.");
             var sphere = new Card(CardKind.CreateSphere);
             var split = new Card(CardKind.Split);
+            var spinCard = new Card(CardKind.Spin);
+            foreach (var shape in new[] { create, sphere })
+            {
+                var standing = match.Evaluate(new[] { new Lane(-1, 0, new[] { shape }) });
+                var spinning = match.Evaluate(new[] { new Lane(-1, 0, new[] { shape, spinCard }) });
+                float peakAngle = 0;
+                for (int i = 1; i < spinning.Frames.Count; i++)
+                    peakAngle = Mathf.Max(peakAngle, QuaternionAngle(spinning.Frames[i][2].Rotation));
+                Debug.Log($"ORDER_SPIN_MEASURE {shape.Kind} still={QuaternionAngle(standing.Frames[24][2].Rotation):F2}" +
+                    $" spin24={QuaternionAngle(spinning.Frames[24][2].Rotation):F2} peak={peakAngle:F2}");
+                Require(peakAngle > 35 && QuaternionAngle(standing.Frames[24][2].Rotation) < 3,
+                    "Spin must visibly change the pose of a body, while the control barely rotates.");
+            }
             var geometry = match.Evaluate(new[]
             {
                 new Lane(-1, 0, new[] { sphere, new Card(CardKind.Compress, Modifier.AxisZ), split }),
@@ -91,6 +104,12 @@ namespace SpellDuel
                 "Quarter-sphere shapes must be realized by the Unity solver and keep both cuts in the trace.");
             OpenArena();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
+        }
+
+        private static float QuaternionAngle(Unity.Mathematics.quaternion q)
+        {
+            var v = q.value;
+            return Quaternion.Angle(Quaternion.identity, new Quaternion(v.x, v.y, v.z, v.w));
         }
 
         private static void VerifyGraphics()
