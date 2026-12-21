@@ -47,11 +47,13 @@ namespace SpellDuel
                 var rigid = world.Bodies;
                 var motion = world.MotionDatas;
                 var velocity = world.MotionVelocities;
-                var mass = cubeShape.Value.MassProperties;
+                var unitMass = cubeShape.Value.MassProperties;
                 for (int i = 0; i < n; i++)
                 {
                     var pose = new RigidTransform(bodies[i].Rotation, bodies[i].Position);
-                    rigid[i] = Body(cubeShape, pose, i);
+                    rigid[i] = Body(cubeShape, pose, i, bodies[i].Scale);
+                    var mass = unitMass;
+                    mass.Scale(bodies[i].Scale);
                     motion[i] = new MotionData
                     {
                         WorldFromMotion = pose,
@@ -111,7 +113,7 @@ namespace SpellDuel
                     {
                         var pose = motion[i].WorldFromMotion;
                         next[i] = new Cube(bodies[i].Id, pose.pos, velocity[i].LinearVelocity, pose.rot,
-                            velocity[i].AngularVelocity);
+                            velocity[i].AngularVelocity, bodies[i].Scale);
                     }
                     frames.Add(next);
                 }
@@ -127,10 +129,10 @@ namespace SpellDuel
             }
         }
 
-        private static RigidBody Body(BlobAssetReference<Collider> shape, RigidTransform pose, int index) =>
+        private static RigidBody Body(BlobAssetReference<Collider> shape, RigidTransform pose, int index, float scale = 1f) =>
             new RigidBody
             {
-                Collider = shape, WorldFromBody = pose, Scale = 1f,
+                Collider = shape, WorldFromBody = pose, Scale = scale,
                 Entity = new Entity { Index = index + 1, Version = 1 }
             };
 

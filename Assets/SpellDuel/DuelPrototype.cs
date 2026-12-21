@@ -139,6 +139,7 @@ namespace SpellDuel
                     cubes.Add(body.Id, model);
                 }
                 model.SetActive(true);
+                model.transform.localScale = Vector3.one * (ArenaSimulation.CubeSize * body.Scale);
                 model.transform.SetPositionAndRotation(Point(body.Position),
                     new Quaternion(body.Rotation.value.x, body.Rotation.value.y, body.Rotation.value.z, body.Rotation.value.w));
             }
@@ -189,7 +190,14 @@ namespace SpellDuel
                 for (int k = 0; k < cards[row].Count; k++)
                 {
                     var c = cards[row][k];
-                    string label = c.Kind == CardKind.CreateCube ? "Создать куб" : "Толкнуть";
+                    string label = c.Kind switch
+                    {
+                        CardKind.CreateCube => "Создать куб",
+                        CardKind.Push => "Толкнуть",
+                        CardKind.Shrink => "Уменьшить",
+                        CardKind.Spin => "Закрутить",
+                        _ => "?"
+                    };
                     if (c.Black == Modifier.AimAtVial) label += " ♠";
                     if (lane == row && selected == k) label = "[" + label + "]";
                     if (GUILayout.Button(label)) { lane = row; selected = k; }
@@ -200,6 +208,8 @@ namespace SpellDuel
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("+ Создать куб")) Insert(new Card(CardKind.CreateCube));
             if (GUILayout.Button("+ Толкнуть")) Insert(new Card(CardKind.Push));
+            if (GUILayout.Button("+ Уменьшить")) Insert(new Card(CardKind.Shrink));
+            if (GUILayout.Button("+ Закрутить")) Insert(new Card(CardKind.Spin));
             if (GUILayout.Button("В конец")) selected = -1;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();

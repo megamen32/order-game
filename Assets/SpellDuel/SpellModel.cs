@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 namespace SpellDuel
 {
-    internal enum CardKind { CreateCube, Push }
+    internal enum CardKind { CreateCube, Push, Shrink, Spin }
     internal enum Modifier { None, AimAtVial }
     internal readonly struct Card
     {
@@ -24,9 +24,10 @@ namespace SpellDuel
         public readonly int Id;
         public readonly float3 Position, Velocity, AngularVelocity;
         public readonly quaternion Rotation;
-        public Cube(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default)
+        public readonly float Scale;
+        public Cube(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f)
         {
-            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation;
+            Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale;
         }
     }
 
@@ -71,7 +72,23 @@ namespace SpellDuel
                 delta.y = 0;
                 direction = math.normalizesafe(delta, direction);
             }
-            return new Cube(cube.Id, cube.Position, cube.Velocity + direction * 11f, cube.Rotation, cube.AngularVelocity);
+            return new Cube(cube.Id, cube.Position, cube.Velocity + direction * 11f, cube.Rotation, cube.AngularVelocity, cube.Scale);
+        }
+
+        private static Cube? Shrink(SpellContext context, Cube? current)
+        {
+            if (!current.HasValue) return null;
+            var cube = current.Value;
+            return new Cube(cube.Id, cube.Position, cube.Velocity, cube.Rotation, cube.AngularVelocity,
+                math.max(.25f, cube.Scale * .5f));
+        }
+
+        private static Cube? Spin(SpellContext context, Cube? current)
+        {
+            if (!current.HasValue) return null;
+            var cube = current.Value;
+            return new Cube(cube.Id, cube.Position, cube.Velocity, cube.Rotation,
+                cube.AngularVelocity + new float3(2f, context.Side * 5f, 0), cube.Scale);
         }
 
         public static SpellRule Compile(IReadOnlyList<Card> cards)
@@ -83,6 +100,8 @@ namespace SpellDuel
                 {
                     CardKind.CreateCube => Create,
                     CardKind.Push => Push,
+                    CardKind.Shrink => Shrink,
+                    CardKind.Spin => Spin,
                     _ => throw new System.ArgumentException("Unknown white card.")
                 };
                 action = card.Black switch

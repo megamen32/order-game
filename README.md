@@ -26,3 +26,6 @@
 тела самостоятельно. Имя Order рабочее.
 
 Команда проверки: `Unity -batchmode -nographics -projectPath "$PWD" -executeMethod SpellDuel.ArenaEditor.Smoke -quit -logFile -`.
+
+Две дополнительные белые карты: «Уменьшить» меняет реальный коллайдер и
+инерцию (масса в этом срезе не меняется), «Закрутить» добавляет угловую скорость.

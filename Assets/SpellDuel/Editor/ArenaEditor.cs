@@ -55,7 +55,7 @@ namespace SpellDuel
                 var a = shielded.Frames[i][j];
                 var b = repeated.Frames[i][j];
                 Require(a.Id == b.Id && a.Position.Equals(b.Position) && a.Rotation.Equals(b.Rotation) &&
-                    a.Velocity.Equals(b.Velocity) && a.AngularVelocity.Equals(b.AngularVelocity),
+                    a.Velocity.Equals(b.Velocity) && a.AngularVelocity.Equals(b.AngularVelocity) && a.Scale.Equals(b.Scale),
                     "The replay diverged at frame " + i);
             }
             Require(match.Evaluate(Array.Empty<Lane>()).Frames[0].Count == 0,
@@ -90,6 +90,11 @@ namespace SpellDuel
             var mixed = SpellModel.Compile(new[] { create, aimed, push })(context, null).Value;
             Require(mixed.Velocity.z.Equals(modified.Velocity.z) && mixed.Velocity.x < modified.Velocity.x,
                 "A black card changes only its own white card, not the next push.");
+            var shrink = new Card(CardKind.Shrink);
+            var spin = new Card(CardKind.Spin);
+            var altered = SpellModel.Compile(new[] { create, shrink, spin })(context, null).Value;
+            Require(altered.Scale == .5f && altered.AngularVelocity.y != 0,
+                "Size and spin must be explicit inputs to the same physics, not render-only effects.");
             var otherLane = new Lane(-1, 0, new[] { create });
             var independent = SpellModel.Compose(shelf, new[] { plain, otherLane });
             Require(independent.Length == 2 && independent[0].Id != independent[1].Id,

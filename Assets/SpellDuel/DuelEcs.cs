@@ -11,14 +11,15 @@ namespace SpellDuel
         public int Id;
         public float3 Position, Velocity, AngularVelocity;
         public quaternion Rotation;
+        public float Scale;
 
         public ArenaBody(Cube cube)
         {
             Id = cube.Id; Position = cube.Position; Velocity = cube.Velocity;
-            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation;
+            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale;
         }
 
-        public Cube ToValue() => new Cube(Id, Position, Velocity, Rotation, AngularVelocity);
+        public Cube ToValue() => new Cube(Id, Position, Velocity, Rotation, AngularVelocity, Scale);
     }
 
     internal struct SpellLane : IComponentData
