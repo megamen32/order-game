@@ -28,6 +28,12 @@ namespace SpellDuel
         public static void Smoke()
         {
             VerifyGraphics();
+            float fullscreenScale = DuelPrototype.ArenaRenderScale(2992, 1876);
+            Require(Mathf.Approximately(DuelPrototype.ArenaRenderScale(1440, 900), 1f) &&
+                    Mathf.Approximately(DuelPrototype.ArenaRenderScale(1440, 900, true), .80f) &&
+                    fullscreenScale > .47f && fullscreenScale < .50f,
+                "Retina fullscreen must use a bounded world render resolution.");
+
             var opening = ArenaSimulation.OpeningSnapshot();
             using var match = new DuelEcs(opening);
             var create = new Card(CardKind.CreateCube);

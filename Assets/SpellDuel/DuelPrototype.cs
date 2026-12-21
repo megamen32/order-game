@@ -131,6 +131,7 @@ namespace SpellDuel
 
         private void Update()
         {
+            UpdateRenderBudget();
             UpdateArenaCamera();
             AdvanceReplay(Time.unscaledDeltaTime);
         }
