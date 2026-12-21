@@ -124,6 +124,9 @@ namespace SpellDuel
             return runner.Result;
         }
 
-        public void Dispose() => world.Dispose();
+        public void Dispose()
+        {
+            if (world.IsCreated) world.Dispose();
+        }
     }
 }

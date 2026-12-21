@@ -22,7 +22,7 @@ namespace SpellDuel
         private float playbackStart;
         private bool reveal;
         private RoundVerdict verdict;
-        private Vector2 scroll;
+
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void StartArena()
@@ -52,6 +52,7 @@ namespace SpellDuel
             sun.transform.rotation = Quaternion.Euler(49, -28, 0);
 
             BuildArenaArt();
+            if (Application.isPlaying) PrepareHud(cam);
 
             cards[2].Add(new Card(CardKind.CreateCube));
             cards[2].Add(new Card(CardKind.Push, Modifier.AimAtVial));
@@ -206,91 +207,6 @@ namespace SpellDuel
         {
             if (Application.isPlaying) Destroy(value);
             else DestroyImmediate(value);
-        }
-
-        private void OnGUI()
-        {
-            if (shadow == null) return;
-            var rect = new Rect(16, 16, Mathf.Min(510, Screen.width - 32), Mathf.Min(350, Screen.height - 32));
-            GUILayout.BeginArea(rect, GUI.skin.box);
-            scroll = GUILayout.BeginScrollView(scroll);
-            GUILayout.Label("ORDER   /   ДУЭЛЬ ЗАКЛИНАНИЙ");
-            bool build = cast == null;
-            GUI.enabled = build;
-            GUILayout.Label("Выбери дорожку, затем белую карту. Чёрная крепится к выбранному толчку.");
-            for (int i = 0; i < cards.Length; i++)
-            {
-                int row = i;
-                GUILayout.BeginHorizontal();
-                string title = (row < 2 ? "Синие" : "Янтарные") + (row % 2 == 0 ? " · центр" : " · фланг");
-                if (GUILayout.Button((lane == row ? "▶ " : "") + title, GUILayout.Width(130))) { lane = row; selected = -1; }
-                for (int k = 0; k < cards[row].Count; k++)
-                {
-                    var c = cards[row][k];
-                    string label = CardLabel(c.Kind);
-                    if (c.Black == Modifier.AimAtVial) label += " ♠";
-                    if ((c.Kind is CardKind.Split or CardKind.Compress) && (c.Black is Modifier.None or Modifier.AxisX)) label += " X";
-                    if (c.Black == Modifier.AxisY) label += " Y";
-                    if (c.Black == Modifier.AxisZ) label += " Z";
-                    if (lane == row && selected == k) label = "[" + label + "]";
-                    if (GUILayout.Button(label)) { lane = row; selected = k; }
-                }
-                GUILayout.EndHorizontal();
-            }
-            GUILayout.Label(selected < 0 ? "Позиция вставки: в конец" : "Позиция вставки: перед выбранной картой");
-            GUILayout.BeginHorizontal();
-            foreach (var kind in new[] { CardKind.CreateCube, CardKind.CreateSphere, CardKind.Push, CardKind.Split })
-                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            foreach (var kind in new[] { CardKind.Shrink, CardKind.Grow, CardKind.Compress })
-                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            foreach (var kind in new[] { CardKind.Heavier, CardKind.Lighter, CardKind.Spin })
-                if (GUILayout.Button("+ " + CardLabel(kind))) Insert(new Card(kind));
-            if (GUILayout.Button("В конец")) selected = -1;
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUI.enabled = build && selected >= 0;
-            if (GUILayout.Button("Убрать карту") && selected >= 0)
-            {
-                cards[lane].RemoveAt(selected); selected = -1; Refresh();
-            }
-            GUI.enabled = build && selected >= 0 && cards[lane][selected].Kind == CardKind.Push;
-            if (GUILayout.Button("♠ Цель: склянка") && selected >= 0)
-            {
-                var card = cards[lane][selected];
-                cards[lane][selected] = new Card(CardKind.Push,
-                    card.Black == Modifier.AimAtVial ? Modifier.None : Modifier.AimAtVial);
-                Refresh();
-            }
-            GUI.enabled = build && selected >= 0 && (cards[lane][selected].Kind is CardKind.Compress or CardKind.Split);
-            if (GUILayout.Button("Ось X / Y / Z") && selected >= 0)
-            {
-                var axis = cards[lane][selected].Black switch
-                {
-                    Modifier.AxisY => Modifier.AxisZ,
-                    Modifier.AxisZ => Modifier.AxisX,
-                    _ => Modifier.AxisY
-                };
-                cards[lane][selected] = new Card(cards[lane][selected].Kind, axis);
-                Refresh();
-            }
-            GUI.enabled = true;
-            GUILayout.EndHorizontal();
-            GUILayout.BeginHorizontal();
-            GUI.enabled = build;
-            if (GUILayout.Button("▶ Засчитать")) Cast();
-            GUI.enabled = !build && reveal;
-            if (GUILayout.Button("Новый раунд")) Refresh();
-            GUI.enabled = true;
-            GUILayout.EndHorizontal();
-            GUILayout.Label(cast == null ? "ПОВТОР РАСКЛАДКИ · БЕЗ ЗАЧЁТА" : !reveal ? "ФИНАЛЬНЫЙ ПРОГОН" :
-                verdict switch { RoundVerdict.LeftWins => "Победа синих", RoundVerdict.RightWins => "Победа янтарных",
-                    _ => "Победитель не определён" });
-            GUILayout.EndScrollView();
-            GUILayout.EndArea();
         }
 
         private static string CardLabel(CardKind kind) => kind switch
