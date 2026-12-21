@@ -6,6 +6,10 @@ namespace SpellDuel
     {
         internal static void Run()
         {
+            var initialScore = new MatchScore();
+            var scored = initialScore.After(1).After(2).After(0);
+            Require(scored.Left == 1 && scored.Right == 1 && initialScore.Left == 0 && initialScore.Right == 0,
+                "Scoring cannot change an existing value; a broken vial scores for the other side.");
             var create = new Card(CardKind.CreateCube);
             var push = new Card(CardKind.Push);
             var aimed = new Card(CardKind.Push, Modifier.AimAtVial);

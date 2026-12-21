@@ -20,6 +20,7 @@ namespace SpellDuel
         private int lane, selected = -1;
         private float castStart;
         private bool reveal;
+        private MatchScore score;
         private Vector2 scroll;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -101,8 +102,9 @@ namespace SpellDuel
 
         private void Cast()
         {
+            if (cast != null || shadow == null) return;
             foreach (var t in trails) t.SetActive(false);
-            cast = match.Evaluate(Lanes());
+            cast = shadow;
             castStart = Time.unscaledTime;
             reveal = false;
         }
@@ -111,7 +113,11 @@ namespace SpellDuel
         {
             if (cast == null) return;
             int frame = Mathf.Min(cast.Frames.Count - 1, (int)((Time.unscaledTime - castStart) * ArenaSimulation.TickRate));
-            reveal = frame == cast.Frames.Count - 1;
+            if (!reveal && frame == cast.Frames.Count - 1)
+            {
+                reveal = true;
+                score = score.After(cast.BrokenVials);
+            }
             RenderFrame(cast, frame, reveal ? cast.BrokenVials : 0);
         }
 
@@ -239,7 +245,9 @@ namespace SpellDuel
             var rect = new Rect(16, 16, Mathf.Min(510, Screen.width - 32), Mathf.Min(350, Screen.height - 32));
             GUILayout.BeginArea(rect, GUI.skin.box);
             scroll = GUILayout.BeginScrollView(scroll);
-            GUILayout.Label("ORDER   /   ДУЭЛЬ ЗАКЛИНАНИЙ");
+            GUILayout.Label($"ORDER   /   СИНИЕ {score.Left} : {score.Right} ЯНТАРНЫЕ");
+            bool build = cast == null;
+            GUI.enabled = build;
             GUILayout.Label("Выбери дорожку, затем белую карту. Чёрная крепится к выбранному толчку.");
             for (int i = 0; i < cards.Length; i++)
             {
@@ -273,12 +281,12 @@ namespace SpellDuel
             if (GUILayout.Button("В конец")) selected = -1;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            GUI.enabled = selected >= 0;
+            GUI.enabled = build && selected >= 0;
             if (GUILayout.Button("Убрать карту") && selected >= 0)
             {
                 cards[lane].RemoveAt(selected); selected = -1; Refresh();
             }
-            GUI.enabled = selected >= 0 && cards[lane][selected].Kind == CardKind.Push;
+            GUI.enabled = build && selected >= 0 && cards[lane][selected].Kind == CardKind.Push;
             if (GUILayout.Button("♠ Цель: склянка") && selected >= 0)
             {
                 var card = cards[lane][selected];
@@ -289,8 +297,11 @@ namespace SpellDuel
             GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button("▶ Разыграть")) Cast();
-            if (GUILayout.Button("Вернуть тень")) Refresh();
+            GUI.enabled = build;
+            if (GUILayout.Button("▶ Засчитать")) Cast();
+            GUI.enabled = !build && reveal;
+            if (GUILayout.Button("Новый раунд")) Refresh();
+            GUI.enabled = true;
             GUILayout.EndHorizontal();
             GUILayout.Label(cast == null ? "ТЕНЬ · траектории выложенных карт" : !reveal ? "РОЗЫГРЫШ" :
                 cast.BrokenVials switch { 1 => "Янтарные разбили склянку", 2 => "Синие разбили склянку",
@@ -301,7 +312,7 @@ namespace SpellDuel
 
         private void Insert(Card card)
         {
-            if (cards[lane].Count >= 3) return;
+            if (cast != null || cards[lane].Count >= 3) return;
             cards[lane].Insert(selected < 0 ? cards[lane].Count : selected, card);
             if (selected >= 0) selected++;
             Refresh();

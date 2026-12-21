@@ -32,6 +32,16 @@ namespace SpellDuel
     }
 
 
+    internal readonly struct MatchScore
+    {
+        public readonly int Left, Right;
+        private MatchScore(int left, int right) { Left = left; Right = right; }
+
+        public MatchScore After(int brokenVials) => new MatchScore(
+            Left + ((brokenVials & 2) != 0 ? 1 : 0),
+            Right + ((brokenVials & 1) != 0 ? 1 : 0));
+    }
+
     internal readonly struct SpellContext
     {
         public readonly int Side, Slot, ObjectId;
