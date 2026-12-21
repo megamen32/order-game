@@ -47,6 +47,13 @@ namespace SpellDuel
             var attack = match.Evaluate(new[] { attacking });
             Require(attack.BrokenVials == 1, "Right-side cube must break the exposed left vial.");
             VerifyManaResponse(attack);
+            var lastFrame = attack.Frames[attack.Frames.Count - 1];
+            int struck = lastFrame[0].Id == SpellModel.VialId(-1) ? 0 : 1;
+            var landing = lastFrame[struck].Position;
+            Require(Mathf.Abs(landing.x) < ArenaSimulation.FloorSize.x * .5f - .18f &&
+                    Mathf.Abs(landing.z - ArenaSimulation.FloorCenter.z) < ArenaSimulation.FloorSize.z * .5f - .18f &&
+                    landing.y > .05f, "The default attack must break the vial on the visible tabletop, not the lower floor.");
+            Debug.Log($"ORDER_VIAL_LANDING x={landing.x:F2} y={landing.y:F2} z={landing.z:F2}");
             var shielded = shieldFixture.Evaluate(new[] { defending, attacking });
             Require(shielded.BrokenVials == 0, "A heavy cube in the path must prevent the same break.");
             var reverse = match.Evaluate(new[] { new Lane(1, 0, new[] { push, create }) });

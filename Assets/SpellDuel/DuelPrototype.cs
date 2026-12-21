@@ -12,6 +12,8 @@ namespace SpellDuel
         private readonly Dictionary<(int Axes, int Signs), Mesh> sections = new();
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
+        private readonly GameObject[] vialFragments = new GameObject[2];
+        private const int BreakHoldTicks = 54;
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
         private static BodyState[] StartSnapshot() => ArenaSimulation.OpeningSnapshot();
         private static readonly Color Blue = new(.23f, .8f, .95f);
@@ -42,7 +44,7 @@ namespace SpellDuel
             cam.transform.position = new Vector3(3.3f, 8.1f, -11.3f);
             cam.transform.LookAt(new Vector3(0, .45f, .48f));
             cam.orthographic = true;
-            cam.orthographicSize = 4.35f;
+            cam.orthographicSize = 4.75f;
             cam.backgroundColor = new Color(.055f, .035f, .021f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             var sun = new GameObject("Key light").AddComponent<Light>();
@@ -90,7 +92,10 @@ namespace SpellDuel
             if (shadow == null) return;
             var trace = cast ?? shadow;
             int ticks = Mathf.Max(0, (int)((Time.unscaledTime - playbackStart) * ArenaSimulation.TickRate));
-            int frame = RoundPlayback.Frame(ticks, trace.Frames.Count, cast != null);
+            int hold = trace.BrokenVials == 0 ? 0 : BreakHoldTicks;
+            int frame = cast == null && hold > 0
+                ? Mathf.Min(ticks % (trace.Frames.Count + hold), trace.Frames.Count - 1)
+                : RoundPlayback.Frame(ticks, trace.Frames.Count, cast != null);
             if (cast != null && !reveal && frame == trace.Frames.Count - 1)
             {
                 reveal = true;
@@ -112,7 +117,16 @@ namespace SpellDuel
                 {
                     int vial = body.Id == SpellModel.VialId(-1) ? 0 : 1;
                     vials[vial].transform.SetPositionAndRotation(Point(body.Position), rotation);
-                    vials[vial].SetActive((broken & (1 << vial)) == 0);
+                    bool shattered = (broken & (1 << vial)) != 0;
+                    vials[vial].SetActive(!shattered);
+                    vialFragments[vial].SetActive(shattered);
+                    if (shattered)
+                    {
+                        var impact = Point(body.Position);
+                        impact.y = impact.y > -.12f ? 0 : ArenaSimulation.LowerFloorCenter.y +
+                            ArenaSimulation.LowerFloorSize.y * .5f;
+                        vialFragments[vial].transform.position = impact;
+                    }
                     var tilt = ManaTilt(trace, frame, i, rotation);
                     mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, ManaDanger(math.length(body.Velocity)), 0));
                     continue;

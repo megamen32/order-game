@@ -32,7 +32,7 @@ namespace SpellDuel
             // stream used by the mouse. The HUD has no hover-only or right-click actions.
             Input.simulateMouseWithTouches = true;
             camera.rect = new Rect(0, .20f, 1, .75f);
-            camera.orthographicSize = 3.65f;
+            camera.orthographicSize = 4.65f;
             PrepareArenaCamera(camera);
             PrepareTableCards();
             hudReady = true;

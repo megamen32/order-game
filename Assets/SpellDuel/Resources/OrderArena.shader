@@ -67,7 +67,7 @@ Shader "Order/URP Arena"
                 float grain = frac(sin(dot(floor(gritPick * 91 + .5), float2(87.3, 31.7))) * 43758.54);
                 half mineral = .83h + .11h * grain + .075h * sin(gritPick.x * 6 + sin(gritPick.y * 4));
                 shaded *= lerp(1, mineral, _Stone);
-                float2 candleOffset = float2(abs(position.x) - 4.96, position.y - 2.85);
+                float2 candleOffset = float2(abs(position.x) - 7.46, position.y - 2.85);
                 half pool = .11h * exp(-dot(candleOffset, candleOffset) * .93 - .7 * abs(i.positionWS.y - .24));
                 shaded += half3(1, .61h, .28h) * pool;
                 float3 p = i.positionOS;

@@ -24,19 +24,20 @@ namespace SpellDuel
             deck.GetComponent<MeshFilter>().sharedMesh = Keep(ChamferedPlatform());
             MaterialOf(deck).SetFloat("_Deck", 1);
 
+            float tableLength = ArenaSimulation.FloorSize.x, halfLength = tableLength * .5f;
             Ornament("Carved table skirt", new float3(0, -.54f, .6f),
-                new float3(10.73f, .18f, 5.76f), DarkAlloy, .05f);
+                new float3(tableLength - .27f, .18f, 5.76f), DarkAlloy, .05f);
             for (int face = -1; face <= 1; face += 2)
             {
                 Ornament("Burnished long edge", new float3(0, -.22f, .6f + face * 3.005f),
-                    new float3(9.8f, .056f, .028f), DarkAlloy, .06f);
-                Ornament("Burnished end edge", new float3(face * 5.502f, -.22f, .6f),
+                    new float3(tableLength - 1.2f, .056f, .028f), DarkAlloy, .06f);
+                Ornament("Burnished end edge", new float3(face * (halfLength + .002f), -.22f, .6f),
                     new float3(.035f, .05f, 4.94f), DarkAlloy, .06f);
                 for (int i = -3; i <= 3; i += 2)
-                    Ornament("Hammered brass stud", new float3(i * 1.48f, -.22f, .6f + face * 3.025f),
+                    Ornament("Hammered brass stud", new float3(i * (tableLength / 8f), -.22f, .6f + face * 3.025f),
                         new float3(.072f, .072f, .039f), Brass, .33f, shape: PrimitiveType.Sphere);
                 for (int side = -1; side <= 1; side += 2)
-                    Ornament("Squared oak foot", new float3(side * 4.65f, -.70f, .6f + face * 2.34f),
+                    Ornament("Squared oak foot", new float3(side * (halfLength - .85f), -.70f, .6f + face * 2.34f),
                         new float3(.48f, .34f, .48f), DarkAlloy, .05f);
             }
 
@@ -65,7 +66,7 @@ namespace SpellDuel
 
         private void BuildCandles(int side)
         {
-            var basePos = new float3(side * 4.96f, 0, 2.85f);
+            var basePos = new float3(side * (ArenaSimulation.FloorSize.x * .5f - .54f), 0, 2.85f);
             Ornament("Brass candlestick tray", basePos + new float3(0, .036f, 0),
                 new float3(.64f, .072f, .36f), Alloy, .30f, shape: PrimitiveType.Cylinder);
             for (int i = 0; i < 2; i++)
@@ -126,6 +127,29 @@ namespace SpellDuel
                 new Color(tint.r, tint.g, tint.b, .94f), PrimitiveType.Cylinder, "OrderMana");
             meniscus.transform.SetParent(vial.transform);
             mana[index] = meniscus.GetComponent<MeshRenderer>().sharedMaterial;
+            vialFragments[index] = BuildVialFragments(tint);
+        }
+
+        private GameObject BuildVialFragments(Color tint)
+        {
+            var obj = Ornament("Resting glass fragments", new float3(0), new float3(1),
+                Color.Lerp(new Color(.83f,.77f,.62f), tint, .28f), .37f);
+            var vertices = new List<Vector3>();
+            var indices = new List<int>();
+            for (int i = 0; i < 13; i++)
+            {
+                float angle = i * 2.399963f;
+                float r = .11f + i * .039f;
+                var at = new Vector3(Mathf.Cos(angle) * r, .011f, Mathf.Sin(angle) * r);
+                var direction = new Vector3(Mathf.Cos(angle + .54f), 0, Mathf.Sin(angle + .54f));
+                var edge = new Vector3(-direction.z,0,direction.x) * (.048f + (i % 3) * .014f);
+                var peak = at + direction * (.082f + (i % 5) * .019f) + Vector3.up * (.022f + (i % 4) * .021f);
+                Face(vertices, indices, at + edge, at - edge, peak, peak, Vector3.up);
+                Face(vertices, indices, at - edge, at + direction * .028f, peak, peak, -edge);
+            }
+            obj.GetComponent<MeshFilter>().sharedMesh = Keep(MeshFrom("Scattered broken glass", vertices, indices));
+            obj.SetActive(false);
+            return obj;
         }
 
         private GameObject Ornament(string label, float3 at, float3 bounds, Color color, float metal,
