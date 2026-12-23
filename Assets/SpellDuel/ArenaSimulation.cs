@@ -369,7 +369,7 @@ namespace SpellDuel
             {
                 if (entry.Key <= elapsed) continue;
                 if (entry.Key > Horizon) { pendingBeyondHorizon = true; break; }
-                foreach (var step in SimulateSegment(bodies, entry.Key - elapsed,trace,elapsed,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
+                foreach (var step in SimulateWithRebuild(bodies, entry.Key - elapsed,trace,elapsed,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
                 {
                     if(step.Frame==null){yield return -1;continue;}
                     bodies = step.Frame;
@@ -394,7 +394,7 @@ namespace SpellDuel
             }
             if (trace.DecisionTick < 0)
             {
-                foreach (var step in SimulateSegment(bodies, Horizon - elapsed, trace, elapsed, allowRestStop:!pendingBeyondHorizon,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
+                foreach (var step in SimulateWithRebuild(bodies, Horizon - elapsed, trace, elapsed, allowRestStop:!pendingBeyondHorizon,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
                 {
                     if(step.Frame==null){yield return -1;continue;}
                     bodies=step.Broken!=0?GlassShards.ReplaceBroken(step.Frame,step.Broken):step.Frame;
@@ -413,7 +413,7 @@ namespace SpellDuel
                 while(elapsed<end)
                 {
                     bool rebuild=false;
-                    foreach(var step in SimulateSegment(bodies,end-elapsed,trace,elapsed,alreadyBroken:broken,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
+                    foreach(var step in SimulateWithRebuild(bodies,end-elapsed,trace,elapsed,alreadyBroken:broken,scheduledPhysics:scheduledPhysics,fence:fence,substepCap:substepCap))
                     {
                         if(step.Frame==null){yield return -1;continue;}
                         rebuild=(step.Broken&~broken)!=0;
@@ -427,6 +427,30 @@ namespace SpellDuel
                 }
             }
             trace.Finish(trace.BrokenVials);
+        }
+
+        // A non-vial body that loses all integrity is removed from the next
+        // physical world, never merely hidden by the view.
+        private static IEnumerable<(BodyState[] Frame, int Broken)> SimulateWithRebuild(
+            BodyState[] bodies,int duration,RoundTrace trace,int startTick,bool allowRestStop=false,
+            int alreadyBroken=0,bool scheduledPhysics=false,PhysicsFence fence=null,int substepCap=DefaultSubstepCap)
+        {
+            int elapsed=0;
+            while(elapsed<duration)
+            {
+                bool rebuild=false;
+                int count=bodies.Length;
+                foreach(var step in SimulateSegment(bodies,duration-elapsed,trace,startTick+elapsed,
+                    allowRestStop,alreadyBroken,scheduledPhysics,fence,substepCap))
+                {
+                    if(step.Frame==null){yield return step;continue;}
+                    bodies=step.Frame;elapsed++;
+                    yield return step;
+                    if(step.Broken!=alreadyBroken)yield break;
+                    if(bodies.Length!=count){rebuild=true;break;}
+                }
+                if(!rebuild)yield break;
+            }
         }
 
         // Every allocation retained across yields is persistent or a managed value. The
@@ -534,6 +558,7 @@ namespace SpellDuel
                     for(int i=0;i<n;i++){var d=SubstepGeometry(bodies[i]);batchRadii[i]=d.Radius;min=math.min(min,d.MinDimension);}
                     batchTolerance=math.max(.005f,math.min(.05f,min*.125f));
                 }
+                var impacts = new float[n];
                 var before = new float3[n];
                 var supports = new int[n + 4];
                 int resting = 0;
@@ -550,6 +575,14 @@ namespace SpellDuel
                         float closing = NormalClosingSpeed(a < n ? priorVelocity(a) : float3.zero,
                             b < n ? priorVelocity(b) : float3.zero, hit.Normal);
                         if(special)ArenaEffects.ReflectContact(effects,velocity,a,b,hit.Normal,closing,startTick+contactTick);
+                        // Accumulate the largest normal impact per body per
+                        // outer tick; additional solver substeps cannot multiply damage.
+                        if(a<n && !IsVial(bodies[a].Id) && !GlassShards.IsShard(bodies[a].Id))
+                            impacts[a]=math.max(impacts[a],MaterialDamage.Impact(MaterialDamage.Of(bodies[a]),bodies[a].Mass,
+                                b<n?bodies[b].Mass:float.PositiveInfinity,closing));
+                        if(b<n && !IsVial(bodies[b].Id) && !GlassShards.IsShard(bodies[b].Id))
+                            impacts[b]=math.max(impacts[b],MaterialDamage.Impact(MaterialDamage.Of(bodies[b]),bodies[b].Mass,
+                                a<n?bodies[a].Mass:float.PositiveInfinity,closing));
                         int mask = 0;
                         string kind = null;
                         int floorVial = a == n || a == n + 1 ? b : b == n || b == n + 1 ? a : -1;
@@ -564,6 +597,10 @@ namespace SpellDuel
                             mask = VialMask(bodies[a].Id) | VialMask(bodies[b].Id);
                             if (mask != 0) kind = "direct";
                         }
+                        // Preserve the established floor/direct glass threshold
+                        // as a one-hit loss of integrity in the common damage model.
+                        if(a<n && (mask&VialMask(bodies[a].Id))!=0)impacts[a]=1f;
+                        if(b<n && (mask&VialMask(bodies[b].Id))!=0)impacts[b]=1f;
                         // Mark each first break only once; still preserve simultaneous bits.
                         int newBreak = mask & ~broken;
                         broken |= mask;
@@ -577,8 +614,27 @@ namespace SpellDuel
                     }
 
                 }
+                BodyState[] ApplyMaterialFrame(BodyState[] prior,BodyState[] frame,int tick)
+                {
+                    MaterialDamage.AdvanceFrame(prior,frame,impacts,startTick+tick,Step);
+                    var removed=0;
+                    for(int i=0;i<frame.Length;i++)
+                    {
+                        if(!frame[i].Condition.Broken)continue;
+                        if(IsVial(frame[i].Id))broken|=VialMask(frame[i].Id);
+                        else if(!GlassShards.IsShard(frame[i].Id))removed++;
+                    }
+                    if(removed==0)return frame;
+                    var surviving=new BodyState[frame.Length-removed];
+                    for(int i=0,j=0;i<frame.Length;i++)
+                        if(!frame[i].Condition.Broken||IsVial(frame[i].Id)||GlassShards.IsShard(frame[i].Id))
+                            surviving[j++]=frame[i];
+                    return surviving;
+                }
                 for (int tick = 0; tick < duration; tick++)
                 {
+                    System.Array.Clear(impacts,0,n);
+                    var tickPrior=bodies;
                     if(allowRestStop)
                     {
                         for(int i=0;i<n;i++)supports[i]=i;
@@ -629,6 +685,8 @@ namespace SpellDuel
                                 for(int i=0;i<n;i++)supports[i]=i;
                                 for(int i=n;i<supports.Length;i++)supports[i]=n;
                             }
+                            System.Array.Clear(impacts,0,n);
+                            var batchPrior=bodies;
                             for(int i=0;i<result.Used;i++)
                             {
                                 int offset=(batch*8+i)*n;
@@ -643,6 +701,8 @@ namespace SpellDuel
                                     angular:math.rotate(m.BodyFromMotion.rot,v.AngularVelocity));
                             }
                             trace.RecordSubsteps(result.Used,result.Required,result.Saturated,result.MaxPredicted);
+                            next=ApplyMaterialFrame(batchPrior,next,tick+batch);
+                            if(next.Length!=n){yield return (next,broken);yield break;}
                             if(allowRestStop)
                             {
                                 bool settled=true;int ground=SupportRoot(supports,n);
@@ -650,13 +710,13 @@ namespace SpellDuel
                                     settled=SupportRoot(supports,i)==ground&&
                                         math.lengthsq(next[i].Velocity)<=RestLinearSpeed*RestLinearSpeed&&
                                         math.lengthsq(next[i].AngularVelocity)<=RestAngularSpeed*RestAngularSpeed&&
-                                        !next[i].Effects.Active(startTick+tick+batch+1);
+                                        !next[i].Effects.Active(startTick+tick+batch+1)&&math.abs(next[i].Condition.Heat)<.001f;
                                 resting=settled?resting+1:0;
                             }
                             bodies=next;published++;
                             yield return (next,broken);
                             if(allowRestStop&&resting>=RestTicks)yield break;
-                            if(result.Stop)break;
+                            if(result.Stop||broken!=alreadyBroken)break;
                         }
                         tick+=published-1;
                         continue;
@@ -724,6 +784,8 @@ namespace SpellDuel
                     remaining=last?0f:math.max(0f,remaining-dt);
                     }
                     trace.RecordSubsteps(substeps,maxRequired,saturated,maxPredicted);
+                    next=ApplyMaterialFrame(tickPrior,next,tick);
+                    if(next.Length!=n){yield return (next,broken);yield break;}
                     if (allowRestStop)
                     {
                         bool settled = true;
@@ -732,7 +794,7 @@ namespace SpellDuel
                             settled = SupportRoot(supports, i) == ground &&
                                 math.lengthsq(next[i].Velocity) <= RestLinearSpeed * RestLinearSpeed &&
                                 math.lengthsq(next[i].AngularVelocity) <= RestAngularSpeed * RestAngularSpeed &&
-                                !next[i].Effects.Active(startTick+tick+1);
+                                !next[i].Effects.Active(startTick+tick+1)&&math.abs(next[i].Condition.Heat)<.001f;
                         resting = settled ? resting + 1 : 0;
                     }
                     bodies=next;

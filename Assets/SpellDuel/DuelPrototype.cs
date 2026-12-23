@@ -368,6 +368,21 @@ namespace SpellDuel
             if(profile)latePhysicsMs+=ElapsedMilliseconds(start);
         }
 
+        private MaterialPropertyBlock materialConditionProperties;
+        private void RenderMaterialCondition(MeshRenderer surface, BodyState body)
+        {
+            materialConditionProperties ??= new MaterialPropertyBlock();
+            surface.GetPropertyBlock(materialConditionProperties);
+            float hot=Mathf.Clamp01(body.Condition.Heat/2f);
+            float cold=Mathf.Clamp01(-body.Condition.Heat);
+            Color baseColor=surface.sharedMaterial.GetColor("_BaseColor");
+            Color tint=Color.Lerp(baseColor,new Color(1f,.26f,.035f),hot*.6f);
+            tint=Color.Lerp(tint,new Color(.36f,.72f,.98f),cold*.65f);
+            materialConditionProperties.SetColor("_BaseColor",tint);
+            materialConditionProperties.SetFloat("_Glow",hot*.68f);
+            surface.SetPropertyBlock(materialConditionProperties);
+        }
+
         private void RenderFrame(RoundTrace trace, int frame, int broken)
         {
             visibleBodies.Clear();
@@ -439,6 +454,7 @@ namespace SpellDuel
                 }
                 model.transform.localScale = size;
                 model.transform.SetPositionAndRotation(Point(body.Position), rotation);
+                RenderMaterialCondition(model.GetComponent<MeshRenderer>(),body);
             }
             foreach (var pair in cubes)
                 if (pair.Value.activeSelf && !visibleBodies.Contains(pair.Key)) pair.Value.SetActive(false);
@@ -615,6 +631,8 @@ namespace SpellDuel
             CardKind.RepulseArea => "Волна",
             CardKind.Anchor => "Якорь",
             CardKind.Reflect => "Отражение",
+            CardKind.Fire => "Огонь",
+            CardKind.Chill => "Охладить",
             _ => "?"
         };
 

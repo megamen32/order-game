@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 namespace SpellDuel
 {
-    internal enum CardKind { CreateCube, Push, Shrink, Spin, CreateSphere, Grow, Compress, Heavier, Lighter, Split, Pause, Attract, Freeze, Link, RepulseArea, Anchor, Reflect, Repel, Function }
+    internal enum CardKind { CreateCube, Push, Shrink, Spin, CreateSphere, Grow, Compress, Heavier, Lighter, Split, Pause, Attract, Freeze, Link, RepulseArea, Anchor, Reflect, Repel, Function, Fire, Chill }
     internal enum Modifier { None, AimAtVial, AxisX, AxisY, AxisZ }
     internal readonly struct Card : System.IEquatable<Card>
     {
@@ -59,7 +59,7 @@ namespace SpellDuel
             LinkRestLength==other.LinkRestLength&&HasWaveCenter==other.HasWaveCenter&&WaveCenter.Equals(other.WaveCenter)&&System.Object.Equals(Function,other.Function);
         public override bool Equals(object other)=>other is Card c&&Equals(c);
         public override int GetHashCode()=>unchecked(((int)Kind*397^(int)Black)*397^(Function?.GetHashCode()??AimOffset.GetHashCode()));
-        public static bool IsEffect(CardKind kind) => (int)kind>=(int)CardKind.Attract&&(int)kind<=(int)CardKind.Repel;
+        public static bool IsEffect(CardKind kind) => ((int)kind>=(int)CardKind.Attract&&(int)kind<=(int)CardKind.Repel) || kind is CardKind.Fire or CardKind.Chill;
         public static bool IsPointForce(CardKind kind)=>kind is CardKind.Attract or CardKind.Repel;
         public static bool HasDuration(CardKind kind) => IsEffect(kind)&&kind!=CardKind.RepulseArea;
         public static int EffectTicks(Card card,int tickRate) => HasDuration(card.Kind)?math.max(1,(int)math.round(card.Duration*tickRate)):0;
@@ -85,6 +85,7 @@ namespace SpellDuel
             CardKind.Attract or CardKind.Repel => 8f,
             CardKind.Link => 12f,
             CardKind.RepulseArea => 5f,
+            CardKind.Fire or CardKind.Chill => 2f,
             _ => 1f
         };
         public static (float Min, float Max, float Step) ParameterRange(CardKind kind) => kind switch
@@ -99,6 +100,7 @@ namespace SpellDuel
             CardKind.Attract or CardKind.Repel => (0f,30f,1f),
             CardKind.Link => (1f,40f,1f),
             CardKind.RepulseArea => (1f,15f,.5f),
+            CardKind.Fire or CardKind.Chill => (.25f,4f,.25f),
             _ => (1f, 1f, 1f)
         };
     }
@@ -122,17 +124,18 @@ namespace SpellDuel
         public readonly BodyShape Shape;
         public readonly int CutAxes, PositiveCuts;
         public readonly BodyEffects Effects;
-        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f, float3? aspect = null, BodyShape shape = BodyShape.Box, int cutAxes = 0, int positiveCuts = 0, BodyEffects effects = default)
+        public readonly MaterialCondition Condition;
+        public BodyState(int id, float3 position, float3 velocity, quaternion rotation, float3 angularVelocity = default, float scale = 1f, float mass = 1f, float3? aspect = null, BodyShape shape = BodyShape.Box, int cutAxes = 0, int positiveCuts = 0, BodyEffects effects = default, MaterialCondition? condition = null)
         {
-            Effects=effects;
+            Effects=effects; Condition=condition??MaterialCondition.Intact;
             Id = id; Position = position; Velocity = velocity; AngularVelocity = angularVelocity; Rotation = rotation; Scale = scale; Mass = mass; Aspect = aspect ?? new float3(1f); Shape = shape; CutAxes = cutAxes; PositiveCuts = positiveCuts;
         }
 
         public BodyState With(int? id = null, float3? position = null, float3? velocity = null,
             quaternion? rotation = null, float3? angular = null, float? scale = null, float? mass = null,
-            float3? aspect = null, BodyShape? shape = null, int? cutAxes = null, int? positiveCuts = null, BodyEffects? effects = null) => new BodyState(id ?? Id, position ?? Position,
+            float3? aspect = null, BodyShape? shape = null, int? cutAxes = null, int? positiveCuts = null, BodyEffects? effects = null, MaterialCondition? condition = null) => new BodyState(id ?? Id, position ?? Position,
                 velocity ?? Velocity, rotation ?? Rotation, angular ?? AngularVelocity, scale ?? Scale,
-                mass ?? Mass, aspect ?? Aspect, shape ?? Shape, cutAxes ?? CutAxes, positiveCuts ?? PositiveCuts,effects??Effects);
+                mass ?? Mass, aspect ?? Aspect, shape ?? Shape, cutAxes ?? CutAxes, positiveCuts ?? PositiveCuts,effects??Effects,condition??Condition);
     }
 
 
@@ -592,7 +595,7 @@ namespace SpellDuel
                     CardKind.Spin => Map((context, body) => Spin(context.WithPush(card), body)),
                     // Timed effects require the arena tick and cross-row state. Their
                     // activation is performed by ArenaEffects.ApplyBatch.
-                    CardKind.Pause or CardKind.Attract or CardKind.Repel or CardKind.Freeze or CardKind.Link or CardKind.RepulseArea or CardKind.Anchor or CardKind.Reflect => (_,current)=>current,
+                    CardKind.Pause or CardKind.Attract or CardKind.Repel or CardKind.Freeze or CardKind.Link or CardKind.RepulseArea or CardKind.Anchor or CardKind.Reflect or CardKind.Fire or CardKind.Chill => (_,current)=>current,
                     _ => throw new System.ArgumentException("Unknown white card.")
                 };
                 var captured = action;

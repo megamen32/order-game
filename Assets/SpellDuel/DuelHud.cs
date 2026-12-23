@@ -15,9 +15,9 @@ namespace SpellDuel
         {
             CardKind.CreateCube, CardKind.CreateSphere, CardKind.Push, CardKind.Split, CardKind.Compress,
             CardKind.Grow, CardKind.Shrink, CardKind.Heavier, CardKind.Lighter, CardKind.Spin, CardKind.Pause,
-            CardKind.Attract,CardKind.Freeze,CardKind.Link,CardKind.RepulseArea,CardKind.Anchor,CardKind.Reflect,CardKind.Repel
+            CardKind.Attract,CardKind.Freeze,CardKind.Link,CardKind.RepulseArea,CardKind.Anchor,CardKind.Reflect,CardKind.Repel,CardKind.Fire,CardKind.Chill
         };
-        private static readonly string[] ShelfIcon = { "□", "○", "→", "÷", "><", "+", "−", "↓", "↑", "↻", "Ⅱ", "↘", "✳", "∞", "◎", "⊥", "↶", "↗" };
+        private static readonly string[] ShelfIcon = { "□", "○", "→", "÷", "><", "+", "−", "↓", "↑", "↻", "Ⅱ", "↘", "✳", "∞", "◎", "⊥", "↶", "↗", "♨", "❄" };
         private const int BasePaletteCount=11;
         private int palettePage;
         private int moveLane = -1, moveIndex = -1;

@@ -30,9 +30,46 @@ namespace SpellDuel
         }
 
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
+        public static void MaterialDamageSmoke()
+        {
+            var wood=MaterialCondition.Intact;
+            Require(MaterialDamage.Impact(ArenaMaterial.Wood,1,1,1f)==0f,
+                "Gentle impacts must not damage the material.");
+            Require(MaterialDamage.Impact(ArenaMaterial.Wood,1,1,40f)>=1f,
+                "A sufficiently strong normal impact breaks wood.");
+            Require(MaterialDamage.Impact(ArenaMaterial.Stone,1,1,12f)<MaterialDamage.Impact(ArenaMaterial.Wood,1,1,12f),
+                "Stone must resist the same impact better.");
+            for(int i=0;i<120;i++)wood=MaterialDamage.Advance(ArenaMaterial.Wood,wood,2f,0f,0f,1f/120f);
+            Require(MaterialDamage.Burning(ArenaMaterial.Wood,wood)&&wood.Integrity<1f,
+                "Ignition and damage must use accumulated recorded heat.");
+            for(int i=0;i<120;i++)wood=MaterialDamage.Advance(ArenaMaterial.Wood,wood,0f,4f,0f,1f/120f);
+            Require(!MaterialDamage.Burning(ArenaMaterial.Wood,wood)&&wood.Heat<1f,
+                "Cooling must extinguish wood without restoring lost integrity.");
+
+            int idA=new SpellContext(-1,0).ObjectId,idB=new SpellContext(1,0).ObjectId;
+            var a=new BodyState(idA,new float3(-2,.42f,0),float3.zero,quaternion.identity);
+            var b=new BodyState(idB,new float3(-.8f,.42f,0),float3.zero,quaternion.identity,shape:BodyShape.Sphere);
+            var lanes=new[]{new Lane(-1,0,new[]{new Card(CardKind.Fire,strength:3f,duration:1f)})};
+            var first=ArenaSimulation.Evaluate(new[]{a,b},lanes);
+            var second=ArenaSimulation.Evaluate(new[]{a,b},lanes);
+            Require(first.Frames.Count==second.Frames.Count&&first.Frames.Zip(second.Frames,
+                (left,right)=>left.SequenceEqual(right)).All(x=>x),"Thermal replay must reproduce every recorded value.");
+            Require(first.Frames.Any(frame=>frame.Any(body=>body.Id==idB&&body.Condition.Heat>.01f)),
+                "Fire must heat a nearby different material.");
+            Require(first.Frames.Any(frame=>frame.Any(body=>body.Id==idA&&body.Condition.Integrity<1f)),
+                "Burning must reduce integrity in the physical trace.");
+
+            var left=new BodyState(idA,new float3(-1.3f,1.3f,0),new float3(35f,0,0),quaternion.identity);
+            var right=new BodyState(idB,new float3(1.3f,1.3f,0),new float3(-35f,0,0),quaternion.identity);
+            var strike=ArenaSimulation.Evaluate(new[]{left,right},Array.Empty<Lane>());
+            Require(strike.Frames.Any(frame=>frame.Count<2),"High-energy impact must remove broken bodies from the actual physical world.");
+            Debug.Log("ORDER_MATERIAL_DAMAGE_SMOKE_OK");
+        }
+
         public static void Smoke()
         {
             VerifyGraphics();
+            MaterialDamageSmoke();
             ReplayKeysSmoke();
             ParameterInputSmoke();
             GizmoWoodNudgeSmoke();
@@ -734,7 +771,13 @@ namespace SpellDuel
 
             var vial = opening[0].With(position: new Unity.Mathematics.float3(10, 1.7f, 0));
             var broken = ArenaSimulation.Evaluate(new[] { vial }, Array.Empty<Lane>());
-            Require(broken.BrokenVials == 1 && broken.Frames[broken.DecisionTick][0].Position.y < -.4f,
+            // The decisive frame contains glass shards, sorted by reserved IDs.
+            // Their first element can be the cork or an upper shard, not the vial
+            // centre. Verify the logged lower-ground contact itself.
+            int lowerGroundId=ArenaSimulation.StaticBodyId(1);
+            Require(broken.BrokenVials == 1 && broken.DecisionTick>=0 &&
+                    broken.Contacts.Any(hit=>hit.Tick==broken.DecisionTick && hit.BrokenMask==1 &&
+                        hit.BreakKind=="floor" && (hit.BodyA==lowerGroundId || hit.BodyB==lowerGroundId)),
                 "A falling vial must break on the lower ground.");
 
             using (var unsupported = ArenaSimulation.Begin(new[] { cube.With(position: new Unity.Mathematics.float3(100, 1, 0)) }, Array.Empty<Lane>()))

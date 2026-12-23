@@ -8,13 +8,14 @@ namespace SpellDuel
     // Value state belongs to a recorded body, not the presentation or wall-clock.
     internal struct BodyEffects
     {
-        public int HoldUntil, AttractUntil, LinkUntil, ReflectUntil;
+        public int HoldUntil, AttractUntil, LinkUntil, ReflectUntil, FireUntil, ChillUntil;
+        public float FirePower, ChillPower;
         public bool RestoreMotion;
         public float3 SavedVelocity, SavedAngular, AttractPoint;
         public float AttractForce, LinkStrength, LinkDistance;
         public int LinkRoot;
-        public bool Active(int tick) => HoldUntil>tick||AttractUntil>tick||LinkUntil>tick||ReflectUntil>tick;
-        public bool HasAny => HoldUntil>0||AttractUntil>0||LinkUntil>0||ReflectUntil>0;
+        public bool Active(int tick) => HoldUntil>tick||AttractUntil>tick||LinkUntil>tick||ReflectUntil>tick||FireUntil>tick||ChillUntil>tick;
+        public bool HasAny => HoldUntil>0||AttractUntil>0||LinkUntil>0||ReflectUntil>0||FireUntil>0||ChillUntil>0;
     }
 
     internal static class ArenaEffects
@@ -83,6 +84,8 @@ namespace SpellDuel
                                 e.LinkStrength=card.Strength;e.LinkDistance=card.HasLinkRestLength?card.LinkRestLength:-1;
                                 break;
                             case CardKind.Reflect:e.ReflectUntil=until;break;
+                            case CardKind.Fire:e.FireUntil=until;e.FirePower=card.Strength;break;
+                            case CardKind.Chill:e.ChillUntil=until;e.ChillPower=card.Strength;break;
                         }
                         result[i]=b.With(effects:e);
                     }
@@ -190,6 +193,8 @@ namespace SpellDuel
             if(e.AttractUntil<=nextTick)e.AttractUntil=0;
             if(e.LinkUntil<=nextTick)e.LinkUntil=0;
             if(e.ReflectUntil<=nextTick)e.ReflectUntil=0;
+            if(e.FireUntil<=nextTick)e.FireUntil=0;
+            if(e.ChillUntil<=nextTick)e.ChillUntil=0;
             effects[index]=e;
         }
     }

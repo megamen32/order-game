@@ -29,7 +29,7 @@ namespace SpellDuel
 
         internal static int[] DealStartingHand(System.Random random)
         {
-            var dealt = new int[Shelf.Length];
+            var dealt = new int[System.Enum.GetValues(typeof(CardKind)).Length];
             // Two creators allow an offense and a defense, plus a push and a pause.
             dealt[(int)(random.Next(2)==0?CardKind.CreateCube:CardKind.CreateSphere)]++;
             dealt[(int)(random.Next(2)==0?CardKind.CreateCube:CardKind.CreateSphere)]++;
