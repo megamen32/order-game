@@ -1,0 +1,15 @@
+{
+    "sourceRevision": "74fba82",
+    "engineVersion": "7000.0.0b2",
+    "physicsVersion": "7.0.0",
+    "title": "threshold-impact",
+    "verdict": "LeftWins",
+    "pushStrength": 0.42500001192092896,
+    "closingSpeed": 4.547365188598633,
+    "threshold": 4.5,
+    "decisionTick": 130,
+    "terminalTick": 250,
+    "brokenVials": 2,
+    "directBreakMask": 2,
+    "decisiveContactTick": 130
+}

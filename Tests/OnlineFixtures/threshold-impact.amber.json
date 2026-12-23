@@ -1,0 +1,19 @@
+{
+    "version": 1,
+    "title": "threshold-impact",
+    "engineVersion": "7000.0.0b2",
+    "physicsVersion": "7.0.0",
+    "tick": 0,
+    "hasLoopRegion": false,
+    "loopInTick": -1,
+    "loopOutTick": -1,
+    "rows": [
+        {
+            "identity": [
+                1,
+                0
+            ],
+            "cards": []
+        }
+    ]
+}

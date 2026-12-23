@@ -1,0 +1,73 @@
+{
+    "version": 1,
+    "title": "clear-impact",
+    "engineVersion": "7000.0.0b2",
+    "physicsVersion": "7.0.0",
+    "tick": 0,
+    "hasLoopRegion": false,
+    "loopInTick": -1,
+    "loopOutTick": -1,
+    "rows": [
+        {
+            "identity": [
+                -1,
+                0
+            ],
+            "cards": [
+                {
+                    "kind": "CreateCube",
+                    "modifier": "None",
+                    "parameters": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        1.0
+                    ],
+                    "pauseTicks": 0,
+                    "duration": 0.0,
+                    "radius": 0.0,
+                    "linkSlot": -1,
+                    "hasLinkRestLength": false,
+                    "linkRestLength": 0.0,
+                    "direction": [],
+                    "spawnEuler": [],
+                    "hasWaveCenter": false,
+                    "waveCenter": [],
+                    "functionName": "",
+                    "repeat": 0,
+                    "functionNodes": []
+                },
+                {
+                    "kind": "Push",
+                    "modifier": "AimAtVial",
+                    "parameters": [
+                        0.0,
+                        0.0,
+                        0.0,
+                        0.30000001192092896
+                    ],
+                    "pauseTicks": 0,
+                    "duration": 0.0,
+                    "radius": 0.0,
+                    "linkSlot": -1,
+                    "hasLinkRestLength": false,
+                    "linkRestLength": 0.0,
+                    "direction": [],
+                    "spawnEuler": [],
+                    "hasWaveCenter": false,
+                    "waveCenter": [],
+                    "functionName": "",
+                    "repeat": 0,
+                    "functionNodes": []
+                }
+            ]
+        },
+        {
+            "identity": [
+                1,
+                0
+            ],
+            "cards": []
+        }
+    ]
+}
