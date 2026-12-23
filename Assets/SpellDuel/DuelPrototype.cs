@@ -317,6 +317,7 @@ namespace SpellDuel
             UpdateRenderBudget();
             UpdateWorkerBatchPreference();
             DrainRetiredCalculations();
+            TickOnline();
             if(Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
                 ToggleDiagnostics();
             if (HandlePauseMenuInput() || MenuIsOpen)

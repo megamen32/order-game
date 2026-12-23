@@ -1,0 +1,239 @@
+using System;
+using System.Collections;
+using System.Linq;
+using System.Text;
+using UnityEngine;
+using UnityEngine.Networking;
+
+namespace SpellDuel
+{
+    internal sealed partial class DuelPrototype
+    {
+        [Serializable] private sealed class OnlineVersion
+        {
+            public int protocol=1;
+            public string engineVersion=SandboxPresets.EngineVersion, physicsVersion=SandboxPresets.PhysicsVersion;
+        }
+        [Serializable] private sealed class OnlineTurn
+        {
+            public int revision;
+            public string scenario;
+        }
+        [Serializable] private sealed class OnlineResult
+        {
+            public string transcriptHash,verdict;
+        }
+        [Serializable] internal sealed class OnlineRoomState
+        {
+            public string code,status,blue,amber,transcriptHash,resultState,result;
+            public int revision,activeSide;
+            public long deadlineUnixMs,serverTimeUnixMs;
+        }
+        [Serializable] private sealed class OnlineJoin
+        {
+            public string token;
+            public int side;
+            public OnlineRoomState state;
+        }
+        [Serializable] private sealed class OnlineError { public string error; }
+        private bool onlineMode,onlineBusy,onlineSubmitting,onlineLost,onlineResultSent,onlineFinalStarted;
+        private int onlineSide,onlineGeneration;
+        private OnlineRoomState onlineState;
+        private string onlineToken,onlineBaseUrl,onlineCodeInput="",onlineNotice="";
+        private string onlineEndpointInput;
+        private double onlineDeadline,onlineNextPoll;
+        private bool OnlineOwnTurn=>onlineMode&&!onlineLost&&!onlineSubmitting&&onlineState?.status=="planning"&&onlineState.activeSide==onlineSide;
+        private bool OnlineCanEdit(int side)=>OnlineOwnTurn && side==(onlineSide<0?0:1);
+
+        internal static bool OnlineCodeValid(string code)=>code!=null&&code.Length==10&&code.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
+
+        internal static bool TryOnlineBase(string text,out string baseUrl)
+        {
+            baseUrl=null;
+            if(!Uri.TryCreate(text?.Trim(),UriKind.Absolute,out var uri)||!string.IsNullOrEmpty(uri.UserInfo)||
+                !string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)||
+                (uri.Scheme!=Uri.UriSchemeHttps&&!(Application.isEditor&&uri.IsLoopback&&uri.Scheme==Uri.UriSchemeHttp)))return false;
+            baseUrl=uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
+            return true;
+        }
+
+        internal static bool TryOnlineSide(string json,int side,out Lane[] rows)
+        {
+            rows=null;
+            if(side!=-1&&side!=1||!SandboxPresets.TryDecode(json,out var scenario,requireBothSides:false)||
+                SandboxPresets.IsDifferentPhysics(scenario)||scenario.Tick!=0||scenario.LoopInTick>=0||scenario.LoopOutTick>=0||
+                scenario.Lanes.Any(l=>l.Side!=side)||scenario.Lanes.Length>8||
+                scenario.Lanes.Sum(l=>l.Whites.Count)>128)return false;
+            rows=scenario.Lanes;
+            return true;
+        }
+
+        private void DrawOnlineSetup(Rect panel)
+        {
+            onlineEndpointInput??=PlayerPrefs.GetString("Order.Online.Endpoint","https://order.bezrabotnyi.com");
+            Label(new Rect(panel.x+10,panel.y+15,panel.width-20,40),"СЕТЕВАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
+            Label(new Rect(panel.x+14,panel.y+62,panel.width-28,20),"Сервер комнат",12,Muted,TextAnchor.MiddleLeft);
+            GUI.SetNextControlName("onlineEndpoint");
+            onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+84,panel.width-28,34),onlineEndpointInput,200);
+            if(MenuButton(panel,0,"Создать комнату",130)&&!onlineBusy)ConnectOnline(false);
+            Label(new Rect(panel.x+14,panel.y+187,panel.width-28,22),"Код комнаты друга",12,Muted,TextAnchor.MiddleLeft);
+            GUI.SetNextControlName("onlineCode");
+            onlineCodeInput=GUI.TextField(new Rect(panel.x+14,panel.y+207,panel.width-28,34),onlineCodeInput,10).ToUpperInvariant();
+            if(MenuButton(panel,0,"Подключиться",251)&&!onlineBusy)ConnectOnline(true);
+            Label(new Rect(panel.x+14,panel.y+295,panel.width-28,35),onlineBusy?"Подключение…":onlineNotice,11,Parchment,TextAnchor.MiddleCenter);
+            if(MenuButton(panel,0,"Назад",338)){StopOnlineSession();SwitchMenuPage(MenuPage.Main);}
+        }
+
+        private void ConnectOnline(bool join)
+        {
+            if(onlineBusy||onlineMode)return;
+            if(!TryOnlineBase(onlineEndpointInput,out var url)){onlineNotice="Нужен HTTPS-адрес сервера";return;}
+            string code=onlineCodeInput.Trim().ToUpperInvariant();
+            if(join&&!OnlineCodeValid(code)){onlineNotice="Код состоит из 10 символов";return;}
+            onlineBaseUrl=url;PlayerPrefs.SetString("Order.Online.Endpoint",url);onlineNotice="";
+            string path=join?"/v1/rooms/"+code+"/join":"/v1/rooms";
+            StartCoroutine(OnlineRequest("POST",path,JsonUtility.ToJson(new OnlineVersion()),false,
+                text=>{
+                    var joined=JsonUtility.FromJson<OnlineJoin>(text);
+                    if(joined==null||string.IsNullOrEmpty(joined.token)||joined.token.Length!=43||
+                        (joined.side!=-1&&joined.side!=1)||joined.state==null||!OnlineCodeValid(joined.state.code))
+                    {onlineNotice="Сервер вернул неверный ответ";return;}
+                    StartHotseat();
+                    onlineMode=true;onlineLost=false;onlineSide=joined.side;onlineToken=joined.token;
+                    onlineFinalStarted=false;onlineResultSent=false;onlineState=null;
+                    onlineCodeInput=joined.state.code;onlineNotice="";
+                    ApplyOnlineState(joined.state);
+                }));
+        }
+
+        private IEnumerator OnlineRequest(string verb,string path,string body,bool authenticated,Action<string> success)
+        {
+            if(onlineBusy)yield break;
+            onlineBusy=true;
+            int generation=onlineGeneration;
+            using(var request=new UnityWebRequest(onlineBaseUrl+path,verb))
+            {
+                request.downloadHandler=new DownloadHandlerBuffer();
+                request.timeout=7;
+                if(body!=null)
+                {
+                    request.uploadHandler=new UploadHandlerRaw(Encoding.UTF8.GetBytes(body));
+                    request.SetRequestHeader("Content-Type","application/json");
+                }
+                if(authenticated)request.SetRequestHeader("Authorization","Bearer "+onlineToken);
+                yield return request.SendWebRequest();
+                if(generation!=onlineGeneration)yield break;
+                onlineBusy=false;onlineSubmitting=false;
+                onlineNextPoll=Time.realtimeSinceStartupAsDouble+.8;
+                if(request.result==UnityWebRequest.Result.Success)
+                {
+                    try{success(request.downloadHandler.text);}
+                    catch(Exception){onlineNotice="Ошибка данных сервера";}
+                }
+                else
+                {
+                    onlineNotice=request.responseCode switch{
+                        401 or 403=>"Сеанс недействителен",
+                        404=>"Комната не найдена",
+                        409=>"Ход изменился или комната полна",
+                        422=>"Карты или версия не приняты",
+                        _=>"Нет связи с сервером"};
+                    if(authenticated&&request.responseCode is 401 or 403 or 404)onlineLost=true;
+                    onlineNextPoll=Time.realtimeSinceStartupAsDouble+2;
+                }
+            }
+        }
+
+        private string OnlinePath=>"/v1/rooms/"+onlineState.code;
+        private void TickOnline()
+        {
+            if(!onlineMode||onlineState==null||onlineLost)return;
+            double now=Time.realtimeSinceStartupAsDouble;
+            float time=(float)Math.Max(0,onlineDeadline-now);
+            if(onlineState.status=="planning")
+                localTurn=new LocalTurn(onlineState.activeSide<0?0:1,onlineState.activeSide<0?1:2,time);
+            if(onlineBusy||now<onlineNextPoll)return;
+            if(OnlineOwnTurn&&time<=2f){SubmitOnlineTurn();return;}
+            if(onlineState.status=="finished"&&reveal&&!onlineResultSent&&!string.IsNullOrEmpty(onlineState.transcriptHash))
+            {
+                var request=new OnlineResult{transcriptHash=onlineState.transcriptHash,verdict=verdict==RoundVerdict.Pending?"Draw":verdict.ToString()};
+                StartCoroutine(OnlineRequest("POST",OnlinePath+"/result",JsonUtility.ToJson(request),true,
+                    text=>{ApplyOnlineState(JsonUtility.FromJson<OnlineRoomState>(text));onlineResultSent=true;}));
+                return;
+            }
+            StartCoroutine(OnlineRequest("GET",OnlinePath,null,true,
+                text=>ApplyOnlineState(JsonUtility.FromJson<OnlineRoomState>(text))));
+        }
+
+        private void SubmitOnlineTurn()
+        {
+            if(!OnlineOwnTurn||onlineBusy)return;
+            var own=Lanes().Where(l=>l.Side==onlineSide).ToArray();
+            var scenario=SandboxPresets.Encode(new SandboxPresets.Scenario("Online",own,0));
+            if(Encoding.UTF8.GetByteCount(scenario)>120000||!TryOnlineSide(scenario,onlineSide,out _))
+            {onlineNotice="Слишком большая или неверная цепочка";onlineNextPoll=Time.realtimeSinceStartupAsDouble+1;return;}
+            onlineSubmitting=true;
+            var request=new OnlineTurn{revision=onlineState.revision,scenario=scenario};
+            StartCoroutine(OnlineRequest("POST",OnlinePath+"/turn",JsonUtility.ToJson(request),true,
+                text=>ApplyOnlineState(JsonUtility.FromJson<OnlineRoomState>(text))));
+        }
+
+        private void ApplyOnlineState(OnlineRoomState next)
+        {
+            if(next==null||!OnlineCodeValid(next.code)||next.revision<1||
+                (next.status!="waiting"&&next.status!="planning"&&next.status!="finished")||
+                next.status=="planning"&&(next.activeSide!=-1&&next.activeSide!=1)||
+                onlineState!=null&&(onlineState.code!=next.code||next.revision<onlineState.revision))
+            {onlineNotice="Неверное состояние комнаты";return;}
+            Lane[] blue=null,amber=null;
+            if(!string.IsNullOrEmpty(next.blue)&&!TryOnlineSide(next.blue,-1,out blue)||
+                !string.IsNullOrEmpty(next.amber)&&!TryOnlineSide(next.amber,1,out amber)||
+                next.status=="finished"&&(blue==null||amber==null||string.IsNullOrEmpty(next.transcriptHash)))
+            {onlineNotice="Несовместимые заклинания";onlineLost=true;return;}
+            bool changed=onlineState==null||next.revision!=onlineState.revision;
+            onlineState=next;onlineNotice="";
+            onlineDeadline=Time.realtimeSinceStartupAsDouble+
+                Math.Max(0,Math.Min(60,(next.deadlineUnixMs-next.serverTimeUnixMs)/1000.0));
+            if(!changed)return;
+            var local=Lanes();
+            var merged=(blue??local.Where(l=>l.Side==-1).ToArray()).Concat(amber??local.Where(l=>l.Side==1).ToArray()).ToArray();
+            localTurn=new LocalTurn(next.activeSide==1?1:0,next.activeSide==1?2:1,(float)Math.Max(0,onlineDeadline-Time.realtimeSinceStartupAsDouble));
+            loadingPreset=true;
+            try{ApplySavedRows(merged);Refresh();PreservePreviewTick(0);UpdateReplayFrame();}
+            finally{loadingPreset=false;}
+            SelectLane(sideLanes[onlineSide<0?0:1][0]);editHistory.Reset(Lanes());
+            if(next.status=="planning")AnnounceLocalTurn();
+            if(next.status=="finished"&&!onlineFinalStarted&&shadow!=null)
+            {onlineFinalStarted=true;cast=shadow;StartReplay();}
+        }
+
+        private string OnlineTurnLabel()
+        {
+            if(onlineLost)return "СВЯЗЬ ПОТЕРЯНА";
+            if(onlineState?.status=="waiting")return "КОД "+onlineState.code;
+            if(onlineState?.status=="finished")
+            {
+                if(onlineState.resultState=="different")return "РАСХОЖДЕНИЕ";
+                if(!reveal)return "РОЗЫГРЫШ";
+                return verdict==RoundVerdict.LeftWins?"ПОБЕДА СИНИХ":verdict==RoundVerdict.RightWins?"ПОБЕДА ЯНТАРНЫХ":"НИЧЬЯ";
+            }
+            int sec=Mathf.Clamp(Mathf.CeilToInt(localTurn.Remaining),0,60);
+            return $"{(OnlineOwnTurn?"ВАШ ХОД":"ХОД СОПЕРНИКА")} · {sec/60:00}:{sec%60:00}";
+        }
+        private string OnlineActionLabel()=>onlineLost?"Нет связи":onlineState?.status=="waiting"?"Копировать код":
+            onlineState?.status=="finished"?"В песочницу":OnlineOwnTurn?"Отправить ход":"Ход соперника";
+        private bool OnlineActionEnabled=>!onlineLost&&(onlineState?.status=="waiting"||onlineState?.status=="finished"||OnlineOwnTurn&&!onlineBusy);
+        private void OnlineAction()
+        {
+            if(onlineState?.status=="waiting")GUIUtility.systemCopyBuffer=onlineState.code;
+            else if(onlineState?.status=="finished")ReturnToSandbox();
+            else SubmitOnlineTurn();
+        }
+        private void StopOnlineSession()
+        {
+            ++onlineGeneration;
+            onlineMode=onlineBusy=onlineSubmitting=onlineLost=onlineResultSent=onlineFinalStarted=false;
+            onlineState=null;onlineToken=null;onlineNotice="";
+        }
+    }
+}

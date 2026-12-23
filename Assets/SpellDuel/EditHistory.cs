@@ -61,7 +61,7 @@ namespace SpellDuel
             if(restoringHistory)return;
             if(loadingPreset)editHistory.Reset(Lanes());else editHistory.Record(Lanes());
         }
-        private bool HistoryInputAllowed => cast==null&&!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging&&
+        private bool HistoryInputAllowed => (!onlineMode||OnlineOwnTurn)&&cast==null&&!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging&&
             !parameterTextFocused&&!presetTextFocused&&!functionTextFocused&&!functionRangeOpen&&!replaySpeedTextFocused&&
             !replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0&&cardLayoutGesture==0&&!inspectorDragging&&!linkPickMode&&
             !(aiMode&&localTurn.Side==1)&&string.IsNullOrEmpty(Input.compositionString);

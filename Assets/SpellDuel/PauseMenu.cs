@@ -5,7 +5,7 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, LocalSetup }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, LocalSetup, OnlineSetup }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
@@ -19,7 +19,7 @@ namespace SpellDuel
         {
             MenuPage.Closed => MenuPage.Pause,
             MenuPage.Pause => MenuPage.Closed,
-            MenuPage.ConfirmNew or MenuPage.LocalSetup => MenuPage.Main,
+            MenuPage.ConfirmNew or MenuPage.LocalSetup or MenuPage.OnlineSetup => MenuPage.Main,
             _ => MenuPage.Pause
         };
 
@@ -49,6 +49,7 @@ namespace SpellDuel
 
         private void SwitchMenuPage(MenuPage page)
         {
+            if(menuPage==MenuPage.OnlineSetup&&page!=MenuPage.OnlineSetup&&!onlineMode)StopOnlineSession();
             if (page == MenuPage.Closed) { ClosePauseMenu(); return; }
             menuPage = page;
             presetTextFocused = false;
@@ -116,7 +117,7 @@ namespace SpellDuel
                 clearMenuFocus = false;
             }
             Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
-            float panelHeight=menuPage==MenuPage.Settings?530:328;
+            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?396:menuPage==MenuPage.Main&&!hotseatMode?372:328;
             var panel = new Rect(width*.5f-169, height*.5f-panelHeight*.5f, 338, panelHeight);
             Panel(panel, new Color(.105f,.075f,.05f,.98f), new Color(.53f,.37f,.19f));
             if (menuPage == MenuPage.Save || menuPage == MenuPage.Load)
@@ -134,6 +135,7 @@ namespace SpellDuel
                 if (MenuButton(panel, 1, "Отмена", 168)) SwitchMenuPage(MenuPage.Main);
                 return;
             }
+            if(menuPage==MenuPage.OnlineSetup){DrawOnlineSetup(panel);return;}
             if (menuPage == MenuPage.LocalSetup)
             {
                 Label(new Rect(panel.x+10,panel.y+20,panel.width-20,34), "ДВА ИГРОКА", 22, Parchment, TextAnchor.MiddleCenter, true);
@@ -161,8 +163,9 @@ namespace SpellDuel
                     if (MenuButton(panel,1,"Новая песочница",84,39,34)) SwitchMenuPage(MenuPage.ConfirmNew);
                     if (MenuButton(panel,2,"Открыть сценарий",84,39,34)) SwitchMenuPage(MenuPage.Load);
                     if (MenuButton(panel,3,"Два игрока",84,39,34)) SwitchMenuPage(MenuPage.LocalSetup);
-                    if (MenuButton(panel,4,"Против ИИ (локально)",84,39,34)) StartHotseat(artificial:true);
-                    if (MenuButton(panel,5,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
+                    if (MenuButton(panel,4,"Сетевая игра",84,39,34)) SwitchMenuPage(MenuPage.OnlineSetup);
+                    if (MenuButton(panel,5,"Против ИИ (локально)",84,39,34)) StartHotseat(artificial:true);
+                    if (MenuButton(panel,6,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
                 }
                 return;
             }

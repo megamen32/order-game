@@ -30,6 +30,23 @@ namespace SpellDuel
         }
 
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
+        public static void OnlineProtocolSmoke()
+        {
+            var blue=new Lane(-1,0,new[]{new Card(CardKind.CreateCube),new Card(CardKind.Push)});
+            var amber=new Lane(1,0,new[]{new Card(CardKind.CreateWater),new Card(CardKind.Chill)});
+            var a=SandboxPresets.Encode(new SandboxPresets.Scenario("Online",new[]{blue},0));
+            var b=SandboxPresets.Encode(new SandboxPresets.Scenario("Online",new[]{amber},0));
+            Require(DuelPrototype.OnlineCodeValid("ABC123DEF0")&&!DuelPrototype.OnlineCodeValid("ABCDEF"),"Room code format.");
+            Require(DuelPrototype.TryOnlineSide(a,-1,out var left)&&left.Length==1,"Blue packet must decode.");
+            Require(DuelPrototype.TryOnlineSide(b,1,out var right)&&right.Length==1,"Amber packet must decode.");
+            Require(!DuelPrototype.TryOnlineSide(a,1,out _)&&!DuelPrototype.TryOnlineSide(b,-1,out _),"Opponent packet must be rejected.");
+            Require(DuelPrototype.TryOnlineBase("https://order.bezrabotnyi.com",out _)&&!DuelPrototype.TryOnlineBase("https://user:secret@example.com",out _),"Only valid credential-free HTTPS endpoint.");
+            var trace=ArenaSimulation.Evaluate(Array.Empty<BodyState>(),new[]{left[0],right[0]});
+            var repeat=ArenaSimulation.Evaluate(Array.Empty<BodyState>(),new[]{left[0],right[0]});
+            Require(trace.Frames.Count==repeat.Frames.Count&&trace.Frames.Zip(repeat.Frames,(x,y)=>x.SequenceEqual(y)).All(x=>x),"Decoded transcript repeats.");
+            Debug.Log("ORDER_ONLINE_PROTOCOL_OK");
+        }
+
         public static void MobileHudWidthSmoke()
         {
             // iPhone screenshot: 1536x710 landscape. Use the same logical

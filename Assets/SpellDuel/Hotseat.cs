@@ -84,7 +84,7 @@ namespace SpellDuel
         private const float TurnBannerDuration=1.5f;
         private void AnnounceLocalTurn() => turnBannerUntil=Time.unscaledTime+TurnBannerDuration;
         internal static bool TurnBannerVisible(float now,float until) => now<until;
-        private string ActiveSideName() => aiMode ? localTurn.Side==0?"ВАШ ХОД":"ХОД ИИ" :
+        private string ActiveSideName() => onlineMode ? (OnlineOwnTurn?"ВАШ ХОД":"ХОД СОПЕРНИКА") : aiMode ? localTurn.Side==0?"ВАШ ХОД":"ХОД ИИ" :
             localTurn.Side==0?"ХОД СИНИХ":"ХОД ЯНТАРНЫХ";
         private void DrawTurnIndicator(float width)
         {
@@ -102,7 +102,7 @@ namespace SpellDuel
         }
         private SandboxPresets.Scenario sandboxBeforeHotseat;
         private string turnToken;
-        private bool CanEditSide(int side) => side>=0 && side<2 && (!hotseatMode || localTurn.CanEdit(side) && !(aiMode && side==1));
+        private bool CanEditSide(int side) => side>=0 && side<2 && (onlineMode ? OnlineCanEdit(side) : !hotseatMode || localTurn.CanEdit(side) && !(aiMode && side==1));
         private bool CanEditLane(int target) => target>=0 && target<cards.Count && CanEditSide(laneSides[target]);
 
         private bool OpponentPanelDrop(Vector2 pointer)
@@ -113,6 +113,7 @@ namespace SpellDuel
 
         private string TurnLabel()
         {
+            if(onlineMode)return OnlineTurnLabel();
             int remaining=Mathf.Clamp(Mathf.CeilToInt(localTurn.Remaining),0,60);
             return $"{ActiveSideName()} · {remaining/60:00}:{remaining%60:00}";
         }
@@ -155,6 +156,7 @@ namespace SpellDuel
         {
             if (!hotseatMode || sandboxBeforeHotseat==null) return;
             var saved=sandboxBeforeHotseat;
+            if(onlineMode)StopOnlineSession();
             EndAiExchange();
             aiMode=false;
             hotseatMode=false;
@@ -178,7 +180,7 @@ namespace SpellDuel
 
         private void TickLocalTurn(float delta)
         {
-            if (!hotseatMode || MenuIsOpen || !Application.isFocused) return;
+            if (onlineMode || !hotseatMode || MenuIsOpen || !Application.isFocused) return;
             if(PollAiResponse())return;
             LocalTurn advanced=localTurn.Advance(delta);
             if(advanced.Number!=localTurn.Number) HandoffTurn(advanced);

@@ -1,0 +1,5 @@
+# Order online-room MVP
+
+Two seats, a private ten-character room code, independent bearer session tokens, 60 seconds per player and an immutable two-turn transcript. The backend validates version, ownership, bounded card/row counts and turn revision. Each client replays the same committed scenarios with its own Unity physics and can report a verdict; two equal verdicts are peer agreement, not server-authoritative physics or proof against cheating. A timeout submits an empty spell. Restarting the singleton loses rooms intentionally. No accounts, ranking or durable data.
+
+Run locally: `python3 -B -m unittest -v` then `python3 -B server.py`. Deploy only to namespace `order-game` using the source ConfigMap `order-room-source` and `k8s.yaml`. The cached image on 44 is python:3.13-slim; no image pull, PVC, host port, public ingress or credentials required. Run through an authenticated, HTTPS endpoint for external clients, not a public plaintext port. For the MVP the endpoint requires the room token for all state reads and mutations. Public ingress needs a chosen hostname and existing TLS route.

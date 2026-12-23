@@ -253,12 +253,13 @@ namespace SpellDuel
             Label(new Rect(left+403,top+8,wide-823,28),
                 rejected?rejectedMessage:hintDetail,12, rejected ? DropDanger : Muted);
             var main=new Rect(left+wide-192,top+6,178,34);
-            var primary = hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Новая дуэль" : "Разыгрывается";
+            var primary = onlineMode ? OnlineActionLabel() : hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Новая дуэль" : "Разыгрывается";
             if (CardPanelButton(main, primary, hotseatMode ? localTurn.Side==0?new Color(.14f,.29f,.42f):new Color(.43f,.27f,.12f) :
                     editing || reveal ? new Color(.13f, .25f, .37f) : Tile,
-                    editing || reveal ? Letter : Muted, editing || reveal))
+                    editing || reveal ? Letter : Muted, onlineMode ? OnlineActionEnabled : editing || reveal))
             {
-                if (hotseatMode) EndLocalTurn();
+                if (onlineMode) OnlineAction();
+                else if (hotseatMode) EndLocalTurn();
                 else if (editing) Cast();
                 else Refresh();
             }
