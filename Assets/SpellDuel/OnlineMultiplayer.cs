@@ -148,6 +148,7 @@ namespace SpellDuel
         private void TickOnline()
         {
             if(!onlineMode||onlineState==null||onlineLost)return;
+            if(onlineResultSent&&onlineState.status=="finished"&&(onlineState.resultState=="agreed"||onlineState.resultState=="different"))return;
             double now=Time.realtimeSinceStartupAsDouble;
             float time=(float)Math.Max(0,onlineDeadline-now);
             if(onlineState.status=="planning")

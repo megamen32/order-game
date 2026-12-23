@@ -30,6 +30,64 @@ namespace SpellDuel
         }
 
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
+        [Serializable] private sealed class OnlineSmokeVersion
+        {
+            public int protocol=1;
+            public string engineVersion=SandboxPresets.EngineVersion,physicsVersion=SandboxPresets.PhysicsVersion;
+        }
+        [Serializable] private sealed class OnlineSmokeJoin
+        {
+            public string token;
+            public int side;
+            public DuelPrototype.OnlineRoomState state;
+        }
+        [Serializable] private sealed class OnlineSmokeTurn
+        {
+            public int revision;
+            public string scenario;
+        }
+        private static string OnlineSmokeHttp(string method,string url,string body=null,string token=null)
+        {
+            using var request=new UnityEngine.Networking.UnityWebRequest(url,method);
+            request.downloadHandler=new UnityEngine.Networking.DownloadHandlerBuffer();
+            request.timeout=6;
+            if(body!=null)
+            {
+                request.uploadHandler=new UnityEngine.Networking.UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(body));
+                request.SetRequestHeader("Content-Type","application/json");
+            }
+            if(token!=null)request.SetRequestHeader("Authorization","Bearer "+token);
+            var pending=request.SendWebRequest();
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            while(!pending.isDone&&watch.Elapsed.TotalSeconds<8)System.Threading.Thread.Sleep(10);
+            Require(pending.isDone&&request.result==UnityEngine.Networking.UnityWebRequest.Result.Success,
+                "Local test service HTTP request failed: "+request.responseCode);
+            return request.downloadHandler.text;
+        }
+        public static void OnlineNetworkSmoke()
+        {
+            var baseUrl=Environment.GetEnvironmentVariable("ORDER_ONLINE_TEST_URL");
+            Require(DuelPrototype.TryOnlineBase(baseUrl,out var server),"Only local editor or HTTPS endpoint.");
+            string body=JsonUtility.ToJson(new OnlineSmokeVersion());
+            var a=JsonUtility.FromJson<OnlineSmokeJoin>(OnlineSmokeHttp("POST",server+"/v1/rooms",body));
+            Require(a!=null&&a.side==-1&&a.state.status=="waiting","Created room.");
+            var path=server+"/v1/rooms/"+a.state.code;
+            var b=JsonUtility.FromJson<OnlineSmokeJoin>(OnlineSmokeHttp("POST",path+"/join",body));
+            Require(b!=null&&b.side==1&&b.state.activeSide==-1,"Joined room.");
+            string Encode(int side,CardKind kind)=>SandboxPresets.Encode(new SandboxPresets.Scenario("Online",
+                new[]{new Lane(side,0,new[]{new Card(kind),new Card(CardKind.Push)})},0));
+            var turnA=JsonUtility.ToJson(new OnlineSmokeTurn{revision=b.state.revision,scenario=Encode(-1,CardKind.CreateCube)});
+            var afterA=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("POST",path+"/turn",turnA,a.token));
+            Require(afterA.activeSide==1,"Amber turn.");
+            var turnB=JsonUtility.ToJson(new OnlineSmokeTurn{revision=afterA.revision,scenario=Encode(1,CardKind.CreateWater)});
+            var afterB=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("POST",path+"/turn",turnB,b.token));
+            var other=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("GET",path,null,a.token));
+            Require(afterB.status=="finished"&&afterB.transcriptHash==other.transcriptHash&&
+                DuelPrototype.TryOnlineSide(other.blue,-1,out _)&&DuelPrototype.TryOnlineSide(other.amber,1,out _),
+                "Both Unity clients receive and decode the same finished transcript.");
+            Debug.Log("ORDER_ONLINE_NETWORK_OK");
+        }
+
         public static void OnlineProtocolSmoke()
         {
             var blue=new Lane(-1,0,new[]{new Card(CardKind.CreateCube),new Card(CardKind.Push)});

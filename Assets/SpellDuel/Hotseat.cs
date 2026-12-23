@@ -92,6 +92,14 @@ namespace SpellDuel
             var pill=new Rect(width*.5f-112,29,224,34);
             Panel(pill,new Color(.10f,.075f,.052f,.97f),color);
             Label(pill,TurnLabel(),15,color,TextAnchor.MiddleCenter,true);
+            if(onlineMode&&!string.IsNullOrEmpty(onlineNotice))
+            {
+                var notice=new Rect(width*.5f-176,65,352,26);
+                Panel(notice,new Color(.12f,.07f,.04f,.95f),Muted);
+                Label(notice,onlineNotice,12,Parchment,TextAnchor.MiddleCenter);
+                return;
+            }
+            if(onlineMode&&onlineState?.status!="planning")return;
             if(!TurnBannerVisible(Time.unscaledTime,turnBannerUntil))return;
             var banner=new Rect(width*.5f-165,106,330,67);
             Panel(banner,new Color(.085f,.06f,.04f,.93f),color);
