@@ -6,6 +6,13 @@ namespace SpellDuel
     internal static class RoundGeometry
     {
         private const int Resolution = 5;
+        // The same normalized, lathed profile drives the displayed glass and its collider.
+        internal static readonly float2[] VialProfile =
+        {
+            new(-.5f,.20f), new(-.485f,.34f), new(-.40f,.44f), new(-.28f,.47f),
+            new(.15f,.47f), new(.29f,.43f), new(.365f,.29f), new(.47f,.19f), new(.5f,.19f)
+        };
+
 
         public static (float3[] vertices, int[] faces) SphereSection(int cutAxes, int positiveCuts, bool cap = true)
         {

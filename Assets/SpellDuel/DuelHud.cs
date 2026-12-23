@@ -14,16 +14,28 @@ namespace SpellDuel
         private static readonly CardKind[] Shelf =
         {
             CardKind.CreateCube, CardKind.CreateSphere, CardKind.Push, CardKind.Split, CardKind.Compress,
-            CardKind.Grow, CardKind.Shrink, CardKind.Heavier, CardKind.Lighter, CardKind.Spin
+            CardKind.Grow, CardKind.Shrink, CardKind.Heavier, CardKind.Lighter, CardKind.Spin, CardKind.Pause,
+            CardKind.Attract,CardKind.Freeze,CardKind.Link,CardKind.RepulseArea,CardKind.Anchor,CardKind.Reflect,CardKind.Repel
         };
-        private static readonly string[] ShelfIcon = { "□", "●", "→", "÷", "><", "+", "−", "↓", "↑", "↻" };
+        private static readonly string[] ShelfIcon = { "□", "○", "→", "÷", "><", "+", "−", "↓", "↑", "↻", "Ⅱ", "↘", "✳", "∞", "◎", "⊥", "↶", "↗" };
+        private const int BasePaletteCount=11;
+        private int palettePage;
         private int moveLane = -1, moveIndex = -1;
         private bool DraggingCard => dragCard >= 0 || moveLane >= 0;
+        private static readonly Color DropDanger = new(.93f, .34f, .26f);
+        private const string CreatorDropMessage = "Один начальный объект на ряд";
+        private const string TurnDropMessage = "Сейчас ход другой стороны";
+        private string rejectedMessage = CreatorDropMessage;
+        private float rejectedUntil, timingHintUntil;
+        private string timingHint = "";
+        private bool timedAppend;
         private int dragCard = -1;
         private Vector2 dragStart;
         private bool dragMoved;
         private bool hudReady;
         private Rect shelfBounds;
+        private string hudTooltip;
+        private Rect hudTooltipAnchor;
 
         private void PrepareHud(Camera camera)
         {
@@ -33,10 +45,14 @@ namespace SpellDuel
             camera.rect = new Rect(0, .20f, 1, .75f);
             camera.orthographicSize = 4.65f;
             PrepareArenaCamera(camera);
-            PrepareTableCards();
             hudReady = true;
             var captureFile = System.Environment.GetEnvironmentVariable("ORDER_HUD_CAPTURE");
-            if (!string.IsNullOrWhiteSpace(captureFile)) StartCoroutine(CaptureHud(captureFile));
+            if (!string.IsNullOrWhiteSpace(captureFile))
+            {
+                showWorldCards=true; // explicit internal pointer/capture fixture only
+                PrepareTableCards();
+                StartCoroutine(CaptureHud(captureFile));
+            }
         }
 
         private System.Collections.IEnumerator CaptureHud(string file)
@@ -52,10 +68,10 @@ namespace SpellDuel
             selected = -1;
             bool cube = DropCard(0, false, ShelfButton(shelfBounds, 0).center, shelfBounds);
             bool push = DropCard(2, false, ShelfButton(shelfBounds, 2).center, shelfBounds);
-            bool beforePush = DropCard(4, true, TestTableDrop(0, 0), shelfBounds);
-            bool start = DropCard(8, true, TestTableDrop(0, -2.62f), shelfBounds);
-            bool end = DropCard(7, true, TestTableDrop(0, 2.62f), shelfBounds);
-            bool extra = DropCard(8, true, TestTableDrop(0, 2.62f), shelfBounds);
+            bool beforePush = DropCard(4, true, FlatTestDrop(0, 1), shelfBounds);
+            bool start = DropCard(8, true, FlatTestDrop(0, 0), shelfBounds);
+            bool end = DropCard(7, true, FlatTestDrop(0, cards[0].Count), shelfBounds);
+            bool extra = DropCard(8, true, FlatTestDrop(0, cards[0].Count), shelfBounds);
             bool moved = MovePlacedCard(0, 3, 0, 0);
             var expected = new[] { CardKind.Push, CardKind.Lighter, CardKind.CreateCube,
                 CardKind.Compress, CardKind.Heavier, CardKind.Lighter };
@@ -72,6 +88,20 @@ namespace SpellDuel
                 yield break;
             }
             Debug.Log("ORDER_HUD_POINTER_CHECK_OK");
+            if (!VerifyDragRemoval())
+            {
+                Debug.LogError("ORDER_DRAG_REMOVAL_FAILED");
+                Application.Quit(1);
+                yield break;
+            }
+            Debug.Log("ORDER_DRAG_REMOVAL_OK");
+            if (!VerifyCreatorPlacement())
+            {
+                Debug.LogError("ORDER_CREATOR_PLACEMENT_FAILED");
+                Application.Quit(1);
+                yield break;
+            }
+            Debug.Log("ORDER_CREATOR_PLACEMENT_OK");
             if (!VerifyAdditionalLanes())
             {
                 Debug.LogError("ORDER_EXTRA_LANES_FAILED");
@@ -102,84 +132,127 @@ namespace SpellDuel
             Application.Quit(System.IO.File.Exists(file) ? 0 : 1);
         }
 
+        private int workerProfileRepaints;
         private void OnGUI()
         {
+            if(workerProfileMode&&Event.current.type==EventType.Repaint)workerProfileRepaints++;
             if (!hudReady || shadow == null) return;
             float scale = Mathf.Min(Screen.width / 1120f, Screen.height / 730f);
             if (scale <= 0) return;
             float width = Screen.width / scale, height = Screen.height / scale;
             var saved = GUI.matrix;
+            bool profile=FrameProfilingEnabled;
+            long started=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1));
-            try { DrawHud(width, height); }
-            finally { GUI.matrix = saved; }
+            try
+            {
+                if (clearMenuFocus) { GUI.FocusControl(""); clearMenuFocus = false; }
+                if (Event.current.type == EventType.Repaint && orbitCamera != null)
+                {
+                    var (upper, lower) = HudClearBands(width, height, orbitCamera.rect);
+                    var backdrop = new Color(.055f, .035f, .021f, 1f);
+                    Fill(upper, backdrop);
+                    Fill(lower, backdrop);
+                }
+                if (MenuIsOpen) DrawPauseMenu(width, height);
+                else
+                {
+                    DrawHud(width, height);
+                    DrawDiagnostics(width,height);
+                }
+            }
+            finally
+            {
+                GUI.matrix = saved;
+                if(profile)MeasureHud(started);
+            }
         }
+
+        // Camera clear only covers its viewport. Draw opaque margins before all IMGUI
+        // controls so preserved framebuffer pixels cannot become trails after moving cards.
+        internal static (Rect Upper, Rect Lower) HudClearBands(float width, float height, Rect camera) =>
+            (new Rect(0, 0, width, height * (1f - camera.yMax)),
+             new Rect(0, height * (1f - camera.y), width, height * camera.y));
 
         private void DrawHud(float width, float height)
         {
+            hudTooltip = null;
             bool editing = cast == null;
+            Event e = Event.current;
+            if (e.button == 0 && ((gizmoPointerOwned && (e.type == EventType.MouseDown ||
+                    e.type == EventType.MouseDrag || e.type == EventType.MouseUp)) ||
+                (e.type == EventType.MouseDown && TryGizmoHit(HudToScreen(e.mousePosition), out _, out _))))
+                e.Use();
+            if (!editing) { CancelCardDrag(); CancelParameterDrag(); }
+            if (DraggingCard && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
+            {
+                CancelCardDrag();
+                e.Use();
+            }
             float left = (width - Mathf.Min(1150, width - 52)) * .5f;
             float wide = width - 2 * left;
             float top = height - 157;
-            var sideColor = laneSides[lane] == 0 ? Blue : Gold;
+            var sideColor = (hotseatMode ? localTurn.Side : laneSides[lane]) == 0 ? Blue : Gold;
+            HandleInspectorGesture(left,width,height);
+            HandleCardLayoutGesture(width,height,left,wide);
 
-            Fill(new Rect(left, 22, 30, 3), Blue);
-            Fill(new Rect(left + 35, 22, 14, 3), Gold);
-            Label(new Rect(left, 29, 320, 35), "ПОРЯДОК", 30, Letter, TextAnchor.MiddleLeft, true);
-            Label(new Rect(left + 1, 66, 330, 19), "АРЕНА   /   ДУЭЛЬ ЗАКЛИНАНИЙ", 12, Muted);
-            var status = editing ? "СБОРКА" : reveal ? verdict switch
+            var status = hotseatMode ? TurnLabel() : editing ? "СБОРКА" : reveal ? verdict switch
             {
                 RoundVerdict.LeftWins => "ПОБЕДА СИНИХ",
                 RoundVerdict.RightWins => "ПОБЕДА ЯНТАРНЫХ",
                 _ => "НЕТ ПОБЕДИТЕЛЯ"
             } : "РОЗЫГРЫШ";
-            var statusColor = reveal && verdict == RoundVerdict.RightWins ? Gold : Blue;
-            Panel(new Rect(left + wide - 221, 34, 221, 42), Tile, statusColor * .5f);
-            Label(new Rect(left + wide - 214, 34, 208, 42), status, 13, statusColor, TextAnchor.MiddleCenter, true);
+            var statusColor = hotseatMode ? sideColor : reveal && verdict == RoundVerdict.RightWins ? Gold : Blue;
+            var toolbar = CameraControlsRect(left, wide);
+            if(!hotseatMode)
+                Label(new Rect(toolbar.x - 152, toolbar.y, 143, toolbar.height), status,
+                    10, statusColor, TextAnchor.MiddleRight, true);
+            else DrawTurnIndicator(width);
+            DrawHistoryControls(left);
             DrawCameraControls(left, wide);
+            DrawReplaySpeed(left,wide);
             DrawFlatCardView(width, left, wide);
+            DrawAimControls(left);
+            DrawGizmoDraftNotice(left);
+            DrawFunctionTools(left);
             DrawReplayBar(left, wide, height);
 
-            Panel(new Rect(left, top, wide, 44), new Color(.12f, .087f, .063f), new Color(.33f, .24f, .15f));
-            Label(new Rect(left + 15, top + 8, 155, 28), "ЗАКЛИНАНИЯ", 14, Letter, TextAnchor.MiddleLeft, true);
-            string hint = "Перетащи карту в любое место цепочки";
+            int paletteSide=PaletteSide(hotseatMode,localTurn.Side);
+            var (handFill,handBorder)=HandPanelColors(paletteSide);
+            Panel(BaseHandHeader(left,wide,height),handFill,handBorder);
+            Label(new Rect(left+10,top+8,140,28),randomHandMode?$"РУКА · {HandRemaining(localTurn.Side)}":"ЗАКЛИНАНИЯ",12,
+                hotseatMode?sideColor:Letter, TextAnchor.MiddleLeft, true);
+            string hint = "Перетащи карту в цепочку или за поле";
             if (selected >= 0)
             {
                 Card detail = cards[lane][selected];
                 string mod = ModifierLabel(detail);
-                hint = mod.Length > 0 ? CardLabel(detail.Kind) + "  ·  " + mod : CardLabel(detail.Kind);
+                hint = detail.Kind==CardKind.Function?$"ƒ {detail.Function.Name} ×{detail.Function.Repeat}":mod.Length > 0 ? CardLabel(detail.Kind) + "  ·  " + mod : CardLabel(detail.Kind);
             }
-            Label(new Rect(left + 167, top + 8, wide - 590, 28), hint, 13, Muted);
-            if (selected >= 0 && editing)
-            {
-                var rect = new Rect(left + wide - 417, top + 7, 110, 32);
-                var prior = cards[lane][selected];
-                if (prior.Kind is CardKind.Split or CardKind.Compress or CardKind.Push)
-                {
-                    var label = prior.Kind == CardKind.Push ? "Цель" : "Ось " + Axis(prior.Black);
-                    if (Button(rect, label, Tile, sideColor, true)) ChangeModifier();
-                }
-                if (Button(new Rect(left + wide - 300, top + 7, 96, 32), "Убрать", Tile, Muted, true))
-                {
-                    cards[lane].RemoveAt(selected);
-                    selected = -1;
-                    Refresh();
-                }
-            }
-
-            var main = new Rect(left + wide - 192, top + 6, 178, 34);
-            var primary = editing ? "Разыграть" : reveal ? "Новая дуэль" : "Разыгрывается";
-            if (Button(main, primary, editing || reveal ? new Color(.13f, .25f, .37f) : Tile,
+            bool rejected = Time.unscaledTime < rejectedUntil;
+            if (CardPanelButton(new Rect(left+164,top+7,234,30),"Вставлять в текущий момент",
+                timedAppend ? new Color(.40f,.28f,.13f) : Tile, timedAppend ? Gold : Muted, editing && !DraggingCard))
+                timedAppend = !timedAppend;
+            string hintDetail = Time.unscaledTime < timingHintUntil ? timingHint : hint;
+            Label(new Rect(left+403,top+8,wide-823,28),
+                rejected?rejectedMessage:hintDetail,12, rejected ? DropDanger : Muted);
+            var main=new Rect(left+wide-192,top+6,178,34);
+            var primary = hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Новая дуэль" : "Разыгрывается";
+            if (CardPanelButton(main, primary, hotseatMode ? localTurn.Side==0?new Color(.14f,.29f,.42f):new Color(.43f,.27f,.12f) :
+                    editing || reveal ? new Color(.13f, .25f, .37f) : Tile,
                     editing || reveal ? Letter : Muted, editing || reveal))
             {
-                if (editing) Cast();
+                if (hotseatMode) EndLocalTurn();
+                else if (editing) Cast();
                 else Refresh();
             }
 
-            var shelf = new Rect((width - 750) * .5f, top + 53, 750, CardHeight);
+            var baseShelf=BaseHandShelf(width,height);
+            var shelf=baseShelf;
             shelfBounds = shelf;
+            if(hotseatMode)
+                Panel(new Rect(baseShelf.x-7,baseShelf.y-5,baseShelf.width+14,baseShelf.height+10),handFill,handBorder);
 
-            Event e = Event.current;
-            if (!editing) dragCard = moveLane = moveIndex = -1;
             if (DraggingCard && e.type == EventType.MouseDrag)
             {
                 dragMoved |= (e.mousePosition - dragStart).sqrMagnitude > 49;
@@ -187,25 +260,39 @@ namespace SpellDuel
             }
             if (DraggingCard && e.type == EventType.MouseUp && e.button == 0)
             {
+                dragMoved |= (e.mousePosition - dragStart).sqrMagnitude > 49;
                 if (dragCard >= 0) DropCard(dragCard, dragMoved, e.mousePosition, shelf);
-                else if (dragMoved && FindNewRow(e.mousePosition, out var zone))
-                    MovePlacedCard(moveLane, moveIndex, AddLane(zone.Side, zone.Before), 0);
-                else if (dragMoved && FindInsertion(e.mousePosition, out int target, out int at))
-                    MovePlacedCard(moveLane, moveIndex, target, at);
-                else if (!dragMoved)
-                {
-                    lane = moveLane;
-                    selected = moveIndex;
-                }
-                dragCard = moveLane = moveIndex = -1;
+                else ReleasePlacedCard(moveLane, moveIndex, dragMoved, e.mousePosition);
+                CancelCardDrag();
                 e.Use();
             }
 
-            for (int i = 0; i < Shelf.Length; i++)
+            var pageButton=BaseHandPage(baseShelf);
+            string pageTitle=palettePage==0?"Эффекты →":"← Основные";
+            if(randomHandMode)
+            {
+                int otherCount=0;
+                for(int i=palettePage==0?BasePaletteCount:0;i<(palettePage==0?Shelf.Length:BasePaletteCount);i++)
+                    otherCount+=AvailableCardCount(localTurn.Side,Shelf[i]);
+                pageTitle+=" "+otherCount;
+            }
+            if(CardPanelButton(pageButton,pageTitle,handFill,hotseatMode?sideColor:Parchment,!DraggingCard))
+                palettePage=1-palettePage;
+            int firstPalette=palettePage*BasePaletteCount,endPalette=Mathf.Min(Shelf.Length,firstPalette+BasePaletteCount);
+            for (int i = firstPalette; i < endPalette; i++)
             {
                 var rect = ShelfButton(shelf, i);
-                DrawSpellCard(rect, new Card(Shelf[i]), i == dragCard ? sideColor : Muted, 0);
-                if (editing && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+                int available=randomHandMode?AvailableCardCount(localTurn.Side,Shelf[i]):int.MaxValue;
+                DrawSpellCard(rect, new Card(Shelf[i]), i == dragCard ? sideColor : hotseatMode?handBorder:Muted, 0,paletteSide);
+                if(Shelf[i]==CardKind.RepulseArea)RequestHudTooltip(rect,"Однократная волна · центр тела или пустая точка");
+                if(randomHandMode)
+                {
+                    if(available==0) Fill(rect,new Color(.05f,.04f,.035f,.39f));
+                    var badge=new Rect(rect.x+3,rect.y+2,24,17);
+                    Panel(badge,available>0?sideColor:Tile,Ink);
+                    Label(badge,available.ToString(),11,available>0?Ink:Muted,TextAnchor.MiddleCenter,true);
+                }
+                if (editing && !linkPickMode && available>0 && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
                 {
                     dragStart = e.mousePosition;
                     dragMoved = false;
@@ -214,6 +301,7 @@ namespace SpellDuel
                 }
             }
 
+            DrawCardLayoutHandles(left,wide,height);
             HandleTablePointer(e, editing);
             if (e.type == EventType.Repaint) RenderTableCards(e.mousePosition);
 
@@ -221,35 +309,236 @@ namespace SpellDuel
             {
                 var ghost = new Rect(e.mousePosition.x + 12, e.mousePosition.y - CardHeight - 9, CardWidth, CardHeight);
                 Card carried = CarriedCard();
-                DrawSpellCard(ghost, carried, sideColor, 0);
+                bool deleting = dragCard < 0 && !FindNewRow(e.mousePosition, out _) &&
+                    !FindInsertion(e.mousePosition, out _, out _);
+                bool rejectedTarget = InvalidCreatorTarget(e.mousePosition);
+                int ghostSide = dragCard < 0 ? laneSides[moveLane] : paletteSide;
+                if (FindNewRow(e.mousePosition, out var rowTarget)) ghostSide = rowTarget.Side;
+                else if (FindInsertion(e.mousePosition, out int cardTarget, out _)) ghostSide = laneSides[cardTarget];
+                DrawSpellCard(ghost, carried, deleting || rejectedTarget ? DropDanger : sideColor, 0, ghostSide);
+                if (deleting || rejectedTarget)
+                {
+                    float messageWidth = rejectedTarget ? 225f : 147f;
+                    float x = Mathf.Clamp(ghost.x - 39, 3, Mathf.Max(3, width - messageWidth - 3));
+                    float y = Mathf.Clamp(ghost.y + CardHeight + 4, 3, Mathf.Max(3, height - 31));
+                    var message = new Rect(x, y, messageWidth, 28);
+                    Panel(message, new Color(.25f,.07f,.06f), DropDanger);
+                    Label(message, rejectedTarget ? OpponentPanelDrop(e.mousePosition) ? TurnDropMessage : CreatorDropMessage : "Отпусти: убрать",
+                        13, Letter, TextAnchor.MiddleCenter, true);
+                }
             }
+            DrawPresetNotice(left, wide);
+            DrawTrajectoryTooltip();
+            DrawHudTooltip(width, height);
+        }
+
+        private void RequestHudTooltip(Rect anchor, string value)
+        {
+            if (Event.current.type != EventType.Repaint || DraggingCard || !anchor.Contains(Event.current.mousePosition)) return;
+            hudTooltip = value;
+            hudTooltipAnchor = anchor;
+        }
+
+        private void DrawHudTooltip(float width, float height)
+        {
+            if (hudTooltip == null || Event.current.type != EventType.Repaint || DraggingCard) return;
+            var style = LabelStyle(11, TextAnchor.MiddleCenter, false);
+            float w = Mathf.Min(width - 8, style.CalcSize(new GUIContent(hudTooltip)).x + 14);
+            float x = Mathf.Clamp(hudTooltipAnchor.center.x - w * .5f, 4, width - w - 4);
+            float y = hudTooltipAnchor.y < 90 ? hudTooltipAnchor.yMax + 6 : hudTooltipAnchor.yMin - 27;
+            var rect = new Rect(x, Mathf.Clamp(y, 4, height - 27), w, 23);
+            Panel(rect, new Color(.09f,.065f,.042f,.97f), new Color(.46f,.34f,.20f));
+            Label(rect, hudTooltip, 11, Parchment, TextAnchor.MiddleCenter);
         }
 
         private bool DropCard(int from, bool dragged, Vector2 position, Rect shelf)
         {
             if (cast != null || from < 0 || from >= Shelf.Length) return false;
             var card = new Card(Shelf[from]);
+            if (randomHandMode&&!CanSpendCard(localTurn.Side,card.Kind)) { RejectHandDrop(); return false; }
             if (!dragged)
                 return ShelfButton(shelf, from).Contains(position) &&
-                       InsertAt(lane, selected < 0 ? cards[lane].Count : selected, card);
+                       InsertPaletteAt(lane, selected < 0 ? cards[lane].Count : selected, card);
+            if (OpponentPanelDrop(position)) { RejectTurnDrop(); return false; }
             if (FindNewRow(position, out var zone))
-                return InsertAt(AddLane(zone.Side, zone.Before), 0, card);
+            {
+                if (!CanEditSide(zone.Side)) { RejectTurnDrop(); return false; }
+                return InsertPaletteAt(AddLane(zone.Side, zone.Before), 0, card);
+            }
             if (!FindInsertion(position, out int target, out int index)) return false;
+            if (!CanEditLane(target)) { RejectTurnDrop(); return false; }
             selected = -1;
-            return InsertAt(target, index, card);
+            return InsertPaletteAt(target, index, card);
+        }
+
+        private bool InsertPaletteAt(int target, int index, Card card)
+        {
+            if (cast != null || !CanEditLane(target) || index < 0 || index > cards[target].Count) return false;
+            if (!CanSpendCard(laneSides[target],card)) { RejectHandDrop(); return false; }
+            if (!SpellModel.CanInsert(cards[target], card))
+            {
+                RejectCreatorDrop();
+                return false;
+            }
+            var trace = CurrentReplay;
+            if (!timedAppend || index != cards[target].Count || trace == null)
+                return InsertAt(target, index, card);
+
+            // Capture the actual recorded playhead BEFORE changing the layout or restarting preview.
+            int tick = ReplayStepIndex(DisplayedReplayTime(replaySeconds, trace), 0, trace.Frames.Count);
+            int end = SpellModel.ScheduledEndTick(cards[target], ArenaSimulation.TickRate);
+            var waits = SpellModel.WaitUntil(cards[target], tick, ArenaSimulation.TickRate);
+            if(!CanSpendCard(laneSides[target],CardKind.Pause,waits.Length+SpellFunctions.CountKind(card,CardKind.Pause)))
+            { RejectHandDrop(); return false; }
+            if (end > tick)
+            {
+                timingHint = $"Конец ряда позже: {end / (float)ArenaSimulation.TickRate:0.##} с";
+                timingHintUntil = Time.unscaledTime + 2.5f;
+            }
+            var proposed=new System.Collections.Generic.List<Card>(cards[target]);proposed.AddRange(waits);proposed.Add(card);
+            if(!ValidateProposedRows(target,proposed))return false;
+            lane = target;
+            selected = -1;
+            cards[target].AddRange(waits);
+            cards[target].Add(card);
+            Refresh();
+            PreservePreviewTick(tick);
+            return true;
+        }
+
+        private void RejectCreatorDrop() { rejectedMessage=CreatorDropMessage; rejectedUntil=Time.unscaledTime+1.6f; }
+        private void RejectTurnDrop() { rejectedMessage=TurnDropMessage; rejectedUntil=Time.unscaledTime+1.6f; }
+
+        private bool InvalidCreatorTarget(Vector2 pointer)
+        {
+            if (!DraggingCard || !dragMoved) return false;
+            if (OpponentPanelDrop(pointer)) return true;
+            if (FindNewRow(pointer, out _) ||
+                !FindInsertion(pointer, out int target, out _)) return false;
+            return !CanEditLane(target) || !SpellModel.CanInsert(cards[target], CarriedCard(),
+                dragCard < 0 && moveLane == target ? moveIndex : -1);
+        }
+
+        internal enum PlacedDrop { Select, NewRow, Move, Remove }
+        internal static PlacedDrop ResolvePlacedDrop(bool moved, bool newRow, bool insertion) =>
+            !moved ? PlacedDrop.Select : newRow ? PlacedDrop.NewRow : insertion ? PlacedDrop.Move : PlacedDrop.Remove;
+
+        private void CancelCardDrag()
+        {
+            dragCard = moveLane = moveIndex = -1;
+            dragMoved = false;
+        }
+
+        private bool ReleasePlacedCard(int source, int index, bool moved, Vector2 position)
+        {
+            if (cast != null || !CanEditLane(source) || index < 0 || index >= cards[source].Count)
+                return false;
+            if (moved && OpponentPanelDrop(position)) { RejectTurnDrop(); return false; }
+            bool newRow = FindNewRow(position, out var zone);
+            bool insertion = FindInsertion(position, out int target, out int at);
+            if (moved && (newRow && !CanEditSide(zone.Side) || insertion && !CanEditLane(target)))
+            { RejectTurnDrop(); return false; }
+            switch (ResolvePlacedDrop(moved, newRow, insertion))
+            {
+                case PlacedDrop.Select:
+                    lane = source;
+                    selected = index;
+                    selectedFromFragment = false;
+                    return false;
+                case PlacedDrop.NewRow:
+                    return MovePlacedCard(source, index, AddLane(zone.Side, zone.Before), 0);
+                case PlacedDrop.Move:
+                    return MovePlacedCard(source, index, target, at);
+                default:
+                    cards[source].RemoveAt(index);
+                    lane = source;
+                    selected = -1;
+                    Refresh();
+                    return true;
+            }
         }
 
         private bool MovePlacedCard(int source, int index, int target, int at)
         {
+            if (cast != null || !CanEditLane(source) || !CanEditLane(target) ||
+                index < 0 || index >= cards[source].Count || at < 0 || at > cards[target].Count)
+                return false;
             if (source == target && (at == index || at == index + 1)) return false;
             var card = cards[source][index];
-            cards[source].RemoveAt(index);
-            if (source == target && at > index) at--;
-            selected = -1;
-            return InsertAt(target, at, card);
+            if (!SpellModel.CanInsert(cards[target], card, source == target ? index : -1))
+            {
+                RejectCreatorDrop();
+                return false;
+            }
+            var from=new System.Collections.Generic.List<Card>(cards[source]);
+            from.RemoveAt(index);
+            if(source==target)
+            {
+                if(at>index)at--;
+                from.Insert(at,card);
+                if(!ValidateProposedRows(source,from))return false;
+                cards[source].Clear();cards[source].AddRange(from);
+            }
+            else
+            {
+                var to=new System.Collections.Generic.List<Card>(cards[target]);to.Insert(at,card);
+                if(!ValidateProposedRows(source,from,target,to))return false;
+                cards[source].Clear();cards[source].AddRange(from);
+                cards[target].Clear();cards[target].AddRange(to);
+            }
+            lane=target;selected=-1;Refresh();return true;
         }
 
         private Card CarriedCard() => dragCard >= 0 ? new Card(Shelf[dragCard]) : cards[moveLane][moveIndex];
+
+        private bool VerifyDragRemoval()
+        {
+            const int source = 0, index = 1;
+            int count = cards[source].Count;
+            var prior = shadow;
+            var original = cards[source][index];
+            bool tap = !ReleasePlacedCard(source, index, false, Vector2.zero) &&
+                selected == index && cards[source].Count == count && ReferenceEquals(shadow, prior);
+            moveLane = source;
+            moveIndex = index;
+            dragMoved = true;
+            CancelCardDrag();
+            bool cancelled = !DraggingCard && cards[source].Count == count && ReferenceEquals(shadow, prior);
+            bool palette = !DropCard(0, true, Vector2.zero, shelfBounds) &&
+                cards[source].Count == count && ReferenceEquals(shadow, prior);
+            float width = Screen.width / HudScale;
+            Vector2 other = FlatRowRect(width, 1).center;
+            bool otherTarget = FindInsertion(other, out int destination, out int at) && destination == 1;
+            int otherCount = cards[1].Count;
+            bool moved = otherTarget && ReleasePlacedCard(source, index, true, other) &&
+                cards[source].Count == count - 1 && cards[1].Count == otherCount + 1;
+            bool restored = moved && MovePlacedCard(1, at, source, index) && cards[source].Count == count;
+            prior = shadow;
+            bool deletion = restored && ReleasePlacedCard(source, index, true, Vector2.zero) &&
+                cards[source].Count == count - 1 && selected == -1 && !ReferenceEquals(shadow, prior);
+            bool restoreFixture = deletion && InsertAt(source, index, original);
+            return tap && cancelled && palette && moved && restored && deletion && restoreFixture;
+        }
+
+        private bool VerifyCreatorPlacement()
+        {
+            const int source = 0;
+            lane = source;
+            selected = -1;
+            int creator = cards[source].FindIndex(card => Card.IsCreation(card.Kind));
+            int leftCount = cards[source].Count, rightCount = cards[1].Count;
+            var prior = shadow;
+            bool palette = !DropCard(1, false, ShelfButton(shelfBounds, 1).center, shelfBounds) &&
+                cards[source].Count == leftCount && ReferenceEquals(shadow, prior);
+            float width = Screen.width / HudScale;
+            Vector2 other = FlatRowRect(width, 1).center;
+            bool illegal = creator >= 0 && !ReleasePlacedCard(source, creator, true, other) &&
+                cards[source].Count == leftCount && cards[1].Count == rightCount && ReferenceEquals(shadow, prior);
+            bool reorder = creator > 0 && MovePlacedCard(source, creator, source, 0) &&
+                Card.IsCreation(cards[source][0].Kind) && cards[source].Count == leftCount &&
+                MovePlacedCard(source, 0, source, creator + 1);
+            return palette && illegal && reorder && Card.IsCreation(cards[source][creator].Kind);
+        }
 
         private bool VerifyAdditionalLanes()
         {
@@ -262,12 +551,12 @@ namespace SpellDuel
                            sideLanes[0].Count == 1 && ReferenceEquals(prior, shadow);
             bool placedSecond = DropCard(0, true, above, shelfBounds);
             int second = sideLanes[0][0];
-            Vector2 below = TableToHud(new Vector3(0, TableCardY, WorldNewRowZ(0, false)));
+            Vector2 below = FlatNewRowRect(width, 0, false).center;
             bool placedThird = DropCard(0, true, below, shelfBounds);
             int third = sideLanes[0][^1];
             SelectLane(first);
             var bodies = shadow.Frames[0];
-            int FindDropAt(int target) => FindInsertion(TestTableDrop(target, .2f), out int actual, out _) ? actual : -1;
+            int FindDropAt(int target) => FindInsertion(FlatTestDrop(target, 1), out int actual, out _) ? actual : -1;
             Rect flatFirst = FlatRowRect(width, first);
             Rect flatThird = FlatRowRect(width, third);
             return preview && placedSecond && placedThird && laneSlots[first] == stable &&
@@ -280,59 +569,176 @@ namespace SpellDuel
 
         private void HandleTablePointer(Event e, bool editing)
         {
-            if (!editing || DraggingCard || e.type != EventType.MouseDown || e.button != 0) return;
+            if (!editing || DraggingCard || gizmoDragging || e.type != EventType.MouseDown || e.button != 0) return;
+            if (TryGizmoHit(HudToScreen(e.mousePosition), out _, out _)) { e.Use(); return; }
+            float width=Screen.width/Mathf.Max(.001f,HudScale),left=(width-Mathf.Min(1150,width-52))*.5f;
+            if(OverAimControls(e.mousePosition,left))return;
             if (FindTableCard(e.mousePosition, out int source, out int index))
             {
+                if(linkPickMode)
+                {
+                    if(!TryChooseLinkCreatorCard(source,index))
+                    {rejectedMessage="Выбери карту создания другого своего ряда";rejectedUntil=Time.unscaledTime+1.5f;}
+                    e.Use();return;
+                }
+                if (!CanEditLane(source)) { RejectTurnDrop(); e.Use(); return; }
                 moveLane = source;
                 moveIndex = index;
                 dragStart = e.mousePosition;
                 dragMoved = false;
                 e.Use();
             }
-            else if (FindInsertion(e.mousePosition, out int target, out _))
-            {
-                lane = target;
-                selected = -1;
-                e.Use();
-            }
         }
 
-        private static void DrawSpellCard(Rect r, Card spell, Color border, int index)
+        internal static int PaletteSide(bool localGame,int side) => localGame?side:-1;
+        internal static (Color Fill,Color Border) HandPanelColors(int side) => side switch
         {
+            0 => (new Color(.074f,.15f,.23f),new Color(.30f,.58f,.78f)),
+            1 => (new Color(.24f,.145f,.065f),new Color(.80f,.53f,.24f)),
+            _ => (new Color(.12f,.087f,.063f),new Color(.33f,.24f,.15f))
+        };
+
+        internal static Color TeamPaper(int side) => side == 0 ? new Color(.53f,.72f,.81f) :
+            side == 1 ? new Color(.87f,.62f,.34f) : Parchment;
+
+        private static void DrawSpellCard(Rect r, Card spell, Color border, int index, int side = -1)
+        {
+            Color face = TeamPaper(side);
             Panel(new Rect(r.x + 2, r.y + 3, r.width, r.height), Ink, Ink);
-            Panel(r, Parchment, border);
+            Panel(r, face, border);
             float scale = r.width / CardWidth;
             if (r.width < 18) return;
-            Color washed = new(.67f, .53f, .34f);
-            string tag = spell.Kind is CardKind.Split or CardKind.Compress ? Axis(spell.Black) :
-                spell.Black == Modifier.AimAtVial ? "Ц" : "";
+            string tag = spell.Kind==CardKind.Function?$"×{spell.Function?.Repeat??0}":spell.Kind is CardKind.Split or CardKind.Compress ? Axis(DisplayModifier(spell)) :
+                spell.Black == Modifier.AimAtVial ? "Ц" :
+                spell.Kind == CardKind.Pause ? $"{spell.Strength:0.###}с" :
+                Card.HasDuration(spell.Kind)?$"{spell.Duration:0.#}с":"";
             if (index > 0) Label(new Rect(r.x + 4 * scale, r.y, r.width * .4f, 16 * scale), index.ToString(),
                 Mathf.Max(6, Mathf.RoundToInt(10 * scale)), CardInk, TextAnchor.MiddleLeft, true);
             if (tag.Length > 0) Label(new Rect(r.x + r.width * .6f - 3 * scale, r.y, r.width * .4f, 16 * scale),
                 tag, Mathf.Max(6, Mathf.RoundToInt(11 * scale)), CardInk, TextAnchor.MiddleRight, true);
-            var art = new Rect(r.x + r.width * .17f, r.y + r.height * .21f, r.width * .66f, r.height * .42f);
-            Panel(art, washed, CardInk);
+            var art = new Rect(r.x + r.width * .12f, r.y + r.height * .15f, r.width * .76f, r.height * .32f);
             int i = System.Array.IndexOf(Shelf, spell.Kind);
-            if (i >= 0) Label(art, ShelfIcon[i], Mathf.Max(8, Mathf.RoundToInt(25 * scale)),
-                CardInk, TextAnchor.MiddleCenter, true);
-            if (r.width >= 32) Label(new Rect(r.x + 2 * scale, r.y + r.height * .68f, r.width - 4 * scale,
-                r.height * .25f), CardLabel(spell.Kind), Mathf.Max(7, Mathf.RoundToInt(10 * scale)),
-                CardInk, TextAnchor.MiddleCenter, true);
+            if (i >= 0||spell.Kind==CardKind.Function)
+            {
+                var icon = CardFaceText(Mathf.Max(8, Mathf.Min(Mathf.RoundToInt(25 * scale), Mathf.FloorToInt(art.height * .78f))));
+                icon.normal.textColor = CardInk;
+                GUI.Label(art, spell.Kind==CardKind.Function?"ƒ":ShelfIcon[i], icon);
+            }
+            if(spell.Kind==CardKind.Function)
+            {
+                var area=CardTitleArea(r);
+                string name=spell.Function?.Name??"ƒ";
+                for(int font=Mathf.Min(12,Mathf.RoundToInt(r.width*.17f));font>=6;font--)
+                {
+                    var style=CardFaceText(font);style.normal.textColor=CardInk;
+                    if(style.CalcSize(new GUIContent(name)).x<=area.width||font==6)
+                    {GUI.Label(area,name,style);break;}
+                }
+            }
+            else DrawCardTitle(r, spell.Kind);
         }
 
-        private void ChangeModifier()
+        internal static (string First, string Last) CardTitleLines(CardKind kind) => kind switch
         {
-            var card = cards[lane][selected];
-            var next = card.Kind == CardKind.Push
-                ? card.Black == Modifier.AimAtVial ? Modifier.None : Modifier.AimAtVial
-                : card.Black switch { Modifier.AxisY => Modifier.AxisZ, Modifier.AxisZ => Modifier.AxisX, _ => Modifier.AxisY };
-            cards[lane][selected] = new Card(card.Kind, next);
-            Refresh();
+            CardKind.Push => ("Толк-", "нуть"),
+            CardKind.Split => ("Разде-", "лить"),
+            CardKind.Grow => ("Увели-", "чить"),
+            CardKind.Shrink => ("Умень-", "шить"),
+            CardKind.Heavier => ("Утяже-", "лить"),
+            CardKind.Lighter => ("Облег-", "чить"),
+            CardKind.Spin => ("Закру-", "тить"),
+            CardKind.Attract => ("Притя-","нуть"),
+            CardKind.Repel => ("Оттолк-","нуть"),
+            CardKind.Freeze => ("Заморо-","зить"),
+            CardKind.Link => ("Свя-","зать"),
+            CardKind.Reflect => ("Отраже-","ние"),
+            _ => (CardLabel(kind), "")
+        };
+
+        // Preserve a separate title area above the timeline strip even on tiny cards.
+        internal static Rect CardTitleArea(Rect r)
+        {
+            float inset = Mathf.Max(1f, r.width * .045f);
+            float top = r.y + r.height * .47f;
+            float bottom = r.yMax - Mathf.Max(2, r.height * .065f) - 2;
+            return new Rect(r.x + inset, top, r.width - 2 * inset, Mathf.Max(0, bottom - top));
+        }
+
+        private static readonly System.Collections.Generic.Dictionary<int, GUIStyle> CardFaceStyles = new();
+        private static GUIStyle CardFaceText(int size)
+        {
+            if (!CardFaceStyles.TryGetValue(size, out var style))
+            {
+                // Default IMGUI label padding was as large as the compact title height.
+                style = new GUIStyle(GUI.skin.label)
+                {
+                    fontSize = size, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold,
+                    padding = new RectOffset(0,0,0,0), margin = new RectOffset(0,0,0,0),
+                    clipping = TextClipping.Clip, wordWrap = false, fixedWidth = 0, fixedHeight = 0
+                };
+                CardFaceStyles.Add(size, style);
+            }
+            return style;
+        }
+
+        internal static (int Size, string First, string Last, float LineHeight) FitCardTitle(
+            Rect r, CardKind kind, System.Func<string, int, Vector2> measure)
+        {
+            Rect area = CardTitleArea(r);
+            string whole = CardLabel(kind);
+            var (first, last) = CardTitleLines(kind);
+            // Prefer a whole word when it fits at the same size; otherwise use a
+            // Russian syllable break. Measure BOTH line height and width.
+            for (int size = Mathf.Clamp(Mathf.RoundToInt(r.width * .18f), 9, 12); size >= 6; size--)
+            {
+                var measured = measure(whole, size);
+                if (measured.x <= area.width && measured.y <= area.height)
+                    return (size, whole, "", measured.y);
+                if (last.Length == 0) continue;
+                var one = measure(first, size);
+                var two = measure(last, size);
+                float line = Mathf.Max(one.y, two.y);
+                if (Mathf.Max(one.x, two.x) <= area.width && line * 2 <= area.height)
+                    return (size, first, last, line);
+            }
+            return default;
+        }
+
+        private static Vector2 MeasureCardText(string text, int size) =>
+            CardFaceText(size).CalcSize(new GUIContent(text));
+
+        private static readonly System.Collections.Generic.Dictionary<(CardKind Kind, int Width, int Height),
+            (int Size, string First, string Last, float LineHeight)> titleFits = new();
+
+        private static void DrawCardTitle(Rect r, CardKind kind)
+        {
+            // Stable card sizes repeat every IMGUI event. Quantize down so a cached
+            // measurement never overflows the actual (slightly larger) rectangle.
+            var key = (kind, Mathf.FloorToInt(r.width * 8), Mathf.FloorToInt(r.height * 8));
+            if (!titleFits.TryGetValue(key, out var fit))
+            {
+                if (titleFits.Count>=512) titleFits.Clear();
+                fit=FitCardTitle(new Rect(0,0,key.Item2/8f,key.Item3/8f),kind,MeasureCardText);
+                titleFits.Add(key,fit);
+            }
+            if (fit.Size == 0) return;
+            Rect area = CardTitleArea(r);
+            var style = CardFaceText(fit.Size);
+            style.normal.textColor = CardInk;
+            if (fit.Last.Length == 0)
+                GUI.Label(area, fit.First, style);
+            else
+            {
+                float y = area.center.y - fit.LineHeight;
+                GUI.Label(new Rect(area.x, y, area.width, fit.LineHeight), fit.First, style);
+                GUI.Label(new Rect(area.x, y + fit.LineHeight, area.width, fit.LineHeight), fit.Last, style);
+            }
         }
 
         private static string Axis(Modifier black) => black == Modifier.AxisZ ? "Z" : black == Modifier.AxisY ? "Y" : "X";
         private static Rect ShelfButton(Rect r, int i) =>
-            new Rect(r.x + (i + .5f) * (r.width / Shelf.Length) - CardWidth * .5f, r.y, CardWidth, r.height);
+            new Rect(r.x+(i%BasePaletteCount+.5f)*(r.width/BasePaletteCount)-CardWidth*.5f*(r.height/CardHeight),
+                r.y,CardWidth*(r.height/CardHeight),r.height);
         private static void Fill(Rect r, Color c)
         {
             var last = GUI.color;
@@ -356,8 +762,7 @@ namespace SpellDuel
         }
 
         private static readonly System.Collections.Generic.Dictionary<(int, TextAnchor, bool), GUIStyle> Styles = new();
-        private static void Label(Rect r, string text, int size, Color color,
-            TextAnchor align = TextAnchor.MiddleLeft, bool bold = false)
+        private static GUIStyle LabelStyle(int size, TextAnchor align, bool bold)
         {
             var key = (size, align, bold);
             if (!Styles.TryGetValue(key, out var style))
@@ -366,6 +771,13 @@ namespace SpellDuel
                     fontStyle = bold ? FontStyle.Bold : FontStyle.Normal, clipping = TextClipping.Clip };
                 Styles.Add(key, style);
             }
+            return style;
+        }
+
+        private static void Label(Rect r, string text, int size, Color color,
+            TextAnchor align = TextAnchor.MiddleLeft, bool bold = false)
+        {
+            var style = LabelStyle(size, align, bold);
             style.normal.textColor = color;
             GUI.Label(r, text, style);
         }

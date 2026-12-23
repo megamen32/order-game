@@ -15,14 +15,15 @@ namespace SpellDuel
         public float3 Aspect;
         public BodyShape Shape;
         public int CutAxes, PositiveCuts;
+        public BodyEffects Effects;
 
         public ArenaBody(BodyState cube)
         {
             Id = cube.Id; Position = cube.Position; Velocity = cube.Velocity;
-            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale; Mass = cube.Mass; Aspect = cube.Aspect; Shape = cube.Shape; CutAxes = cube.CutAxes; PositiveCuts = cube.PositiveCuts;
+            AngularVelocity = cube.AngularVelocity; Rotation = cube.Rotation; Scale = cube.Scale; Mass = cube.Mass; Aspect = cube.Aspect; Shape = cube.Shape; CutAxes = cube.CutAxes; PositiveCuts = cube.PositiveCuts; Effects=cube.Effects;
         }
 
-        public BodyState ToValue() => new BodyState(Id, Position, Velocity, Rotation, AngularVelocity, Scale, Mass, Aspect, Shape, CutAxes, PositiveCuts);
+        public BodyState ToValue() => new BodyState(Id, Position, Velocity, Rotation, AngularVelocity, Scale, Mass, Aspect, Shape, CutAxes, PositiveCuts,Effects);
     }
 
     internal struct SpellLane : IComponentData
@@ -35,6 +36,13 @@ namespace SpellDuel
     {
         public CardKind Kind;
         public Modifier Black;
+        public float3 AimOffset;
+        public float Strength,Duration,Radius;
+        public int LinkSlot;
+        public float3 Direction;
+        public bool HasDirection,HasLinkRestLength,HasWaveCenter;
+        public float3 WaveCenter;
+        public float LinkRestLength;
     }
 
     // The local ECS world stores the input only. The physics runs in a fresh
@@ -65,7 +73,8 @@ namespace SpellDuel
                 var lane = EntityManager.GetComponentData<SpellLane>(layout[i]);
                 var buffer = EntityManager.GetBuffer<SpellCardElement>(layout[i], true);
                 var whiteCards = new Card[buffer.Length];
-                for (int j = 0; j < whiteCards.Length; j++) whiteCards[j] = new Card(buffer[j].Kind, buffer[j].Black);
+                for (int j = 0; j < whiteCards.Length; j++) whiteCards[j] = new Card(buffer[j].Kind, buffer[j].Black, buffer[j].AimOffset,buffer[j].Strength,buffer[j].Duration,buffer[j].Radius,buffer[j].LinkSlot,
+                    buffer[j].HasDirection?buffer[j].Direction:(float3?)null,buffer[j].HasLinkRestLength?buffer[j].LinkRestLength:(float?)null,waveCenter:buffer[j].HasWaveCenter?buffer[j].WaveCenter:(float3?)null);
                 lanes[i] = new Lane(lane.Side, lane.Slot, whiteCards);
             }
             Array.Sort(lanes, (a, b) => a.Side == b.Side ? a.Slot.CompareTo(b.Slot) : a.Side.CompareTo(b.Side));
@@ -107,8 +116,9 @@ namespace SpellDuel
                 }
                 var buffer = manager.GetBuffer<SpellCardElement>(node);
                 buffer.Clear();
-                foreach (var card in lane.Whites)
-                    buffer.Add(new SpellCardElement { Kind = card.Kind, Black = card.Black });
+                foreach (var card in SpellFunctions.Expand(lane.Whites))
+                    buffer.Add(new SpellCardElement { Kind = card.Kind, Black = card.Black, AimOffset=card.AimOffset,Strength=card.Strength,Duration=card.Duration,Radius=card.Radius,
+                        LinkSlot=card.LinkSlot,Direction=card.Direction,HasDirection=card.HasDirection,HasLinkRestLength=card.HasLinkRestLength,LinkRestLength=card.LinkRestLength,HasWaveCenter=card.HasWaveCenter,WaveCenter=card.WaveCenter });
             }
 
             // Deleting a lane from the layout cannot leave its old spell in the next evaluation.

@@ -45,6 +45,40 @@ namespace SpellDuel
             var altered = SpellModel.Compile(new[] { create, shrink, spin })(context, Array.Empty<BodyState>())[0];
             Require(altered.Scale == .5f && altered.AngularVelocity.y != 0,
                 "Size and spin must be explicit inputs to the same physics, not render-only effects.");
+            var shifted = create.WithAim(new Unity.Mathematics.float3(.5f, 1f, -.75f), 1f);
+            var spawned = SpellModel.Compile(new[] { shifted })(context, Array.Empty<BodyState>())[0];
+            var at = SpellModel.SpawnPoint(context, shifted.AimOffset);
+            Require(spawned.Position.Equals(at) && at.y > 1f &&
+                SpellModel.SpawnPoint(context, new Unity.Mathematics.float3(0, -3f, 0)).y == .42f,
+                "Creation offsets preserve positive altitude and never spawn below the tabletop.");
+            var customSphere = new Card(CardKind.CreateSphere).WithAim(shifted.AimOffset, 1f);
+            Require(SpellModel.Compile(new[] { customSphere })(context, Array.Empty<BodyState>())[0].Position.Equals(at),
+                "Both shapes use the same immutable spawn offsets.");
+
+            BodyState Apply(Card card) => SpellModel.Compile(new[] { create, card })(context, Array.Empty<BodyState>())[0];
+            Require(Math.Abs(Apply(new Card(CardKind.Grow, strength: 1.8f)).Scale - 1.8f) < .001f &&
+                    Math.Abs(Apply(new Card(CardKind.Shrink, strength: .75f)).Scale - .75f) < .001f &&
+                    Math.Abs(Apply(new Card(CardKind.Compress, Modifier.AxisZ, strength: .75f)).Aspect.z - .75f) < .001f,
+                "Geometry parameters change the specified size or axis multiplier.");
+            Require(Apply(new Card(CardKind.Heavier, strength: 3f)).Mass == 3f &&
+                    Apply(new Card(CardKind.Lighter, strength: .25f)).Mass == .25f,
+                "Mass parameters preserve independent immutable mass multipliers.");
+            var twiceSpin = Apply(new Card(CardKind.Spin, strength: 2f));
+            var baseSpin = Apply(new Card(CardKind.Spin));
+            Require(twiceSpin.AngularVelocity.Equals(baseSpin.AngularVelocity * 2f),
+                "Spin's parameter scales its own initial angular impulse.");
+            var variableWait = SpellModel.Schedule(new[]
+            {
+                new Lane(1, 0, new[] { create, new Card(CardKind.Pause, strength: .5f), push,
+                    new Card(CardKind.Pause, strength: 1.5f), spin }),
+                new Lane(-1, 0, new[] { create, push })
+            }, 120);
+            Require(variableWait.ContainsKey(0) && variableWait.ContainsKey(60) && variableWait.ContainsKey(240) &&
+                    variableWait[0].Count == 2 && variableWait[60][0].Whites[0].Kind == CardKind.Push &&
+                    variableWait[240][0].Whites[0].Kind == CardKind.Spin,
+                "Configurable waits accumulate per lane, with no delay elsewhere.");
+            Require(new Card(CardKind.Split, strength: 4f).Strength == 1f,
+                "Split is a central cut and has no invented magnitude.");
             var otherLane = new Lane(-1, 0, new[] { create });
             var independent = SpellModel.Compose(shelf, new[] { plain, otherLane });
             Require(independent.Length == 2 && independent[0].Id != independent[1].Id,

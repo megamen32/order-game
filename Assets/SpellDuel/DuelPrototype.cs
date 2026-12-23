@@ -13,18 +13,97 @@ namespace SpellDuel
         private readonly Dictionary<int, GameObject> cubes = new();
         private readonly Dictionary<int, (BodyShape Shape, int Axes, int Signs)> drawnShapes = new();
         private readonly Dictionary<(int Axes, int Signs), Mesh> sections = new();
+        private readonly Dictionary<int,(float3 Aspect,Mesh Mesh)> compressedBoxMeshes=new();
+
         private readonly List<UnityEngine.Material> materials = new();
         private readonly GameObject[] vials = new GameObject[2];
-        private readonly GameObject[] vialFragments = new GameObject[2];
-        private const int BreakHoldTicks = 54;
+        private readonly Dictionary<int,GameObject> glassModels=new();
         private readonly HashSet<int> visibleBodies = new();
         private RoundTrace renderedTrace;
         private int renderedFrame = -1;
+        private float renderedFraction;
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
+        private readonly ManaVolumeVisual[] manaVolumes = new ManaVolumeVisual[2];
         private static BodyState[] StartSnapshot() => ArenaSimulation.OpeningSnapshot();
         private static readonly Color Blue = new(.23f, .8f, .95f);
         private static readonly Color Gold = new(1f, .63f, .24f);
         private RoundTrace shadow, cast;
+        private RoundCalculation calculation;
+        private readonly List<RoundCalculation> retiredCalculations=new();
+        private bool backgroundPreview=true;
+        private float backgroundPreviewAfter,nextBackgroundTick;
+        private int lateGenerated,lastWorkerJobs,lastMainSteps,lastWorkerBatches;
+        private int preferredWorkerBatch=2;
+        private float workerRecoveryUntil,workerFrameMs=16.7f;
+        private double latePhysicsMs;
+        private bool BackgroundPreviewRunning=>backgroundPreview&&!replayPlaying&&!seekToFinish&&pendingPreviewTick<0&&
+            calculation!=null&&Time.unscaledTime>=backgroundPreviewAfter;
+        private void DelayBackgroundPreview()
+        {
+            backgroundPreviewAfter=Time.unscaledTime+.9f;
+            nextBackgroundTick=backgroundPreviewAfter;
+        }
+
+        private void RetireCalculation()
+        {
+            if(calculation!=null&&!calculation.TryRetire())retiredCalculations.Add(calculation);
+            calculation=null;
+        }
+        private void DrainRetiredCalculations()
+        {
+            for(int i=retiredCalculations.Count-1;i>=0;i--)
+                if(retiredCalculations[i].TryRetire())retiredCalculations.RemoveAt(i);
+        }
+
+        private void UpdateWorkerBatchPreference()
+        {
+            float ms=Time.unscaledDeltaTime*1000;
+            workerFrameMs=Mathf.Lerp(workerFrameMs,ms,.16f);
+            if(ms>26||workerFrameMs>24)
+            {preferredWorkerBatch=1;workerRecoveryUntil=Time.unscaledTime+.28f;}
+            else if(Time.unscaledTime>=workerRecoveryUntil)
+                preferredWorkerBatch=workerFrameMs<18&&replayBuffering?3:2;
+        }
+        private int PumpCalculation(bool urgentOnly=false)
+        {
+            if(calculation==null||retiredCalculations.Count>0)return 0;
+            bool urgent=replayPlaying||cast!=null||pendingPreviewTick>=0||seekToFinish;
+            if(urgentOnly&&!urgent)return 0;
+            // Every live solver step runs in a scheduled job, including active playback,
+            // explicit seeks and paused prefetch. The main thread only manages the world,
+            // polls a completed job, and publishes immutable outer frames.
+            calculation.SetWorker(true);
+            calculation.SetMaxBatch(preferredWorkerBatch);
+            int prior=calculation.Trace.Frames.Count;
+            if(pendingPreviewTick>=0&&!replayPlaying&&cast==null)
+                calculation.AdvanceTo(pendingPreviewTick,24,2);
+            else if(urgent&&replayPlaying&&replayLoop&&HasLoopRegion&&cast==null&&!seekToFinish)calculation.AdvanceTo(loopOutTick,24,2);
+            else if(urgent)calculation.Advance(24,2);
+            else if(!replayPlaying&&!DraggingCard&&!gizmoDragging&&!scalarDragging&&!parameterTextFocused&&
+                SelectedFutureCreationGoal(calculation.Trace,CaptureParameterTick()) is int future&&future>=0)
+                calculation.AdvanceTo(future,24,2);
+            else
+            {
+                if(DraggingCard||gizmoDragging||scalarDragging||(cardLayoutGesture!=0||inspectorDragging)||parameterTextFocused||Input.GetMouseButton(0))
+                    DelayBackgroundPreview();
+                // A job already dispatched may publish its one ready tick. New
+                // idle work is limited to a single tick at most every 80ms.
+                if(calculation.PendingJob)
+                    calculation.Advance(1,1);
+                else if(backgroundPreview&&Time.unscaledTime>=backgroundPreviewAfter&&Time.unscaledTime>=nextBackgroundTick)
+                {
+                    calculation.Advance(1,1);
+                    nextBackgroundTick=Time.unscaledTime+.08f;
+                }
+            }
+            int generated=Mathf.Max(0,calculation.Trace.Frames.Count-prior);
+            if(calculation.Trace.Complete)
+            {
+                lastWorkerJobs=calculation.WorkerJobs;lastMainSteps=calculation.MainSteps;lastWorkerBatches=calculation.WorkerBatches;
+                calculation.Dispose();calculation=null;renderedFrame=-1;
+            }
+            return generated;
+        }
         private DuelEcs match;
         private int lane, selected = -1;
 
@@ -39,7 +118,68 @@ namespace SpellDuel
                 new GameObject("Spell Duel").AddComponent<DuelPrototype>();
         }
 
-        private void Awake() => InitializeArena();
+        private bool workerProfileMode;
+        private void Awake()
+        {
+            workerProfileMode=System.Environment.GetEnvironmentVariable("ORDER_WORKER_PROFILE")=="1"||System.Environment.GetEnvironmentVariable("ORDER_WORKER_ACTIVE_PROFILE")=="1";
+            InitializeArena();
+            if(workerProfileMode)StartCoroutine(ProfileWorkerFrames());
+        }
+
+        private System.Collections.IEnumerator ProfileWorkerFrames()
+        {
+            Application.runInBackground=true;
+            Application.targetFrameRate=60;
+            if(System.Environment.GetEnvironmentVariable("ORDER_WORKER_ACTIVE_PROFILE")=="1")
+            {
+                string path=System.Environment.GetEnvironmentVariable("ORDER_WORKER_FIXTURE");
+                if(!SandboxPresets.TryRead(path,out var scenario))
+                {Debug.LogError("Invalid explicit worker profile fixture.");Application.Quit(1);yield break;}
+                loadingPreset=true;ApplySavedRows(scenario.Lanes);Refresh();loadingPreset=false;
+                backgroundPreview=false;SeekReplay(0);
+                for(int i=0;i<30;i++)yield return null;
+                int before=shadow.Frames.Count;
+                var samples=new float[180];
+                int paintsBefore=workerProfileRepaints;
+                int jobBefore=calculation?.WorkerJobs??0;
+                ToggleReplay();
+                for(int i=0;i<samples.Length;i++){yield return null;samples[i]=Time.unscaledDeltaTime*1000f;}
+                float elapsed=0;foreach(float sample in samples)elapsed+=sample;System.Array.Sort(samples);
+                int jobs=(calculation?.WorkerJobs??lastWorkerJobs)-jobBefore;
+                int immediate=calculation?.MainSteps??lastMainSteps;
+                int batches=calculation?.WorkerBatches??lastWorkerBatches;
+                Debug.Log($"ORDER_ACTIVE_WORKER_RUNTIME device={SystemInfo.graphicsDeviceType} fps={samples.Length*1000f/elapsed:F1} p95_ms={samples[170]:F2} max_ms={samples[179]:F2} generated={shadow.Frames.Count-before} jobs={jobs} batches={batches} main_steps={immediate} ui_repaints={workerProfileRepaints-paintsBefore} playhead={replaySeconds:F4} elapsed_ms={elapsed:F1}");
+                bool success=jobs>0&&immediate==0&&shadow.Frames.Count>before;
+                SeekReplay(0);
+                Debug.Log(success?"ORDER_ACTIVE_WORKER_RUNTIME_OK":"ORDER_ACTIVE_WORKER_RUNTIME_FAILED");
+                Application.Quit(success?0:1);yield break;
+            }
+            backgroundPreview=false;
+            SeekReplay(0);
+            for(int i=0;i<30;i++)yield return null;
+            for(int pass=0;pass<2;pass++)
+            {
+                backgroundPreview=pass==1;
+                backgroundPreviewAfter=Time.unscaledTime;
+                nextBackgroundTick=Time.unscaledTime;
+                var samples=new float[120];
+                int frameBefore=shadow.Frames.Count,jobBefore=calculation?.WorkerJobs??0;
+                int paintsBefore=workerProfileRepaints;
+                for(int i=0;i<samples.Length;i++)
+                {
+                    yield return null;
+                    samples[i]=Time.unscaledDeltaTime*1000f;
+                }
+                float sum=0;foreach(float sample in samples)sum+=sample;
+                System.Array.Sort(samples);
+                int generated=shadow.Frames.Count-frameBefore,jobs=(calculation?.WorkerJobs??0)-jobBefore;
+                Debug.Log($"ORDER_WORKER_RUNTIME pass={(pass==0?"baseline":"background")} device={SystemInfo.graphicsDeviceType} fps={samples.Length*1000f/sum:F1} p95_ms={samples[113]:F2} max_ms={samples[119]:F2} generated={generated} jobs={jobs} ui_repaints={workerProfileRepaints-paintsBefore} playhead={replaySeconds:F4}");
+                if(pass==1&&(generated<=0||jobs<=0||replaySeconds!=0))
+                {Application.Quit(1);yield break;}
+            }
+            Debug.Log("ORDER_WORKER_RUNTIME_OK");
+            Application.Quit(0);
+        }
 
         internal Camera InitializeArena()
         {
@@ -53,14 +193,17 @@ namespace SpellDuel
             cam.orthographicSize = 4.75f;
             cam.backgroundColor = new Color(.055f, .035f, .021f);
             cam.clearFlags = CameraClearFlags.SolidColor;
-            var sun = new GameObject("Key light").AddComponent<Light>();
+            var sun = new GameObject("Dim fallback light").AddComponent<Light>();
+            arenaFillLight=sun;
             sun.transform.SetParent(transform);
             sun.type = LightType.Directional;
-            sun.intensity = 1.42f;
+            sun.intensity = .22f;
+            sun.shadows=LightShadows.None;
             sun.color = new Color(1f, .88f, .72f);
             sun.transform.rotation = Quaternion.Euler(49, -28, 0);
 
             BuildArenaArt();
+            SetCandleLights(true);SetCandleShadows(false);
             if (Application.isPlaying)
             {
                 QualitySettings.vSyncCount = 0;
@@ -68,9 +211,32 @@ namespace SpellDuel
                 PrepareHud(cam);
             }
 
-            cards[1].Add(new Card(CardKind.CreateCube));
-            cards[1].Add(new Card(CardKind.Push, Modifier.AimAtVial));
+            bool restored = false;
+            int restoredTick = 0;
+            if (Application.isPlaying && !workerProfileMode && string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("ORDER_HUD_CAPTURE")))
+            {
+                InitializeDisplayPreferences();
+                restored = RestoreLastSession(out restoredTick);
+                if (!restored)
+                {
+                    foreach (var demo in SpellModel.DemoLanes())
+                    {
+                        int side = demo.Side < 0 ? 0 : 1;
+                        int target = demo.Slot == 0 ? sideLanes[side][0] : AddLane(side);
+                        cards[target].AddRange(demo.Whites);
+                    }
+                    SelectLane(sideLanes[1][1]);
+                }
+            }
+            else
+            {
+                // Keep editor and pointer-check fixtures independent of user saves.
+                cards[1].Add(new Card(CardKind.CreateCube));
+                cards[1].Add(new Card(CardKind.Push, Modifier.AimAtVial));
+            }
             Refresh();
+            if (restored) PreservePreviewTick(restoredTick);
+            UpdateReplayFrame();
             return cam;
         }
 
@@ -89,6 +255,7 @@ namespace SpellDuel
 
         private int AddLane(int side, bool before = false)
         {
+            if (!CanEditSide(side)) return -1;
             int index = cards.Count;
             cards.Add(new List<Card>());
             laneSides.Add(side);
@@ -103,21 +270,36 @@ namespace SpellDuel
         {
             lane = index;
             selected = -1;
+            selectedFromFragment = false;
         }
 
         private void Refresh()
         {
+            RecordEditHistory();
+            bool editing = cast == null && shadow != null;
+            int previousTick = editing ? CaptureParameterTick() : 0;
+            float previousExtent=editing?ViewportExtent(CurrentReplay):0f;
+            bool resume = editing && replayPlaying;
             cast = null;
             reveal = false;
             verdict = RoundVerdict.Pending;
-            shadow = match.Evaluate(Lanes());
-            StartReplay();
+            RetireCalculation();
+            DelayBackgroundPreview();
+            if (Application.isPlaying)
+            {
+                calculation = ArenaSimulation.Begin(StartSnapshot(),Lanes(),scheduledPhysics:true,asynchronous:true,previous:editing&&!loadingPreset?shadow:null);
+                shadow = calculation.Trace;
+            }
+            else shadow = match.Evaluate(Lanes());
+            StartReplay(previousExtent);
+            if (editing) PreservePreviewTick(previousTick, resume);
             UpdateReplayFrame();
+            if (editing && !loadingPreset && !restoringHistory) SaveLastSession(committedEdit: true);
         }
 
         private void Cast()
         {
-            if (cast != null || shadow == null) return;
+            if (hotseatMode || cast != null || shadow == null) return;
             cast = shadow;
             StartReplay();
         }
@@ -126,40 +308,94 @@ namespace SpellDuel
 
         private void OnApplicationFocus(bool focused)
         {
+            if (!focused) { CancelLoopDrag(true);linkPickMode=false; CancelPauseTimeline(); CancelReplayScrub(); CancelCardDrag(); CancelFlatScroll(); CancelCardLayout(true); CancelInspectorGesture(true); CancelParameterDrag(); ResetParameterEditor(); FinishReplaySpeedText(cancel:true); bodyClickPending = false; }
             if (Application.isPlaying) SetDisplayRate(focused);
         }
 
         private void Update()
         {
             UpdateRenderBudget();
-            UpdateArenaCamera();
+            UpdateWorkerBatchPreference();
+            DrainRetiredCalculations();
+            if(Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
+                ToggleDiagnostics();
+            if (HandlePauseMenuInput() || MenuIsOpen)
+            {
+                AnimateCandles(Time.unscaledTime);
+                return;
+            }
+            TickLocalTurn(Time.unscaledDeltaTime);
+            UpdateHistoryKeys();
+            UpdateParameterGizmo();
+            UpdateTrajectoryPointer();
+            UpdateBodySelection();
+            if (!gizmoDragging&&!replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0) UpdateArenaCamera();
+            DrawParameterGizmo();
+            AnimateCandles(Time.unscaledTime);
+            bool profile=FrameProfilingEnabled;
+            long physicsStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
+            int generated=lateGenerated+(gizmoDragging?PumpGizmoDraft():PumpCalculation());
+            lateGenerated=0;
+            double physicsMs=profile?ElapsedMilliseconds(physicsStart)+latePhysicsMs:0;
+            latePhysicsMs=0;
+            long replayStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
+            ApplyPendingPreviewSeek();
+            UpdateReplayKeys(Time.unscaledDeltaTime);
             AdvanceReplay(Time.unscaledDeltaTime);
+            if(TryManualTransitionVisual(renderedTrace,renderedFrame,out int visualFrame,out float visualFraction))
+                RenderActiveSprings(renderedTrace,visualFrame,visualFraction);
+            else RenderActiveSprings(renderedTrace,renderedFrame,renderedFraction);
+            ApplyGizmoBodyPreview();
+            DrawSelectedTrajectory();
+            if(profile)RecordFrameMetric(physicsMs,ElapsedMilliseconds(replayStart),generated);
+        }
+
+        private void LateUpdate()
+        {
+            // A second nonblocking poll lets a fast step finish while Update/HUD
+            // runs. Never spin, block or dispatch extra idle work in LateUpdate.
+            if(gizmoDragging)
+            {
+                if(gizmoDraftCalculation!=null&&gizmoDraftCalculation.PendingJob&&gizmoDraftCalculation.JobReady)
+                    lateGenerated+=PumpGizmoDraft();
+                return;
+            }
+            if(MenuIsOpen||calculation==null||!calculation.PendingJob||!calculation.JobReady)return;
+            if(!replayPlaying&&cast==null&&pendingPreviewTick<0&&!seekToFinish)return;
+            bool profile=FrameProfilingEnabled;
+            long start=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
+            lateGenerated+=PumpCalculation(urgentOnly:true);
+            if(profile)latePhysicsMs+=ElapsedMilliseconds(start);
         }
 
         private void RenderFrame(RoundTrace trace, int frame, int broken)
         {
             visibleBodies.Clear();
             var bodies = trace.Frames[frame];
+            foreach(var pair in glassModels)
+                if(pair.Value.activeSelf&&!FindRecordedBody(bodies,pair.Key,out _))pair.Value.SetActive(false);
+            for(int vial=0;vial<2;vial++)if(vials[vial].activeSelf==((broken&(1<<vial))!=0))vials[vial].SetActive((broken&(1<<vial))==0);
             for (int i = 0; i < bodies.Count; i++)
             {
                 var body = bodies[i];
                 var rotation = QuaternionOf(body.Rotation);
-                if (body.Id < 0)
+                if(GlassShards.IsShard(body.Id))
+                {
+                    if(!glassModels.TryGetValue(body.Id,out var glass))
+                    {
+                        glass=BuildGlassShard(body.Id);
+                        glassModels[body.Id]=glass;
+                    }
+                    if(!glass.activeSelf)glass.SetActive(true);
+                    glass.transform.SetPositionAndRotation(Point(body.Position),rotation);
+                    continue;
+                }
+                if (ArenaSimulation.IsVial(body.Id))
                 {
                     int vial = body.Id == SpellModel.VialId(-1) ? 0 : 1;
                     vials[vial].transform.SetPositionAndRotation(Point(body.Position), rotation);
-                    bool shattered = (broken & (1 << vial)) != 0;
-                    if (vials[vial].activeSelf == shattered) vials[vial].SetActive(!shattered);
-                    if (vialFragments[vial].activeSelf != shattered) vialFragments[vial].SetActive(shattered);
-                    if (shattered)
-                    {
-                        var impact = Point(body.Position);
-                        impact.y = impact.y > -.12f ? 0 : ArenaSimulation.LowerFloorCenter.y +
-                            ArenaSimulation.LowerFloorSize.y * .5f;
-                        vialFragments[vial].transform.position = impact;
-                    }
                     var tilt = ManaTilt(trace, frame, i, rotation);
-                    mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, ManaDanger(math.length(body.Velocity)), 0));
+                    SetManaVisual(vial, tilt, ManaDanger(math.length(body.Velocity)));
                     continue;
                 }
                 var renderedShape = (body.Shape, body.CutAxes, body.PositiveCuts);
@@ -171,18 +407,19 @@ namespace SpellDuel
                     bool wooden = body.Shape == BodyShape.Box;
                     Color finish = wooden
                         ? Color.Lerp(new Color(.65f, .43f, .25f), color, .17f)
-                        : Color.Lerp(DarkAlloy, color, .72f);
+                        : Color.Lerp(new Color(.68f, .66f, .60f), color, .19f);
                     model = Visual("Body " + body.Id, body.Position, new float3(ArenaSimulation.CubeSize),
                         finish, kind);
                     var surface = model.GetComponent<MeshRenderer>();
-                    surface.sharedMaterial.SetFloat("_Metal", wooden ? .09f : .52f);
-                    surface.sharedMaterial.SetFloat("_Glow", wooden ? 0f : .12f);
-                    surface.sharedMaterial.SetFloat("_OrientationMark", wooden ? 0f : 1f);
+                    surface.sharedMaterial.SetFloat("_Metal", wooden ? .09f : .045f);
+                    surface.sharedMaterial.SetFloat("_Glow", 0f);
+                    surface.sharedMaterial.SetFloat("_Marble", wooden ? 0f : 1f);
+                    surface.sharedMaterial.SetColor("_TeamInk", color);
                     if (wooden)
                     {
-                        model.GetComponent<MeshFilter>().sharedMesh = BeveledBlock();
+                        model.GetComponent<MeshFilter>().sharedMesh = BodyBoxMesh(body.Id,body.Aspect);
                         surface.sharedMaterial.SetFloat("_WoodBlock", 1f);
-                        surface.sharedMaterial.SetColor("_TeamInk", color);
+                        surface.sharedMaterial.SetFloat("_WoodSeed",(SpellModel.RootId(body.Id)*.6180339f)%1f*6.283185f);
                     }
                     if (body.Shape == BodyShape.SphereSegment)
                         model.GetComponent<MeshFilter>().sharedMesh = SectionMesh(body.CutAxes, body.PositiveCuts);
@@ -191,11 +428,54 @@ namespace SpellDuel
                 }
                 visibleBodies.Add(body.Id);
                 if (!model.activeSelf) model.SetActive(true);
-                model.transform.localScale = Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
+                Vector3 size=Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
+                if(body.Shape==BodyShape.Box)
+                {
+                    var mesh=BodyBoxMesh(body.Id,body.Aspect);
+                    var filter=model.GetComponent<MeshFilter>();
+                    if(filter.sharedMesh!=mesh)filter.sharedMesh=mesh;
+                    if(model.transform.localScale!=size)
+                        model.GetComponent<MeshRenderer>().sharedMaterial.SetVector("_WoodDimensions",new Vector4(size.x,size.y,size.z,0));
+                }
+                model.transform.localScale = size;
                 model.transform.SetPositionAndRotation(Point(body.Position), rotation);
             }
             foreach (var pair in cubes)
                 if (pair.Value.activeSelf && !visibleBodies.Contains(pair.Key)) pair.Value.SetActive(false);
+            RenderManaVapor(trace,frame,0);
+        }
+
+        private Mesh BodyBoxMesh(int id,float3 aspect)
+        {
+            if(compressedBoxMeshes.TryGetValue(id,out var prior))
+            {
+                if(prior.Aspect.Equals(aspect))return prior.Mesh;
+                pickingMeshes.Remove(prior.Mesh);
+                Release(prior.Mesh);
+                compressedBoxMeshes.Remove(id);
+            }
+            if(aspect.Equals(new float3(1)))return BeveledBlock();
+            var mesh=ChamferedBox(aspect);
+            compressedBoxMeshes[id]=(aspect,mesh);
+            return mesh;
+        }
+
+        internal bool VerifyMarbledSphere()
+        {
+            var bodies = new[]
+            {
+                new BodyState(0, new float3(-1.65f, .42f, 0), float3.zero, quaternion.identity, shape: BodyShape.Sphere),
+                new BodyState(1, new float3(1.65f, .42f, 0), float3.zero, quaternion.identity, shape: BodyShape.Sphere)
+            };
+            RenderFrame(new RoundTrace(new[] { bodies }, 0), 0, 0);
+            foreach (var body in bodies)
+            {
+                var material = cubes[body.Id].GetComponent<MeshRenderer>().sharedMaterial;
+                if (material.GetFloat("_Marble") != 1f || material.GetFloat("_Glow") != 0f ||
+                    material.GetFloat("_Metal") > .1f || material.GetFloat("_WoodBlock") != 0f)
+                    return false;
+            }
+            return true;
         }
 
         private Mesh SectionMesh(int axes, int signs)
@@ -211,23 +491,56 @@ namespace SpellDuel
             return mesh;
         }
 
-        internal static float ManaDanger(float speed) => Mathf.SmoothStep(0f, 1f,
-            Mathf.InverseLerp(2.2f, 2.7f, speed));
+        private void SetManaVisual(int vial, Vector2 tilt, float danger)
+        {
+            manaVolumes[vial].SetTilt(tilt);
+            mana[vial].SetVector("_Tilt", new Vector4(tilt.x, tilt.y, danger, 0));
+        }
+
+        internal bool VerifyManaVolumes(bool tiltedRed = false)
+        {
+            bool valid = true;
+            foreach (var volume in manaVolumes)
+            {
+                valid &= volume != null && volume.VerifyTilt(Vector2.zero) &&
+                    volume.VerifyTilt(new Vector2(.86f, 0)) &&
+                    volume.VerifyTilt(new Vector2(-.61f, .60f));
+            }
+            SetManaVisual(0, Vector2.zero, 0f);
+            SetManaVisual(1, tiltedRed ? new Vector2(.72f, .45f) : Vector2.zero, tiltedRed ? 1f : 0f);
+            return valid;
+        }
+
+        // Speed display, not a predictor of glass breakage. The yellow midpoint
+        // is near the downward floor threshold; full red uses the direct-impact
+        // threshold as a visual reference. Actual breakage remains contact-based.
+        internal static float ManaDanger(float speed) =>
+            Mathf.Clamp01(speed / ArenaSimulation.DirectBreakSpeed);
+
+        private static readonly float[] ManaResponses=BuildManaResponses();
+        private static float[] BuildManaResponses()
+        {
+            var responses=new float[72];
+            for(int lag=0;lag<responses.Length;lag++)
+            {
+                float seconds=lag/(float)ArenaSimulation.TickRate;
+                responses[lag]=Mathf.Cos(seconds*19f)*Mathf.Exp(-seconds*8f)*
+                    (1f-.35f*Mathf.Exp(-seconds*75f));
+            }
+            return responses;
+        }
 
         // A visual-only response to the same recorded motion used by the replay.
         internal static Vector2 ManaTilt(RoundTrace trace, int frame, int body, Quaternion rotation)
         {
             var surge = Vector3.zero;
+            int id=trace.Frames[frame][body].Id;
             for (int lag = 0; lag < Mathf.Min(frame, 72); lag++)
             {
-                var current = trace.Frames[frame - lag][body].Velocity;
-                var previous = trace.Frames[frame - lag - 1][body].Velocity;
-                var delta = Point(current - previous);
+                if(!FindRecordedBody(trace.Frames[frame-lag],id,out var current)||!FindRecordedBody(trace.Frames[frame-lag-1],id,out var prior))break;
+                var delta = Point(current.Velocity - prior.Velocity);
                 delta.y = 0; // Gravity alone does not send the surface sideways.
-                float seconds = lag / (float)ArenaSimulation.TickRate;
-                float response = Mathf.Cos(seconds * 19f) * Mathf.Exp(-seconds * 8f) *
-                    (1f - .35f * Mathf.Exp(-seconds * 75f));
-                surge -= delta * response;
+                surge -= delta * ManaResponses[lag];
             }
             var inverse = Quaternion.Inverse(rotation);
             var tilt = inverse * surge * .28f;
@@ -264,9 +577,14 @@ namespace SpellDuel
         private static Vector3 Point(float3 p) => new Vector3(p.x, p.y, p.z);
         private void OnDestroy()
         {
+            gizmoDraftCalculation?.Dispose();
+            calculation?.Dispose();
+            foreach(var retired in retiredCalculations)retired.Dispose();
+            retiredCalculations.Clear();
             match?.Dispose();
             foreach (var m in materials) Release(m);
             foreach (var mesh in sections.Values) Release(mesh);
+            foreach (var mesh in compressedBoxMeshes.Values) Release(mesh.Mesh);
             foreach (var mesh in artMeshes) Release(mesh);
         }
 
@@ -276,7 +594,7 @@ namespace SpellDuel
             else DestroyImmediate(value);
         }
 
-        private static string CardLabel(CardKind kind) => kind switch
+        internal static string CardLabel(CardKind kind) => kind switch
         {
             CardKind.CreateCube => "Куб",
             CardKind.CreateSphere => "Шар",
@@ -288,12 +606,29 @@ namespace SpellDuel
             CardKind.Heavier => "Утяжелить",
             CardKind.Lighter => "Облегчить",
             CardKind.Spin => "Закрутить",
+            CardKind.Pause => "Пауза",
+            CardKind.Attract => "Притянуть",
+            CardKind.Repel => "Оттолкнуть",
+            CardKind.Function => "Функция",
+            CardKind.Freeze => "Заморозить",
+            CardKind.Link => "Связать",
+            CardKind.RepulseArea => "Волна",
+            CardKind.Anchor => "Якорь",
+            CardKind.Reflect => "Отражение",
             _ => "?"
         };
 
         private bool InsertAt(int targetLane, int index, Card card)
         {
-            if (cast != null || index < 0 || index > cards[targetLane].Count) return false;
+            if (cast != null || !CanEditLane(targetLane) || index < 0 || index > cards[targetLane].Count) return false;
+            if (!CanSpendCard(laneSides[targetLane],card)) { RejectHandDrop(); return false; }
+            if (!SpellModel.CanInsert(cards[targetLane], card))
+            {
+                RejectCreatorDrop();
+                return false;
+            }
+            var proposed=new List<Card>(cards[targetLane]);proposed.Insert(index,card);
+            if(!ValidateProposedRows(targetLane,proposed))return false;
             lane = targetLane;
             cards[lane].Insert(index, card);
             if (selected >= index) selected++;

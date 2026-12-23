@@ -3,8 +3,10 @@ Shader "Order/Table Card"
     Properties
     {
         _BaseMap ("Original face atlas", 2D) = "white" {}
-        _Atlas ("Atlas region", Vector) = (.2,.5,0,.5)
+        _Atlas ("Atlas region", Vector) = (.1666667,.5,0,.5)
         _Accent ("Side ink", Color) = (.4,.2,.1,1)
+        _FaceTint ("Team colored paper", Color) = (1,1,1,0)
+        _Timing ("Replay timing", Vector) = (0,0,0,0)
         _Badge ("Card badge", Vector) = (0,0,0,0)
     }
     SubShader
@@ -23,7 +25,9 @@ Shader "Order/Table Card"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Atlas;
                 half4 _Accent;
+                half4 _FaceTint;
                 float4 _Badge;
+                float4 _Timing;
             CBUFFER_END
             struct Input { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
             struct Output { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
@@ -39,9 +43,23 @@ Shader "Order/Table Card"
                 float2 uv = i.uv;
                 half3 paper = SAMPLE_TEXTURE2D(_BaseMap,sampler_BaseMap,
                     _Atlas.zw + saturate(uv * .987 + .0065) * _Atlas.xy).rgb;
+                half luma = dot(paper, half3(.299h,.587h,.114h));
+                paper = lerp(paper, saturate(luma * _FaceTint.rgb * 1.24h), _FaceTint.a * .78h);
                 half edge = min(min(uv.x,1-uv.x),min(uv.y,1-uv.y));
                 half ribbon = 1 - smoothstep(.031h,.042h,edge);
                 paper = lerp(paper, _Accent.rgb, ribbon);
+                if (_Timing.w > .5 && _Badge.w < .5)
+                {
+                    half active = step(1.5, _Timing.x);
+                    half withinX = step(.06, uv.x) * step(uv.x, .94);
+                    half track = withinX * step(.025, uv.y) * step(uv.y, .087);
+                    half fill = step(uv.x, .06 + .88 * _Timing.y);
+                    half3 gold = half3(.99,.88,.50);
+                    half3 status = _Timing.x > .5 ? half3(.25,.34,.23) : half3(.24,.20,.14);
+                    status = lerp(status, lerp(half3(.13,.095,.055),gold,fill),active);
+                    paper = lerp(paper,status,track * lerp(.55,1,active));
+                    paper = lerp(paper,gold,active * withinX * step(.945, uv.y) * step(uv.y,.98));
+                }
                 if (_Badge.w > .5)
                 {
                     half frame = 1 - smoothstep(.028,.052,edge);

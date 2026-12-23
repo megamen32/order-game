@@ -10,13 +10,19 @@ namespace SpellDuel
         private static readonly Color InkBlue = new(.28f,.48f,.57f), InkGold = new(.62f,.35f,.13f);
         private readonly List<List<GameObject>> tableCardViews = new();
         private Mesh cardQuad;
+        private bool showWorldCards;
         private UnityEngine.Material tableCardMaterial;
         private MaterialPropertyBlock tableProperties;
         private RoundTrace drawnCardsTrace;
         private int drawnCardsLane = -1, drawnCardsSelected = -2, drawnLaneCount = -1;
+        private int drawnTimingFrame = -2, drawnTimingFlash = -1;
+        private readonly Dictionary<(int Row,int Card),Vector4> worldTimingCache=new();
         private GameObject worldInsertion, worldNewCard;
         private readonly GameObject[] newRowGuides = new GameObject[4];
         private readonly List<GameObject> cardRails = new();
+
+        internal static Vector4 CardAtlas(int face) =>
+            new(1f / 7f, 1f/3f, (face % 7) / 7f, (2f-face/7)/3f);
 
         private void PrepareTableCards()
         {
@@ -120,48 +126,17 @@ namespace SpellDuel
 
         private Vector2 TestTableDrop(int target, float x) => TableToHud(new Vector3(x, TableCardY, TableBand(target).Center));
 
-        private bool FindInsertion(Vector2 point, out int target, out int index)
-        {
-            if (TryFlatInsertion(point, out target, out index)) return true;
-            if (OverFlatPanel(point)) return false;
-            if (TryTablePoint(HudToScreen(point), out Vector3 position))
-            {
-                target = TableRowOf(position);
-                if (target >= 0)
-                {
-                    index = TableInsertion(target, cards[target].Count, position.x);
-                    return true;
-                }
-            }
-            target = index = -1;
-            return false;
-        }
+        // World spell cards are display-only: all editing belongs to the readable 2D strips.
+        private bool FindInsertion(Vector2 point, out int target, out int index) =>
+            TryFlatInsertion(point, out target, out index);
 
-        private bool FindTableCard(Vector2 point, out int target, out int index)
-        {
-            if (TryFlatCard(point, out target, out index)) return true;
-            if (OverFlatPanel(point)) return false;
-            target = index = -1;
-            if (!TryTablePoint(HudToScreen(point), out var world)) return false;
-            target = TableRowOf(world);
-            if (target < 0) return false;
-            int count = cards[target].Count;
-            float scale = TableCardScale(target, count);
-            for (int i = 0; i < count; i++)
-            {
-                var center = CardOnTable(target, count, i);
-                if (Mathf.Abs(world.x - center.x) <= WorldCardWidth * scale * .5f &&
-                    Mathf.Abs(world.z - center.z) <= WorldCardDepth * scale * .5f)
-                {
-                    index = i;
-                    return true;
-                }
-            }
-            return false;
-        }
+        private bool FindTableCard(Vector2 point, out int target, out int index) =>
+            TryFlatCard(point, out target, out index);
 
         private void RenderTableCards(Vector2 pointer)
         {
+            if(!showWorldCards)return;
+            if(cardQuad==null)PrepareTableCards();
             if (!ReferenceEquals(drawnCardsTrace, shadow) || drawnCardsLane != lane ||
                 drawnCardsSelected != selected || drawnLaneCount != cards.Count)
             {
@@ -170,31 +145,37 @@ namespace SpellDuel
                 drawnCardsLane = lane;
                 drawnCardsSelected = selected;
                 drawnLaneCount = cards.Count;
+                drawnTimingFrame = -2;
             }
-            bool showMarker = false;
-            bool moving = DraggingCard && dragMoved;
-            NewRowTarget pending = default;
-            bool newRow = moving && FindNewRow(pointer, out pending);
-            DrawNewWorldRows(moving, newRow && !pending.Flat, pending);
-            if (moving && !newRow && !OverFlatPanel(pointer) && FindInsertion(pointer, out int destination, out int at))
+            if (drawnTimingFrame != renderedFrame || drawnTimingFlash != CardActionFlashTicks)
             {
-                int count = cards[destination].Count;
-                float x = 0;
-                if (count > 0)
-                {
-                    float scale = TableCardScale(destination, count);
-                    var nearest = CardOnTable(destination, count, Mathf.Min(count - 1, at));
-                    x = nearest.x + (at == count ? 1 : -1) * (WorldCardWidth + WorldCardGap) * scale * .5f;
-                }
-                worldInsertion.transform.position = new Vector3(x, TableCardY + .007f, TableBand(destination).Center);
-                worldInsertion.transform.localScale = new Vector3(.028f,.018f,TableBand(destination).Depth * .86f);
-                showMarker = true;
+                DrawWorldCardTiming();
+                drawnTimingFrame = renderedFrame;
+                drawnTimingFlash = CardActionFlashTicks;
             }
-            if (worldInsertion.activeSelf != showMarker) worldInsertion.SetActive(showMarker);
+            if (worldInsertion.activeSelf) worldInsertion.SetActive(false);
+            DrawNewWorldRows(false, false, default);
+        }
+
+        private void SetWorldCardsEnabled(bool enabled)
+        {
+            showWorldCards=enabled;
+            if(enabled)
+            {
+                // Initialization and layout allocation happen only on the next enabled repaint.
+                drawnCardsTrace=null;
+                return;
+            }
+            foreach(var list in tableCardViews)foreach(var card in list)card.SetActive(false);
+            foreach(var rail in cardRails)rail.SetActive(false);
+            foreach(var guide in newRowGuides)if(guide!=null)guide.SetActive(false);
+            if(worldInsertion!=null)worldInsertion.SetActive(false);
+            if(worldNewCard!=null)worldNewCard.SetActive(false);
         }
 
         private void DrawChangedTableCards()
         {
+            worldTimingCache.Clear();
             while (tableCardViews.Count < cards.Count)
             {
                 int id = tableCardViews.Count;
@@ -203,9 +184,17 @@ namespace SpellDuel
                     new Unity.Mathematics.float3(1), laneSides[id] == 0 ? InkBlue : InkGold, .12f);
                 cardRails.Add(rail);
             }
+            for (int target = cards.Count; target < tableCardViews.Count; target++)
+            {
+                cardRails[target].SetActive(false);
+                foreach (var unused in tableCardViews[target]) unused.SetActive(false);
+            }
             for (int target = 0; target < cards.Count; target++)
             {
                 int side = laneSides[target];
+                cardRails[target].SetActive(true);
+                cardRails[target].GetComponent<MeshRenderer>().sharedMaterial.SetColor("_BaseColor",
+                    side == 0 ? InkBlue : InkGold);
                 var list = tableCardViews[target];
                 var band = TableBand(target);
                 int count = cards[target].Count;
@@ -240,20 +229,15 @@ namespace SpellDuel
                     card.transform.SetPositionAndRotation(pose, Quaternion.identity);
                     card.transform.localScale = new Vector3(WorldCardWidth * scale, 1, WorldCardDepth * scale);
                     Card value = cards[target][i];
-                    int face = Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
-                    tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
+                    int face = value.Kind==CardKind.Function?18:Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
+                    tableProperties.SetVector("_Atlas", CardAtlas(face));
                     tableProperties.SetColor("_Accent", chosen ? Brass : side == 0 ? InkBlue : InkGold);
+                    tableProperties.SetColor("_FaceTint", TeamPaper(side));
                     tableProperties.SetVector("_Badge", Vector4.zero);
+                    tableProperties.SetVector("_Timing", Vector4.zero);
                     card.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
                     var modifier = card.transform.GetChild(0).gameObject;
-                    float badge = value.Black switch
-                    {
-                        Modifier.AxisX => 1,
-                        Modifier.AxisY => 2,
-                        Modifier.AxisZ => 3,
-                        Modifier.AimAtVial => 4,
-                        _ => 0
-                    };
+                    float badge = DisplayModifierBadge(value);
                     modifier.SetActive(badge > 0);
                     if (badge > 0)
                     {
@@ -261,6 +245,34 @@ namespace SpellDuel
                         tableProperties.SetColor("_Accent", Brass);
                         modifier.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
                     }
+                }
+            }
+        }
+
+        private void DrawWorldCardTiming()
+        {
+            for (int target = 0; target < cards.Count; target++)
+            {
+                int tick = 0;
+                for (int i = 0; i < cards[target].Count; i++)
+                {
+                    var value = cards[target][i];
+                    var timing = SpellModel.TimingAt(value, tick, Mathf.Max(0, renderedFrame),
+                        ArenaSimulation.TickRate, CardActionFlashTicks);
+                    // Phase transitions remain exact, only sub-pixel world-card bar
+                    // progress is rounded. Unchanged materials never cross the engine boundary.
+                    float progress=timing.Phase==SpellModel.CardPhase.Waiting?Mathf.Round(timing.Progress*60)/60:timing.Progress;
+                    var state=new Vector4((int)timing.Phase,progress,0,1);
+                    var key=(target,i);
+                    if(!worldTimingCache.TryGetValue(key,out var previous)||previous!=state)
+                    {
+                        worldTimingCache[key]=state;
+                        var renderer=tableCardViews[target][i].GetComponent<MeshRenderer>();
+                        renderer.GetPropertyBlock(tableProperties);
+                        tableProperties.SetVector("_Timing",state);
+                        renderer.SetPropertyBlock(tableProperties);
+                    }
+                    tick += SpellModel.PauseTicks(value, ArenaSimulation.TickRate);
                 }
             }
         }
@@ -280,13 +292,63 @@ namespace SpellDuel
             }
             if (worldNewCard.activeSelf != preview) worldNewCard.SetActive(preview);
             if (!preview) return;
-            int face = Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
-            tableProperties.SetVector("_Atlas", new Vector4(.2f,.5f,face % 5 * .2f,face < 5 ? .5f : 0));
+            int face = CarriedCard().Kind==CardKind.Function?18:Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
+            tableProperties.SetVector("_Atlas", CardAtlas(face));
             tableProperties.SetColor("_Accent", row.Side == 0 ? InkBlue : InkGold);
+            tableProperties.SetColor("_FaceTint", TeamPaper(row.Side));
             tableProperties.SetVector("_Badge", Vector4.zero);
             worldNewCard.GetComponent<MeshRenderer>().SetPropertyBlock(tableProperties);
             worldNewCard.transform.position = new Vector3(0, TableCardY + .014f, WorldNewRowZ(row.Side, row.Before));
             worldNewCard.transform.localScale = new Vector3(.38f,1,.50f);
+        }
+
+        internal bool VerifyWorldCardsToggle()
+        {
+            if(showWorldCards||cardQuad!=null||tableCardViews.Count!=0)return false;
+            RenderTableCards(Vector2.zero);
+            if(cardQuad!=null||tableCardViews.Count!=0)return false;
+            SetWorldCardsEnabled(true);
+            RenderTableCards(Vector2.zero);
+            bool valid=cardQuad!=null&&tableCardViews.Count==cards.Count;
+            SetWorldCardsEnabled(false);
+            RenderTableCards(Vector2.zero);
+            foreach(var list in tableCardViews)foreach(var card in list)valid&=!card.activeSelf;
+            foreach(var rail in cardRails)valid&=!rail.activeSelf;
+            foreach(var guide in newRowGuides)valid&=guide==null||!guide.activeSelf;
+            valid&=worldInsertion==null||!worldInsertion.activeSelf;
+            valid&=worldNewCard==null||!worldNewCard.activeSelf;
+            return valid;
+        }
+
+        internal bool VerifyTeamCardsForRender()
+        {
+            if (cardQuad == null) PrepareTableCards();
+            if (cards[0].Count == 0) cards[0].Add(new Card(CardKind.CreateCube));
+            DrawChangedTableCards();
+            var properties = new MaterialPropertyBlock();
+            for (int side = 0; side < 2; side++)
+            {
+                tableCardViews[side][0].GetComponent<MeshRenderer>().GetPropertyBlock(properties);
+                var color = properties.GetColor("_FaceTint");
+                if (color != TeamPaper(side)) return false;
+            }
+            tableCardViews[1][1].transform.GetChild(0).GetComponent<MeshRenderer>().GetPropertyBlock(properties);
+            return properties.GetVector("_Badge").w > .5f;
+        }
+
+        internal void PrepareDemoCardRender()
+        {
+            if (cardQuad == null) PrepareTableCards();
+            foreach (var row in cards) row.Clear();
+            foreach (var dem in SpellModel.DemoLanes())
+            {
+                int side = dem.Side < 0 ? 0 : 1;
+                int target = dem.Slot == 0 ? sideLanes[side][0] : AddLane(side);
+                cards[target].AddRange(dem.Whites);
+            }
+            SelectLane(sideLanes[1][1]);
+            DrawChangedTableCards();
+            DrawWorldCardTiming();
         }
 
         private bool VerifyCompactTableChain()

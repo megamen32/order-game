@@ -14,7 +14,10 @@ Shader "Order/URP Glass"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_fragment _ _ADDITIONAL_LIGHTS
+            #pragma multi_compile_fragment _ _CLUSTER_LIGHT_LOOP
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
             CBUFFER_END
@@ -32,7 +35,19 @@ Shader "Order/URP Glass"
             {
                 half rim = pow(1.0h - saturate(dot(normalize(i.normalWS),
                     GetWorldSpaceNormalizeViewDir(i.positionWS))), 2.2h);
-                return half4(lerp(_BaseColor.rgb, 1.0h, rim * 0.68h), saturate(_BaseColor.a + rim * 0.58h));
+                half3 tint = lerp(_BaseColor.rgb, 1.0h, rim * 0.68h);
+                #if defined(_ADDITIONAL_LIGHTS)
+                InputData inputData = (InputData)0;
+                inputData.positionWS = i.positionWS;
+                inputData.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
+                uint lightCount = GetAdditionalLightsCount();
+                LIGHT_LOOP_BEGIN(lightCount)
+                    Light candle = GetAdditionalLight(lightIndex, i.positionWS);
+                    half highlight = saturate(dot(normalize(i.normalWS), candle.direction));
+                    tint += candle.color * candle.distanceAttenuation * highlight * .12h;
+                LIGHT_LOOP_END
+                #endif
+                return half4(tint, saturate(_BaseColor.a + rim * 0.58h));
             }
             ENDHLSL
         }

@@ -7,3 +7,9 @@
 *.csproj
 *.sln
 .DS_Store
+*.slnx
+/Assets/*.gen.props
+/NuGet.config
+/global.json
+__pycache__/
+*.pyc

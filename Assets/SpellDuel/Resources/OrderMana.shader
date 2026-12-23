@@ -1,4 +1,4 @@
-Shader "Order/URP Mana Surface"
+Shader "Order/URP Mana Volume"
 {
     Properties
     {
@@ -11,7 +11,7 @@ Shader "Order/URP Mana Surface"
         Pass
         {
             Tags { "LightMode"="SRPDefaultUnlit" }
-            Cull Off
+            Cull Back
             ZWrite Off
             Blend SrcAlpha OneMinusSrcAlpha
             HLSLPROGRAM
@@ -22,21 +22,41 @@ Shader "Order/URP Mana Surface"
                 half4 _BaseColor;
                 float4 _Tilt;
             CBUFFER_END
-            struct Attributes { float4 positionOS : POSITION; };
-            struct Varyings { float4 positionCS : SV_POSITION; float2 planar : TEXCOORD0; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; };
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                half3 normalWS : TEXCOORD1;
+                float2 uv : TEXCOORD2;
+                float height : TEXCOORD3;
+            };
             Varyings Vert(Attributes v)
             {
                 Varyings o;
-                v.positionOS.y += dot(v.positionOS.xz, _Tilt.xy) * 20.0;
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
-                o.planar = v.positionOS.xz;
+                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.uv = v.uv;
+                o.height = v.positionOS.y;
                 return o;
             }
             half4 Frag(Varyings i) : SV_Target
             {
-                half edge = smoothstep(0.35h, 0.5h, length(i.planar));
-                half3 tint = lerp(_BaseColor.rgb, half3(.88h, .085h, .035h), saturate(_Tilt.z));
-                return half4(saturate(tint + edge * tint * .42h + edge * .12h), _BaseColor.a);
+                // Fully continuous speed gradient: team color, yellow, then red.
+                // Smooth interpolation makes very small movement nearly invisible.
+                half speed = saturate(_Tilt.z);
+                half3 yellow = half3(1.0h, .82h, .08h);
+                half3 tint = lerp(_BaseColor.rgb, yellow, smoothstep(0.0h, .5h, speed));
+                tint = lerp(tint, half3(.88h, .085h, .035h), smoothstep(.5h, 1.0h, speed));
+                half3 n = normalize(i.normalWS);
+                half rim = pow(1 - saturate(dot(n, GetWorldSpaceNormalizeViewDir(i.positionWS))), 2.0h);
+                half top = step(.5h, i.uv.x);
+                half edge = smoothstep(.72h, 1.0h, i.uv.y) * top;
+                half depth = saturate((i.height + .32h) / .34h);
+                half3 side = tint * (.55h + .32h * depth) + rim * tint * .20h;
+                half3 surface = saturate(tint + edge * tint * .31h + edge * .10h);
+                return half4(lerp(side, surface, top), lerp(.69h, _BaseColor.a, top));
             }
             ENDHLSL
         }

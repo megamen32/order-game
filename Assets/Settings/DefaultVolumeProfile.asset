@@ -11,7 +11,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 5485954d14dfb9a4c8ead8edb0ded5b1, type: 3}
   m_Name: LiftGammaGain
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   lift:
     m_OverrideState: 1
@@ -33,7 +33,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 70afe9e12c7a7ed47911bb608a23a8ff, type: 3}
   m_Name: SplitToning
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   shadows:
     m_OverrideState: 1
@@ -77,7 +77,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 60f3b30c03e6ba64d9a27dc9dba8f28d, type: 3}
   m_Name: OutlineVolumeComponent
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   Enabled:
     m_OverrideState: 1
@@ -93,7 +93,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: ccf1aba9553839d41ae37dd52e9ebcce, type: 3}
   m_Name: MotionBlur
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   mode:
     m_OverrideState: 1
@@ -118,7 +118,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 0fd9ee276a1023e439cf7a9c393195fa, type: 3}
   m_Name: TestAnimationCurveVolumeComponent
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   testParameter:
     m_OverrideState: 1
@@ -157,7 +157,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 66f335fb1ffd8684294ad653bf1c7564, type: 3}
   m_Name: ColorAdjustments
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   postExposure:
     m_OverrideState: 1
@@ -185,7 +185,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 29fa0085f50d5e54f8144f766051a691, type: 3}
   m_Name: FilmGrain
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   type:
     m_OverrideState: 1
@@ -210,7 +210,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 97c23e3b12dc18c42a140437e53d3951, type: 3}
   m_Name: Tonemapping
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   mode:
     m_OverrideState: 1
@@ -269,7 +269,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 5a00a63fdd6bd2a45ab1f2d869305ffd, type: 3}
   m_Name: OasisFogVolumeComponent
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   Density:
     m_OverrideState: 1
@@ -297,7 +297,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: fb60a22f311433c4c962b888d1393f88, type: 3}
   m_Name: PaniniProjection
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   distance:
     m_OverrideState: 1
@@ -316,7 +316,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 6bd486065ce11414fa40e631affc4900, type: 3}
   m_Name: ProbeVolumesOptions
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   normalBias:
     m_OverrideState: 1
@@ -362,7 +362,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 0b2db86121404754db890f4c8dfe81b2, type: 3}
   m_Name: Bloom
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   skipIterations:
     m_OverrideState: 1
@@ -412,7 +412,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 221518ef91623a7438a71fef23660601, type: 3}
   m_Name: WhiteBalance
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   temperature:
     m_OverrideState: 1
@@ -453,7 +453,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: d7fd9488000d3734a9e00ee676215985, type: 3}
   m_Name: DefaultVolumeProfile
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   components:
   - {fileID: -9167874883656233139}
   - {fileID: 1918650496244738858}
@@ -478,6 +478,7 @@ MonoBehaviour:
   - {fileID: 8762161012048796704}
   - {fileID: 3305366784596044513}
   - {fileID: 6583062597899285866}
+  - {fileID: 2695333793131325865}
 --- !u!114 &853819529557874667
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -489,7 +490,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 06437c1ff663d574d9447842ba0a72e4, type: 3}
   m_Name: ScreenSpaceLensFlare
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   intensity:
     m_OverrideState: 1
@@ -556,7 +557,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 558a8e2b6826cf840aae193990ba9f2e, type: 3}
   m_Name: ShadowsMidtonesHighlights
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   shadows:
     m_OverrideState: 1
@@ -590,7 +591,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 3eb4b772797da9440885e8bd939e9560, type: 3}
   m_Name: ColorCurves
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   master:
     m_OverrideState: 1
@@ -779,7 +780,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: e021b4c809a781e468c2988c016ebbea, type: 3}
   m_Name: ColorLookup
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   texture:
     m_OverrideState: 1
@@ -788,6 +789,46 @@ MonoBehaviour:
   contribution:
     m_OverrideState: 1
     m_Value: 0
+--- !u!114 &2695333793131325865
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6a8f8364e4564d979b2a63400c85adea, type: 3}
+  m_Name: ShadowsVolumeOverride
+  m_EditorClassIdentifier: Unity.RenderPipelines.Universal.Runtime::UnityEngine.Rendering.Universal.ShadowsVolumeOverride
+  active: 1
+  maxShadowDistance:
+    m_OverrideState: 1
+    m_Value: 50
+  cascadeCount:
+    m_OverrideState: 1
+    m_Value: 1
+  cascadeSplit0:
+    m_OverrideState: 1
+    m_Value: 0.067
+  cascadeSplit1:
+    m_OverrideState: 1
+    m_Value: 0.2
+  cascadeSplit2:
+    m_OverrideState: 1
+    m_Value: 0.467
+  cascadeBorder0:
+    m_OverrideState: 1
+    m_Value: 0.06905067
+  cascadeBorder1:
+    m_OverrideState: 1
+    m_Value: 0.05086228
+  cascadeBorder2:
+    m_OverrideState: 1
+    m_Value: 0
+  lastCascadeBorder:
+    m_OverrideState: 1
+    m_Value: 0.2
 --- !u!114 &3305366784596044513
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -807,6 +848,9 @@ MonoBehaviour:
   intensity:
     m_OverrideState: 1
     m_Value: 1
+  transparencyMode:
+    m_OverrideState: 1
+    m_Value: 0
   lightTransportMultiBounce:
     m_OverrideState: 1
     m_Value: 1
@@ -827,6 +871,12 @@ MonoBehaviour:
   lightTransportWarmupSampleMultiplier:
     m_OverrideState: 1
     m_Value: 2
+  lightTransportPunctualLightCandidateCount:
+    m_OverrideState: 1
+    m_Value: 4
+  lightTransportRayTracingNormalBias:
+    m_OverrideState: 1
+    m_Value: 0
   patchFilteringTemporalSmoothing:
     m_OverrideState: 1
     m_Value: 0.8
@@ -863,6 +913,25 @@ MonoBehaviour:
   volumePatchWarpingEnabled:
     m_OverrideState: 1
     m_Value: 1
+  entityCullingSphereMode:
+    m_OverrideState: 1
+    m_Value: 0
+  entityCullingDistanceMargin:
+    m_OverrideState: 1
+    m_Value: 100
+  entityCullingDistance:
+    m_OverrideState: 1
+    m_Value: 150
+  entityCullingSmallObjectUnit:
+    m_OverrideState: 1
+    m_Value: 0
+  entityCullingMinScreenSize:
+    m_OverrideState: 1
+    m_Value: 16
+  entityCullingMinSolidAngle:
+    m_OverrideState: 1
+    m_Value: 1
+  m_SerializedVersion: 1
 --- !u!114 &3959858460715838825
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -874,7 +943,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c01700fd266d6914ababb731e09af2eb, type: 3}
   m_Name: DepthOfField
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   mode:
     m_OverrideState: 1
@@ -920,7 +989,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 74955a4b0b4243bc87231e8b59ed9140, type: 3}
   m_Name: TestVolume
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   param:
     m_OverrideState: 1
@@ -936,7 +1005,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 81180773991d8724ab7f2d216912b564, type: 3}
   m_Name: ChromaticAberration
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   intensity:
     m_OverrideState: 1
@@ -1002,6 +1071,9 @@ MonoBehaviour:
   m_SpatialFilter:
     m_OverrideState: 1
     m_Value: 0
+  m_DepthSampling:
+    m_OverrideState: 1
+    m_Value: 0
   m_TemporalFilter:
     m_OverrideState: 1
     m_Value: 0
@@ -1035,7 +1107,8 @@ MonoBehaviour:
     m_Value: 0
   fixedExposure:
     m_OverrideState: 1
-    m_Value: 0
+    m_Value: -1.6514962
+  m_Version: 1
 --- !u!114 &6940869943325143175
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -1060,7 +1133,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 899c54efeace73346a0a16faa3afe726, type: 3}
   m_Name: Vignette
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   color:
     m_OverrideState: 1
@@ -1088,7 +1161,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c5e1dc532bcb41949b58bc4f2abfbb7e, type: 3}
   m_Name: LensDistortion
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   intensity:
     m_OverrideState: 1
@@ -1201,7 +1274,7 @@ MonoBehaviour:
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: cdfbdbb87d3286943a057f7791b43141, type: 3}
   m_Name: ChannelMixer
-  m_EditorClassIdentifier:
+  m_EditorClassIdentifier: 
   active: 1
   redOutRedIn:
     m_OverrideState: 1
