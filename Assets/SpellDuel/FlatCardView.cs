@@ -15,10 +15,13 @@ namespace SpellDuel
 
         // Two independent transparent strips share the bottom of the view, above replay controls.
         // Each side's row size depends only on its own number of rows.
-        internal static Rect FlatSidePanel(float width, float height, int side, int rowCount,int longestRow=int.MaxValue)
+        internal static Rect FlatSidePanel(float width, float height, int side, int rowCount,int longestRow=int.MaxValue) =>
+            FlatSidePanelForLayout(width,height,side,rowCount,longestRow,HudHorizontalMargin(width),Application.isMobilePlatform);
+
+        internal static Rect FlatSidePanelForLayout(float width,float height,int side,int rowCount,int longestRow,float margin,bool mobile)
         {
-            float margin = (width - Mathf.Min(1150, width - 52)) * .5f;
-            float panelWidth = Mathf.Min(468f, (width - 2f * margin - 144f) * .5f);
+            float available = (width - 2f * margin - 144f) * .5f;
+            float panelWidth = mobile ? available : Mathf.Min(468f,available);
             float stride = Mathf.Min(75f, Mathf.Min(198f, height * .28f) / Mathf.Max(1, rowCount));
             float panelHeight = 2 * NewRowBand + rowCount * stride;
             float readable=Mathf.Clamp01((stride-4)/72f);

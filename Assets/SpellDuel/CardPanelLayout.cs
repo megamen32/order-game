@@ -201,7 +201,7 @@ namespace SpellDuel
         internal bool VerifyRowsOnlyLayout()
         {
             float scale=Mathf.Max(.001f,HudScale),width=Screen.width/scale,height=Screen.height/scale;
-            float wide=Mathf.Min(1150,width-52),left=(width-wide)*.5f;
+            float left=HudHorizontalMargin(width),wide=width-2*left;
             var priorScale=(float[])cardPanelScale.Clone();var priorShift=(Vector2[])cardPanelShift.Clone();
             for(int side=0;side<2;side++){cardPanelScale[side]=1;cardPanelShift[side]=Vector2.zero;}
             Rect first=FlatRowRect(width,sideLanes[0][0]),second=FlatRowRect(width,sideLanes[1][0]);

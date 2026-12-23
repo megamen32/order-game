@@ -174,6 +174,22 @@ namespace SpellDuel
             (new Rect(0, 0, width, height * (1f - camera.yMax)),
              new Rect(0, height * (1f - camera.y), width, height * camera.y));
 
+        // The desktop cap is useful on a monitor, but iPhone landscape has a
+        // much wider aspect ratio. Use the available safe width on mobile.
+        internal static float HudHorizontalMargin(float width,bool mobile,float safeInset)
+        {
+            if(!mobile)return (width-Mathf.Min(1150f,width-52f))*.5f;
+            return Mathf.Clamp(Mathf.Max(12f,safeInset+12f),0f,width*.25f);
+        }
+
+        private static float HudHorizontalMargin(float width)
+        {
+            if(!Application.isMobilePlatform)return HudHorizontalMargin(width,false,0f);
+            Rect area=Screen.safeArea;
+            float safeInset=Mathf.Max(area.xMin, Screen.width-area.xMax)/Mathf.Max(.001f,HudScale);
+            return HudHorizontalMargin(width,true,safeInset);
+        }
+
         private void DrawHud(float width, float height)
         {
             hudTooltip = null;
@@ -189,7 +205,7 @@ namespace SpellDuel
                 CancelCardDrag();
                 e.Use();
             }
-            float left = (width - Mathf.Min(1150, width - 52)) * .5f;
+            float left = HudHorizontalMargin(width);
             float wide = width - 2 * left;
             float top = height - 157;
             var sideColor = (hotseatMode ? localTurn.Side : laneSides[lane]) == 0 ? Blue : Gold;
@@ -571,7 +587,7 @@ namespace SpellDuel
         {
             if (!editing || DraggingCard || gizmoDragging || e.type != EventType.MouseDown || e.button != 0) return;
             if (TryGizmoHit(HudToScreen(e.mousePosition), out _, out _)) { e.Use(); return; }
-            float width=Screen.width/Mathf.Max(.001f,HudScale),left=(width-Mathf.Min(1150,width-52))*.5f;
+            float width=Screen.width/Mathf.Max(.001f,HudScale),left=HudHorizontalMargin(width);
             if(OverAimControls(e.mousePosition,left))return;
             if (FindTableCard(e.mousePosition, out int source, out int index))
             {

@@ -30,6 +30,26 @@ namespace SpellDuel
         }
 
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
+        public static void MobileHudWidthSmoke()
+        {
+            // iPhone screenshot: 1536x710 landscape. Use the same logical
+            // height as the live IMGUI scale, with conservative safe insets.
+            float scale=710f/730f,width=1536f/scale,height=730f;
+            float desktop=DuelPrototype.HudHorizontalMargin(width,false,0);
+            float safe=56f/scale,mobile=DuelPrototype.HudHorizontalMargin(width,true,safe);
+            Require(width-2*desktop==1150f,"Desktop retains its original width cap.");
+            Require(mobile>=safe && (width-2*mobile)/width>.89f,"Wide iPhone uses its safe landscape width.");
+            Require(DuelPrototype.HudHorizontalMargin(width,true,0)<mobile,"No-notch displays need only minimal margins.");
+            var blue=DuelPrototype.FlatSidePanelForLayout(width,height,0,2,12,mobile,true);
+            var amber=DuelPrototype.FlatSidePanelForLayout(width,height,1,2,12,mobile,true);
+            Require(blue.xMin>=safe && amber.xMax<=width-safe && blue.xMax+100f<amber.xMin,
+                "Both phone card panels remain inside safe area without overlapping.");
+            Require(blue.width>468f,"A longer mobile chain uses newly available width.");
+            var camera=DuelPrototype.CameraControlsRect(mobile,width-2*mobile);
+            Require(camera.xMax<=width-safe && camera.xMin>=safe,"Camera buttons stay inside safe area.");
+            Debug.Log("ORDER_MOBILE_HUD_WIDTH_OK");
+        }
+
         public static void WaterIceSmoke()
         {
             int root=new SpellContext(-1,0).ObjectId;
@@ -126,6 +146,7 @@ namespace SpellDuel
             VerifyGraphics();
             MaterialDamageSmoke();
             WaterIceSmoke();
+            MobileHudWidthSmoke();
             ReplayKeysSmoke();
             ParameterInputSmoke();
             GizmoWoodNudgeSmoke();

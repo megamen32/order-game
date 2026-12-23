@@ -135,7 +135,7 @@ namespace SpellDuel
             if (scale <= 0) return false;
             var guiPoint = new Vector2(point.x, Screen.height - point.y) / scale;
             float width = Screen.width / scale, height = Screen.height / scale;
-            float left = (width - Mathf.Min(1150, width - 52)) * .5f;
+            float left = HudHorizontalMargin(width);
             float wide = width - 2 * left;
             if((cardLayoutGesture!=0||inspectorDragging)||OverCardUI(guiPoint,width,left,wide,height)||
                 OverHistoryControls(guiPoint,left)||CameraControlsRect(left,wide).Contains(guiPoint)||FlatToggleRect(left,wide).Contains(guiPoint)||

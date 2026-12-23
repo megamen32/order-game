@@ -19,7 +19,7 @@ namespace SpellDuel
                 replayScrubbing||pauseTimelineDragging||loopDragBound!=0||mouseOrbit||cardLayoutGesture!=0||inspectorDragging||
                 scalarDragging||parameterTextFocused||Input.GetMouseButton(0)||HudScale<=0)return false;
             float width=Screen.width/HudScale,height=Screen.height/HudScale;
-            float wide=Mathf.Min(1150,width-52),left=(width-wide)*.5f;
+            float left=HudHorizontalMargin(width),wide=width-2*left;
             Vector2 pointer=Input.mousePosition;
             Vector2 gui=new(pointer.x/HudScale,(Screen.height-pointer.y)/HudScale);
             Rect track=new(left+185,height-197,wide-320,28);
