@@ -484,6 +484,13 @@ namespace SpellDuel
             BuildMacPreview();
         }
 
+        public static void ElementsAndBuildMacPreview()
+        {
+            ArenaEditor.MaterialDamageSmoke();
+            ArenaEditor.WaterIceSmoke();
+            BuildMacPreview();
+        }
+
         public static void BuildMacPreview()
         {
             var output = Environment.GetEnvironmentVariable("ORDER_HUD_BUILD");

@@ -454,8 +454,11 @@ namespace SpellDuel
                 }
                 model.transform.localScale = size;
                 model.transform.SetPositionAndRotation(Point(body.Position), rotation);
-                RenderMaterialCondition(model.GetComponent<MeshRenderer>(),body);
+                var bodySurface=model.GetComponent<MeshRenderer>();
+                bodySurface.enabled=!WaterPhysics.IsLiquid(body.Shape);
+                RenderMaterialCondition(bodySurface,body);
             }
+            RenderFluid(bodies);
             foreach (var pair in cubes)
                 if (pair.Value.activeSelf && !visibleBodies.Contains(pair.Key)) pair.Value.SetActive(false);
             RenderManaVapor(trace,frame,0);
@@ -598,6 +601,7 @@ namespace SpellDuel
             foreach(var retired in retiredCalculations)retired.Dispose();
             retiredCalculations.Clear();
             match?.Dispose();
+            if(fluidMesh!=null)Release(fluidMesh);
             foreach (var m in materials) Release(m);
             foreach (var mesh in sections.Values) Release(mesh);
             foreach (var mesh in compressedBoxMeshes.Values) Release(mesh.Mesh);
@@ -633,6 +637,8 @@ namespace SpellDuel
             CardKind.Reflect => "Отражение",
             CardKind.Fire => "Огонь",
             CardKind.Chill => "Охладить",
+            CardKind.CreateWater => "Вода",
+            CardKind.CreateIce => "Лёд",
             _ => "?"
         };
 

@@ -229,7 +229,7 @@ namespace SpellDuel
                     card.transform.SetPositionAndRotation(pose, Quaternion.identity);
                     card.transform.localScale = new Vector3(WorldCardWidth * scale, 1, WorldCardDepth * scale);
                     Card value = cards[target][i];
-                    int face = value.Kind==CardKind.Function?18:value.Kind==CardKind.Fire?19:value.Kind==CardKind.Chill?20:Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
+                    int face = value.Kind==CardKind.Function?18:value.Kind==CardKind.Fire?19:value.Kind==CardKind.Chill?20:Card.IsCreation(value.Kind)&&value.Kind!=CardKind.CreateCube?1:Mathf.Max(0, System.Array.IndexOf(Shelf, value.Kind));
                     tableProperties.SetVector("_Atlas", CardAtlas(face));
                     tableProperties.SetColor("_Accent", chosen ? Brass : side == 0 ? InkBlue : InkGold);
                     tableProperties.SetColor("_FaceTint", TeamPaper(side));
@@ -292,7 +292,7 @@ namespace SpellDuel
             }
             if (worldNewCard.activeSelf != preview) worldNewCard.SetActive(preview);
             if (!preview) return;
-            int face = CarriedCard().Kind==CardKind.Function?18:CarriedCard().Kind==CardKind.Fire?19:CarriedCard().Kind==CardKind.Chill?20:Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
+            int face = CarriedCard().Kind==CardKind.Function?18:CarriedCard().Kind==CardKind.Fire?19:CarriedCard().Kind==CardKind.Chill?20:Card.IsCreation(CarriedCard().Kind)&&CarriedCard().Kind!=CardKind.CreateCube?1:Mathf.Max(0, System.Array.IndexOf(Shelf, CarriedCard().Kind));
             tableProperties.SetVector("_Atlas", CardAtlas(face));
             tableProperties.SetColor("_Accent", row.Side == 0 ? InkBlue : InkGold);
             tableProperties.SetColor("_FaceTint", TeamPaper(row.Side));

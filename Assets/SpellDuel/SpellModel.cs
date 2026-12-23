@@ -3,7 +3,7 @@ using Unity.Mathematics;
 
 namespace SpellDuel
 {
-    internal enum CardKind { CreateCube, Push, Shrink, Spin, CreateSphere, Grow, Compress, Heavier, Lighter, Split, Pause, Attract, Freeze, Link, RepulseArea, Anchor, Reflect, Repel, Function, Fire, Chill }
+    internal enum CardKind { CreateCube, Push, Shrink, Spin, CreateSphere, Grow, Compress, Heavier, Lighter, Split, Pause, Attract, Freeze, Link, RepulseArea, Anchor, Reflect, Repel, Function, Fire, Chill, CreateWater, CreateIce }
     internal enum Modifier { None, AimAtVial, AxisX, AxisY, AxisZ }
     internal readonly struct Card : System.IEquatable<Card>
     {
@@ -63,7 +63,7 @@ namespace SpellDuel
         public static bool IsPointForce(CardKind kind)=>kind is CardKind.Attract or CardKind.Repel;
         public static bool HasDuration(CardKind kind) => IsEffect(kind)&&kind!=CardKind.RepulseArea;
         public static int EffectTicks(Card card,int tickRate) => HasDuration(card.Kind)?math.max(1,(int)math.round(card.Duration*tickRate)):0;
-        public static bool IsCreation(CardKind kind) => kind is CardKind.CreateCube or CardKind.CreateSphere;
+        public static bool IsCreation(CardKind kind) => kind is CardKind.CreateCube or CardKind.CreateSphere or CardKind.CreateWater or CardKind.CreateIce;
         // Creator coordinates can extend past the table, but target offsets retain the
         // original smaller adjustment range. All points remain above the visible room floor.
         internal static float3 OffsetLimits(CardKind kind) =>
@@ -112,7 +112,7 @@ namespace SpellDuel
         public Lane(int side, int slot, IReadOnlyList<Card> whites) { Side = side; Slot = slot; Whites = whites; }
     }
 
-    internal enum BodyShape { Box, Sphere, SphereSegment, GlassShard, CorkFragment }
+    internal enum BodyShape { Box, Sphere, SphereSegment, GlassShard, CorkFragment, WaterDroplet, IceDroplet }
 
     internal readonly struct BodyState
     {
@@ -385,6 +385,7 @@ namespace SpellDuel
         internal static quaternion CreatorRotation(Card card)=>math.all(card.SpawnEuler==float3.zero)?quaternion.identity:quaternion.EulerZXY(math.radians(card.SpawnEuler));
         private static float3 CreatorHalfExtents(Card card)
         {
+            if(card.Kind is CardKind.CreateWater or CardKind.CreateIce)return new float3(WaterPhysics.InitialHalfExtent);
             if(card.Kind!=CardKind.CreateCube)return new float3(BaseSize*.5f);
             var r=new float3x3(CreatorRotation(card));
             return (math.abs(r.c0)+math.abs(r.c1)+math.abs(r.c2))*(BaseSize*.5f);
@@ -416,6 +417,25 @@ namespace SpellDuel
                     float3.zero, CreatorRotation(card), shape: shape)
             };
 
+        private static SpellRule CreateFluid(BodyShape shape,Card card)=>(context,current)=>
+        {
+            if(current.Count!=0||context.MaxPieces<=0)return current;
+            int count=context.MaxPieces>=WaterPhysics.InitialCount?WaterPhysics.InitialCount:1;
+            var bodies=new BodyState[count];
+            var center=CreatorPoint(context,card,card.AimOffset);
+            var rotation=CreatorRotation(card);
+            float scale=WaterPhysics.ScaleForCount(count);
+            var condition=shape==BodyShape.IceDroplet?
+                new MaterialCondition(-1.75f,1f):MaterialCondition.Intact;
+            for(int i=0;i<count;i++)
+            {
+                int id=i==0?context.ObjectId:context.ObjectId|((i+1)*FragmentBit);
+                bodies[i]=new BodyState(id,center+math.rotate(rotation,WaterPhysics.Offset(i,count)),
+                    float3.zero,rotation,scale:scale,mass:math.rcp(count),shape:shape,condition:condition);
+            }
+            return bodies;
+        };
+
         private static BodyState Push(SpellContext context, BodyState cube)
         {
             if(context.Strength<=0f)return cube;
@@ -437,6 +457,22 @@ namespace SpellDuel
             }
             return cube.With(velocity: cube.Velocity + impulse * (context.Strength/reference) / cube.Mass);
         }
+
+        private static SpellRule PushGroup(Card card)=>(context,current)=>
+        {
+            float totalFluidMass=0f;
+            foreach(var body in current)if(WaterPhysics.IsDroplet(body.Shape))totalFluidMass+=body.Mass;
+            if(totalFluidMass<=0f)return Map((ctx,body)=>Push(ctx.WithPush(card),body))(context,current);
+            var result=new BodyState[current.Count];
+            for(int i=0;i<current.Count;i++)
+            {
+                var body=current[i];
+                result[i]=WaterPhysics.IsDroplet(body.Shape)?
+                    Push(context.WithPush(card),body.With(mass:totalFluidMass)).With(mass:body.Mass):
+                    Push(context.WithPush(card),body);
+            }
+            return result;
+        };
 
         // A body on the arena needs enough initial angular speed to turn visibly
         // before friction arrests it. The card still acts once, not as a motor.
@@ -467,7 +503,7 @@ namespace SpellDuel
             var half = body.Aspect * (BaseSize * body.Scale * .5f);
             var up = math.rotate(math.inverse(body.Rotation), new float3(0, 1, 0));
             if (body.Shape == BodyShape.Box) return math.dot(math.abs(up), half);
-            if (body.Shape == BodyShape.Sphere) return math.length(up * half);
+            if (body.Shape == BodyShape.Sphere || WaterPhysics.IsDroplet(body.Shape)) return math.length(up * half);
             float bottom = float.PositiveInfinity;
             var (vertices, _) = RoundGeometry.SphereSection(body.CutAxes, body.PositiveCuts, cap: false);
             foreach (var vertex in vertices) bottom = math.min(bottom, math.dot(up, vertex * half * 2f));
@@ -512,6 +548,9 @@ namespace SpellDuel
             {
                 int path = body.Id / FragmentBit;
                 if (path == 0) path = 1;
+                // Fluid particles already separate and regroup physically;
+                // do not reinterpret a liquid particle as a stone sphere segment.
+                if(WaterPhysics.IsDroplet(body.Shape)){result.Add(body);continue;}
                 bool sphere = body.Shape != BodyShape.Box;
                 // A cube's next piece is limited by physical dimensions and
                 // body budgets, not by a three-cut rule. Sphere geometry still
@@ -585,7 +624,9 @@ namespace SpellDuel
                 {
                     CardKind.CreateCube => Create(BodyShape.Box, card),
                     CardKind.CreateSphere => Create(BodyShape.Sphere, card),
-                    CardKind.Push => Map((context, body) => Push(context.WithPush(card), body)),
+                    CardKind.CreateWater => CreateFluid(BodyShape.WaterDroplet,card),
+                    CardKind.CreateIce => CreateFluid(BodyShape.IceDroplet,card),
+                    CardKind.Push => PushGroup(card),
                     CardKind.Shrink => Map((_, b) => Resize(b, b.With(scale: math.max(.25f, b.Scale * card.Strength)))),
                     CardKind.Grow => Map((_, b) => Resize(b, b.With(scale: math.min(2f, b.Scale * card.Strength)))),
                     CardKind.Heavier => Map((_, b) => b.With(mass: math.min(8f, b.Mass * card.Strength))),

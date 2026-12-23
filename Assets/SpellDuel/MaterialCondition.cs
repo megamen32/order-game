@@ -18,12 +18,13 @@ namespace SpellDuel
             new MaterialCondition(Heat, Integrity - math.max(0f, amount));
     }
 
-    internal enum ArenaMaterial { Wood, Stone, Glass, Water }
+    internal enum ArenaMaterial { Wood, Stone, Glass, Water, Ice }
 
     internal static class MaterialDamage
     {
         internal static ArenaMaterial Of(BodyState body) =>
             ArenaSimulation.IsVial(body.Id) || GlassShards.IsShard(body.Id) ? ArenaMaterial.Glass :
+            body.Shape==BodyShape.WaterDroplet?ArenaMaterial.Water:body.Shape==BodyShape.IceDroplet?ArenaMaterial.Ice:
             body.Shape == BodyShape.Box ? ArenaMaterial.Wood : ArenaMaterial.Stone;
         internal static float Ignition(ArenaMaterial material) =>
             material == ArenaMaterial.Wood ? 1f : float.PositiveInfinity;
@@ -46,6 +47,7 @@ namespace SpellDuel
                 ArenaMaterial.Glass => 12f,
                 ArenaMaterial.Wood => 80f,
                 ArenaMaterial.Stone => 160f,
+                ArenaMaterial.Ice => 35f,
                 _ => float.PositiveInfinity
             };
             return math.saturate(energy / (resistance * math.max(.125f, ownMass)));
@@ -81,7 +83,7 @@ namespace SpellDuel
             bool anySource=false;
             foreach(var body in prior)
                 anySource |= body.Effects.FireUntil>tick || body.Effects.ChillUntil>tick ||
-                    Burning(Of(body),body.Condition);
+                    Burning(Of(body),body.Condition)||body.Condition.Heat!=0f;
             for (int i = 0; i < frame.Length; i++)
             {
                 if (GlassShards.IsShard(frame[i].Id)) continue;
@@ -96,9 +98,17 @@ namespace SpellDuel
                     if (e.ChillUntil > tick) cooling += Field(e.ChillPower, 1.6f, distance);
                     if (j != i && Burning(Of(prior[j]), prior[j].Condition))
                         heating += Field(.8f, 1.35f, distance);
+                    // Water/ice exchange heat with nearby material, reducing
+                    // the target's heat while warming the liquid or ice.
+                    if(j!=i && (WaterPhysics.IsDroplet(prior[j].Shape)||WaterPhysics.IsDroplet(prior[i].Shape)))
+                    {
+                        float exchange=Field(.65f,.7f,distance)*(prior[j].Condition.Heat-prior[i].Condition.Heat);
+                        if(exchange>0)heating+=exchange;else cooling-=exchange;
+                    }
                 }
-                frame[i] = frame[i].With(condition: Advance(Of(frame[i]), prior[i].Condition,
-                    heating, cooling, impacts[i], dt));
+                var condition=Advance(Of(frame[i]), prior[i].Condition,heating,cooling,impacts[i],dt);
+                frame[i]=frame[i].With(condition:condition,
+                    shape:WaterPhysics.Phase(frame[i].Shape,condition.Heat));
             }
         }
 

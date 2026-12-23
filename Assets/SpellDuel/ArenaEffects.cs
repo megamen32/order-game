@@ -130,6 +130,7 @@ namespace SpellDuel
                 }
                 velocity[i]=v;
             }
+            WaterPhysics.BeforeStep(bodies,effects,velocity,motion,tick,dt);
             var linked=new HashSet<int>();
             for(int i=0;i<n;i++)
             {

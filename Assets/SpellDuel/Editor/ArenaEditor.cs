@@ -30,6 +30,61 @@ namespace SpellDuel
         }
 
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
+        public static void WaterIceSmoke()
+        {
+            int root=new SpellContext(-1,0).ObjectId;
+            var make=new Lane(-1,0,new[]{new Card(CardKind.CreateWater,aimOffset:new float3(0,1.2f,0))});
+            var water=SpellModel.Compose(Array.Empty<BodyState>(),new[]{make});
+            Require(water.Length==WaterPhysics.InitialCount&&water.All(b=>b.Shape==BodyShape.WaterDroplet&&SpellModel.RootId(b.Id)==root),
+                "One water card creates a bounded group of real physical droplets.");
+            Require(math.abs(water.Sum(b=>b.Mass)-1f)<.0001f&&math.abs(water.Sum(b=>b.Scale*b.Scale*b.Scale)-1f)<.0001f,
+                "Water creation preserves total mass and sphere volume.");
+            var a=new float3(0,0,0);var b=new float3(.6f,0,0);
+            var force=WaterPhysics.Cohesion(a,b,float3.zero,float3.zero,.2f,.2f,false,.15f,.15f);
+            var reverse=WaterPhysics.Cohesion(b,a,float3.zero,float3.zero,.2f,.2f,false,.15f,.15f);
+            Require(force.x>0&&math.length(force+reverse)<.0001f,"Fluid cohesion is symmetric and momentum-preserving.");
+            Require(WaterPhysics.Cohesion(a,new float3(9,0,0),float3.zero,float3.zero,.2f,.2f,false,.15f,.15f).Equals(float3.zero),
+                "Distant droplets are not pulled together from across the arena.");
+
+            var cooling=new Lane(-1,0,new[]{new Card(CardKind.Chill,strength:4f,duration:1f)});
+            var frozen=ArenaSimulation.Evaluate(water,new[]{cooling});
+            Require(frozen.Frames.Any(frame=>frame.Any(x=>x.Shape==BodyShape.IceDroplet)),
+                "Cooling must change the collider phase to ice in the recorded physics.");
+            var ice=SpellModel.Compose(Array.Empty<BodyState>(),new[]{new Lane(-1,0,new[]{new Card(CardKind.CreateIce,aimOffset:new float3(0,1.2f,0))})});
+            Require(ice.All(x=>x.Shape==BodyShape.IceDroplet),"Ice creation must start solid.");
+            var fire=new Lane(-1,0,new[]{new Card(CardKind.Fire,strength:4f,duration:2f)});
+            var thawed=ArenaSimulation.Evaluate(ice,new[]{fire});
+            var repeated=ArenaSimulation.Evaluate(ice,new[]{fire});
+            Require(thawed.Frames.Any(frame=>frame.Any(x=>x.Shape==BodyShape.WaterDroplet)),"Heating ice must melt it.");
+            Require(thawed.Frames.Count==repeated.Frames.Count&&thawed.Frames.Zip(repeated.Frames,(l,r)=>l.SequenceEqual(r)).All(x=>x),
+                "Phase transition and its collider rebuild must replay identically.");
+
+            var mesh=new UnityEngine.Mesh();var secondMesh=new UnityEngine.Mesh();
+            try
+            {
+                FluidSurface.Build(water,mesh);FluidSurface.Build(water,secondMesh);
+                Require(mesh.vertexCount>0&&mesh.triangles.Length>0&&mesh.vertices.SequenceEqual(secondMesh.vertices),
+                    "The visible metaball surface is a deterministic function of recorded droplets.");
+            }
+            finally{UnityEngine.Object.DestroyImmediate(mesh);UnityEngine.Object.DestroyImmediate(secondMesh);}
+
+            var center=water[0].Position;
+            for(int i=0;i<water.Length;i++)
+                water[i]=water[i].With(position:water[i].Position-center+new float3(-2,1.8f,0),
+                    velocity:new float3(5,0,0));
+            int obstacleId=new SpellContext(1,1).ObjectId;
+            var obstacle=new BodyState(obstacleId,new float3(-.25f,1.8f,0),float3.zero,quaternion.identity,
+                scale:.28f,mass:8f);
+            var flow=ArenaSimulation.Evaluate(water.Concat(new[]{obstacle}).ToArray(),Array.Empty<Lane>(),captureContacts:true);
+            Debug.Log($"ORDER_FLOW_DIAG frames={flow.Frames.Count} contacts={flow.Contacts.Count()} bounds={string.Join(";",flow.Frames.Where((_,i)=>i%20==0).Take(20).Select(frame=>{var drops=frame.Where(x=>WaterPhysics.IsLiquid(x.Shape)).ToArray();return drops.Length==0?"empty":$"{drops.Min(x=>x.Position.x):F2}/{drops.Max(x=>x.Position.x):F2}/{drops.Max(x=>x.Position.y):F2}";}))}");
+            Require(flow.Frames.Any(frame=>frame.Any(x=>WaterPhysics.IsLiquid(x.Shape)&&x.Position.x>.2f)),
+                "Water particles must move around a small obstacle, not stop as a single rigid sphere.");
+            Require(flow.Contacts.Any(hit=>(SpellModel.RootId(hit.BodyA)==root&&hit.BodyB==obstacleId)||
+                    (SpellModel.RootId(hit.BodyB)==root&&hit.BodyA==obstacleId)),
+                "Flow must retain actual physical obstacle contacts.");
+            Debug.Log("ORDER_WATER_ICE_SMOKE_OK");
+        }
+
         public static void MaterialDamageSmoke()
         {
             var wood=MaterialCondition.Intact;
@@ -70,6 +125,7 @@ namespace SpellDuel
         {
             VerifyGraphics();
             MaterialDamageSmoke();
+            WaterIceSmoke();
             ReplayKeysSmoke();
             ParameterInputSmoke();
             GizmoWoodNudgeSmoke();

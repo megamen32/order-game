@@ -431,6 +431,12 @@ namespace SpellDuel
 
         // A non-vial body that loses all integrity is removed from the next
         // physical world, never merely hidden by the view.
+        private static bool MaterialWorldChanged(BodyState[] prior,BodyState[] next)
+        {
+            if(prior.Length!=next.Length)return true;
+            for(int i=0;i<prior.Length;i++)if(prior[i].Shape!=next[i].Shape)return true;
+            return false;
+        }
         private static IEnumerable<(BodyState[] Frame, int Broken)> SimulateWithRebuild(
             BodyState[] bodies,int duration,RoundTrace trace,int startTick,bool allowRestStop=false,
             int alreadyBroken=0,bool scheduledPhysics=false,PhysicsFence fence=null,int substepCap=DefaultSubstepCap)
@@ -439,15 +445,15 @@ namespace SpellDuel
             while(elapsed<duration)
             {
                 bool rebuild=false;
-                int count=bodies.Length;
                 foreach(var step in SimulateSegment(bodies,duration-elapsed,trace,startTick+elapsed,
                     allowRestStop,alreadyBroken,scheduledPhysics,fence,substepCap))
                 {
                     if(step.Frame==null){yield return step;continue;}
+                    rebuild=MaterialWorldChanged(bodies,step.Frame);
                     bodies=step.Frame;elapsed++;
                     yield return step;
                     if(step.Broken!=alreadyBroken)yield break;
-                    if(bodies.Length!=count){rebuild=true;break;}
+                    if(rebuild)break;
                 }
                 if(!rebuild)yield break;
             }
@@ -535,7 +541,7 @@ namespace SpellDuel
                     NumSubsteps = 1, SynchronizeCollisionWorld = false
                 };
                 bool special=false;
-                foreach(var actor in bodies)special|=actor.Effects.HasAny;
+                foreach(var actor in bodies)special|=actor.Effects.HasAny||WaterPhysics.IsDroplet(actor.Shape);
                 var effects=special?new BodyEffects[n]:null;
                 var baseline=special?new MotionVelocity[n]:null;
                 if(special)
@@ -702,7 +708,7 @@ namespace SpellDuel
                             }
                             trace.RecordSubsteps(result.Used,result.Required,result.Saturated,result.MaxPredicted);
                             next=ApplyMaterialFrame(batchPrior,next,tick+batch);
-                            if(next.Length!=n){yield return (next,broken);yield break;}
+                            if(MaterialWorldChanged(batchPrior,next)){yield return (next,broken);yield break;}
                             if(allowRestStop)
                             {
                                 bool settled=true;int ground=SupportRoot(supports,n);
@@ -785,7 +791,7 @@ namespace SpellDuel
                     }
                     trace.RecordSubsteps(substeps,maxRequired,saturated,maxPredicted);
                     next=ApplyMaterialFrame(tickPrior,next,tick);
-                    if(next.Length!=n){yield return (next,broken);yield break;}
+                    if(MaterialWorldChanged(tickPrior,next)){yield return (next,broken);yield break;}
                     if (allowRestStop)
                     {
                         bool settled = true;
@@ -919,10 +925,10 @@ namespace SpellDuel
             if(GlassShards.IsShard(body.Id))return GlassShards.Collider(body.Id);
             if (body.Shape == BodyShape.Box) return Shape(body.Aspect * CubeSize, .84f);
             var material = Material.Default;
-            material.Friction = .84f;
+            material.Friction = body.Shape==BodyShape.WaterDroplet?.04f:body.Shape==BodyShape.IceDroplet?.3f:.84f;
             material.Restitution = .02f;
             material.CollisionResponse = CollisionResponsePolicy.CollideRaiseCollisionEvents;
-            if (body.Shape == BodyShape.Sphere && body.Aspect.x == body.Aspect.y && body.Aspect.y == body.Aspect.z)
+            if ((body.Shape == BodyShape.Sphere||WaterPhysics.IsDroplet(body.Shape)) && body.Aspect.x == body.Aspect.y && body.Aspect.y == body.Aspect.z)
             {
                 return SphereCollider.Create(new SphereGeometry
                     { Center = float3.zero, Radius = CubeSize * body.Aspect.x * .5f }, CollisionFilter.Default, material);
