@@ -13,7 +13,28 @@ namespace SpellDuel
         {
             public int protocol=1;
             public string engineVersion=SandboxPresets.EngineVersion, physicsVersion=SandboxPresets.PhysicsVersion;
+            public bool isPublic;
+            public string roomName="";
         }
+        [Serializable] internal sealed class DirectoryRoom
+        {
+            public string code,name;
+            public int players,capacity;
+        }
+        [Serializable] private sealed class DirectoryReply { public DirectoryRoom[] rooms; }
+        private bool roomPublic, directoryRequested;
+        private string roomName="";
+        private DirectoryRoom[] directoryRooms=Array.Empty<DirectoryRoom>();
+        private Vector2 directoryScroll;
+
+        internal static DirectoryRoom[] ParseRoomDirectory(string json)
+        {
+            var response=JsonUtility.FromJson<DirectoryReply>(json);
+            return (response?.rooms ?? Array.Empty<DirectoryRoom>()).Where(r=>
+                r!=null&&OnlineCodeValid(r.code)&&r.players==1&&r.capacity==2&&
+                !string.IsNullOrWhiteSpace(r.name)&&r.name.Length<=40).Take(128).ToArray();
+        }
+
         [Serializable] private sealed class OnlineTurn
         {
             public int revision;
@@ -71,17 +92,53 @@ namespace SpellDuel
         private void DrawOnlineSetup(Rect panel)
         {
             onlineEndpointInput??=PlayerPrefs.GetString("Order.Online.Endpoint","https://order.bezrabotnyi.com");
-            Label(new Rect(panel.x+10,panel.y+15,panel.width-20,40),"СЕТЕВАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
-            Label(new Rect(panel.x+14,panel.y+62,panel.width-28,20),"Сервер комнат",12,Muted,TextAnchor.MiddleLeft);
+            if(!directoryRequested&&!onlineBusy)RefreshRoomDirectory();
+            Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),"СЕТЕВАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
+            Label(new Rect(panel.x+14,panel.y+50,panel.width-28,16),"Сервер комнат",12,Muted);
             GUI.SetNextControlName("onlineEndpoint");
-            onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+84,panel.width-28,34),onlineEndpointInput,200);
-            if(MenuButton(panel,0,"Создать комнату",130)&&!onlineBusy)ConnectOnline(false);
-            Label(new Rect(panel.x+14,panel.y+187,panel.width-28,22),"Код комнаты друга",12,Muted,TextAnchor.MiddleLeft);
+            onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+70,panel.width-28,30),onlineEndpointInput,200);
+            roomPublic=GUI.Toggle(new Rect(panel.x+14,panel.y+110,panel.width-28,25),roomPublic,"Публичная комната");
+            if(roomPublic)
+            {
+                GUI.SetNextControlName("roomName");
+                roomName=GUI.TextField(new Rect(panel.x+14,panel.y+139,panel.width-28,30),roomName,40);
+                if(string.IsNullOrEmpty(roomName))Label(new Rect(panel.x+20,panel.y+141,panel.width-40,25),"Название (необязательно)",11,Muted);
+            }
+            if(MenuButton(panel,0,"Создать комнату",174,40,32)&&!onlineBusy)ConnectOnline(false);
+            Label(new Rect(panel.x+14,panel.y+215,panel.width-28,20),"Код комнаты друга",12,Muted);
             GUI.SetNextControlName("onlineCode");
-            onlineCodeInput=GUI.TextField(new Rect(panel.x+14,panel.y+207,panel.width-28,34),onlineCodeInput,10).ToUpperInvariant();
-            if(MenuButton(panel,0,"Подключиться",251)&&!onlineBusy)ConnectOnline(true);
-            Label(new Rect(panel.x+14,panel.y+295,panel.width-28,35),onlineBusy?"Подключение…":onlineNotice,11,Parchment,TextAnchor.MiddleCenter);
-            if(MenuButton(panel,0,"Назад",338)){StopOnlineSession();SwitchMenuPage(MenuPage.Main);}
+            onlineCodeInput=GUI.TextField(new Rect(panel.x+14,panel.y+237,panel.width-28,30),onlineCodeInput,10).ToUpperInvariant();
+            if(MenuButton(panel,0,"Подключиться по коду",274,40,32)&&!onlineBusy)ConnectOnline(true);
+            Label(new Rect(panel.x+14,panel.y+316,panel.width-130,24),"ОТКРЫТЫЕ КОМНАТЫ",14,Parchment,TextAnchor.MiddleLeft,true);
+            if(Button(new Rect(panel.xMax-112,panel.y+315,98,25),"Обновить",Tile,Parchment,!onlineBusy))RefreshRoomDirectory();
+            var viewport=new Rect(panel.x+14,panel.y+345,panel.width-28,132);
+            Panel(viewport,Ink,Muted*.6f);
+            if(directoryRooms.Length==0) Label(viewport,onlineBusy?"Загрузка…":"Нет открытых комнат",12,Muted,TextAnchor.MiddleCenter);
+            else
+            {
+                var inner=new Rect(0,0,viewport.width-16,Mathf.Max(viewport.height,directoryRooms.Length*37));
+                directoryScroll=GUI.BeginScrollView(viewport,directoryScroll,inner);
+                for(int i=0;i<directoryRooms.Length;i++)
+                {
+                    var r=directoryRooms[i];float y=i*37;
+                    Label(new Rect(6,y,inner.width-116,32),r.name+"   1/2",12,Parchment);
+                    if(Button(new Rect(inner.width-100,y+3,94,29),"Войти",Tile,Parchment,!onlineBusy))
+                    {onlineCodeInput=r.code;ConnectOnline(true);}
+                }
+                GUI.EndScrollView();
+            }
+            Label(new Rect(panel.x+14,panel.y+483,panel.width-28,24),onlineBusy?"Связь с сервером…":onlineNotice,11,Parchment,TextAnchor.MiddleCenter);
+            if(MenuButton(panel,0,"Назад",515,40,32)){StopOnlineSession();SwitchMenuPage(MenuPage.Main);}
+        }
+
+        private void RefreshRoomDirectory()
+        {
+            if(onlineBusy||onlineMode)return;
+            directoryRequested=true;
+            if(!TryOnlineBase(onlineEndpointInput,out var url)){onlineNotice="Нужен HTTPS-адрес сервера";return;}
+            onlineBaseUrl=url;
+            var query="/v1/rooms?protocol=1&engineVersion="+Uri.EscapeDataString(SandboxPresets.EngineVersion)+"&physicsVersion="+Uri.EscapeDataString(SandboxPresets.PhysicsVersion);
+            StartCoroutine(OnlineRequest("GET",query,null,false,text=>{directoryRooms=ParseRoomDirectory(text);directoryScroll=Vector2.zero;onlineNotice="";}));
         }
 
         private void ConnectOnline(bool join)
@@ -92,7 +149,7 @@ namespace SpellDuel
             if(join&&!OnlineCodeValid(code)){onlineNotice="Код состоит из 10 символов";return;}
             onlineBaseUrl=url;PlayerPrefs.SetString("Order.Online.Endpoint",url);onlineNotice="";
             string path=join?"/v1/rooms/"+code+"/join":"/v1/rooms";
-            StartCoroutine(OnlineRequest("POST",path,JsonUtility.ToJson(new OnlineVersion()),false,
+            StartCoroutine(OnlineRequest("POST",path,JsonUtility.ToJson(new OnlineVersion{isPublic=!join&&roomPublic,roomName=!join?roomName:""}),false,
                 text=>{
                     var joined=JsonUtility.FromJson<OnlineJoin>(text);
                     if(joined==null||string.IsNullOrEmpty(joined.token)||joined.token.Length!=43||
@@ -235,6 +292,7 @@ namespace SpellDuel
             ++onlineGeneration;
             onlineMode=onlineBusy=onlineSubmitting=onlineLost=onlineResultSent=onlineFinalStarted=false;
             onlineState=null;onlineToken=null;onlineNotice="";
+            directoryRequested=false;directoryRooms=Array.Empty<DirectoryRoom>();directoryScroll=Vector2.zero;
         }
     }
 }

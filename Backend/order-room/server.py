@@ -9,6 +9,8 @@ import re
 import secrets
 import threading
 import time
+import unicodedata
+from urllib.parse import urlsplit, parse_qs
 
 PROTOCOL = 1
 TURN_SECONDS = 60
@@ -115,6 +117,8 @@ class Room:
     revision: int
     deadline: int
     touched: int
+    listed: bool = False
+    name: str = ""
 
 def public(room):
     active=0 if room.status!="planning" else (-1 if not room.turns[0] else 1)
@@ -165,8 +169,20 @@ class Rooms:
             if seat and compare_digest(h,seat):
                 return i
         raise RequestError(403,"not a room player")
+    def list_open(self,data):
+        versions=self._versions(data)
+        with self.lock:
+            now=self.clock();self._cleanup(now)
+            # This public directory intentionally carries no seat secret, turn, or result.
+            entries=(r for r in self.rooms.values() if r.listed and r.status=="waiting" and (r.engine,r.physics)==versions)
+            return [dict(code=r.code,name=r.name,players=1,capacity=2) for r in sorted(entries,key=lambda r:(-r.touched,r.code))]
     def create(self,data):
         engine,physics=self._versions(data)
+        listed=data.get("isPublic",False)
+        name=data.get("roomName","")
+        if type(listed) is not bool or not isinstance(name,str) or len(name)>40 or any(unicodedata.category(c).startswith("C") for c in name):
+            raise RequestError(422,"invalid room visibility or name")
+        name=name.strip() or "Дуэль"
         with self.lock:
             now=self.clock();self._cleanup(now)
             if len(self.rooms)>=MAX_ROOMS:
@@ -175,7 +191,7 @@ class Rooms:
             while code in self.rooms:
                 code=secrets.token_hex(5).upper()
             token=secrets.token_urlsafe(32)
-            room=Room(code,engine,physics,(digest(token),b""),("",""),("",""),"waiting",1,0,now)
+            room=Room(code,engine,physics,(digest(token),b""),("",""),("",""),"waiting",1,0,now,listed,name if listed else "")
             self.rooms[code]=room
             return dict(token=token,side=-1,state=public(room))
     def join(self,code,data):
@@ -281,7 +297,15 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if self.headers.get("Origin") not in (None,self.browser_origin):
                 raise RequestError(403,"origin not allowed")
-            parts=self.path.strip("/").split("/")
+            parsed=urlsplit(self.path)
+            parts=parsed.path.strip("/").split("/")
+            if method=="GET" and parts==["v1","rooms"]:
+                if len(parsed.query)>256:raise RequestError(422,"invalid room query")
+                values=parse_qs(parsed.query,strict_parsing=True,max_num_fields=3)
+                if set(values)!={"protocol","engineVersion","physicsVersion"} or any(len(v)!=1 for v in values.values()):raise RequestError(422,"invalid room query")
+                version={k:v[0] for k,v in values.items()}
+                version["protocol"]=int(version["protocol"])
+                return self.send_json(200,dict(rooms=self.server.rooms.list_open(version)))
             if method=="GET" and parts==["healthz"]:
                 return self.send_json(200,dict(ok=True,protocol=PROTOCOL))
             if method=="POST" and parts==["v1","rooms"]:
