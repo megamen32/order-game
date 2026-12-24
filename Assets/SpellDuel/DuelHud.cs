@@ -18,7 +18,10 @@ namespace SpellDuel
             CardKind.Attract,CardKind.Freeze,CardKind.Link,CardKind.RepulseArea,CardKind.Anchor,CardKind.Reflect,CardKind.Repel,CardKind.Fire,CardKind.Chill,CardKind.CreateWater,CardKind.CreateIce
         };
         private static readonly string[] ShelfIcon = { "□", "○", "→", "÷", "><", "+", "−", "↓", "↑", "↻", "Ⅱ", "↘", "✳", "∞", "◎", "⊥", "↶", "↗", "♨", "❄", "≈", "◇" };
-        private const int BasePaletteCount=11;
+        private const int BasePaletteCount=13;
+        // Presentation order only: preserve the canonical Shelf order for replay/dealing and drag IDs.
+        private static readonly int[] PaletteOrder = { 0,1,20,21,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19 };
+        internal static CardKind PaletteCard(int slot)=>Shelf[PaletteOrder[slot]];
         private int palettePage;
         private int moveLane = -1, moveIndex = -1;
         private bool DraggingCard => dragCard >= 0 || moveLane >= 0;
@@ -142,28 +145,24 @@ namespace SpellDuel
             return null;
 #endif
         }
-        private static Font browserSymbolsFont;
+        internal static string BrowserSafeGlyphText(string text)
+        {
+            // WebGL IMGUI sometimes advertises dynamic glyphs without rasterizing them.
+            // Use known visible ASCII equivalents instead of relying on OS font fallback.
+            return text.Replace("□","[]").Replace("○","O").Replace("→","->").Replace("←","<-")
+                .Replace("−","-").Replace("↓","v").Replace("↑","^").Replace("↶","<").Replace("↷",">")
+                .Replace("↻","R").Replace("↺","R").Replace("Ⅱ","||").Replace("▶",">").Replace("◀","<")
+                .Replace("▾","v").Replace("▴","^").Replace("◢","/").Replace("⠿","::")
+                .Replace("↘","\\").Replace("↗","/").Replace("✳","*").Replace("∞","8")
+                .Replace("◎","@" ).Replace("⊥","T").Replace("♨","~").Replace("❄","*").Replace("≈","~").Replace("◇","<>");
+        }
         private static string BrowserLabelText(string text,GUIStyle style)
         {
 #if UNITY_WEBGL
             var regular=BrowserHudFont();
             if(regular==null||string.IsNullOrEmpty(text))return text;
             style.font=regular;
-            bool all=true;
-            foreach(char c in text)if(!char.IsWhiteSpace(c)&&!regular.HasCharacter(c)){all=false;break;}
-            if(all)return text;
-            var symbols=browserSymbolsFont??=Resources.Load<Font>("Fonts/OrderUISymbols");
-            if(symbols!=null)
-            {
-                bool fits=true;
-                foreach(char c in text)if(!char.IsWhiteSpace(c)&&!symbols.HasCharacter(c)){fits=false;break;}
-                if(fits){style.font=symbols;return text;}
-            }
-            // Legacy IMGUI does not always find an OS font in WebGL.
-            return text.Replace("□","[]").Replace("○","o").Replace("→","->")
-                .Replace("↓","v").Replace("↑","^").Replace("↶","<").Replace("↷",">")
-                .Replace("↻","R").Replace("Ⅱ","||").Replace("▶",">").Replace("◀","<")
-                .Replace("▾","v").Replace("▴","^");
+            return BrowserSafeGlyphText(text);
 #else
             return text;
 #endif
@@ -329,14 +328,15 @@ namespace SpellDuel
             {
                 int otherCount=0;
                 for(int i=palettePage==0?BasePaletteCount:0;i<(palettePage==0?Shelf.Length:BasePaletteCount);i++)
-                    otherCount+=AvailableCardCount(localTurn.Side,Shelf[i]);
+                    otherCount+=AvailableCardCount(localTurn.Side,Shelf[PaletteOrder[i]]);
                 pageTitle+=" "+otherCount;
             }
             if(CardPanelButton(pageButton,pageTitle,handFill,hotseatMode?sideColor:Parchment,!DraggingCard))
                 palettePage=1-palettePage;
             int firstPalette=palettePage*BasePaletteCount,endPalette=Mathf.Min(Shelf.Length,firstPalette+BasePaletteCount);
-            for (int i = firstPalette; i < endPalette; i++)
+            for (int slot = firstPalette; slot < endPalette; slot++)
             {
+                int i=PaletteOrder[slot];
                 var rect = ShelfButton(shelf, i);
                 int available=randomHandMode?AvailableCardCount(localTurn.Side,Shelf[i]):int.MaxValue;
                 DrawSpellCard(rect, new Card(Shelf[i]), i == dragCard ? sideColor : hotseatMode?handBorder:Muted, 0,paletteSide);
@@ -794,9 +794,12 @@ namespace SpellDuel
         }
 
         private static string Axis(Modifier black) => black == Modifier.AxisZ ? "Z" : black == Modifier.AxisY ? "Y" : "X";
-        private static Rect ShelfButton(Rect r, int i) =>
-            new Rect(r.x+(i%BasePaletteCount+.5f)*(r.width/BasePaletteCount)-CardWidth*.5f*(r.height/CardHeight),
-                r.y,CardWidth*(r.height/CardHeight),r.height);
+        private static Rect ShelfButton(Rect r, int i)
+        {
+            int slot=System.Array.IndexOf(PaletteOrder,i)%BasePaletteCount;
+            float w=Mathf.Min(CardWidth*(r.height/CardHeight),r.width/BasePaletteCount-3f);
+            return new Rect(r.x+(slot+.5f)*(r.width/BasePaletteCount)-w*.5f,r.y,w,r.height);
+        }
         private static void Fill(Rect r, Color c)
         {
             var last = GUI.color;

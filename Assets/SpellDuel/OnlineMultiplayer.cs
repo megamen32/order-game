@@ -89,9 +89,23 @@ namespace SpellDuel
             return true;
         }
 
+        internal static string DefaultOnlineEndpoint(string pageUrl,string saved)
+        {
+            // A specifically published temporary game page provides its own room API.
+            // Native and permanent web builds retain the canonical room server.
+            if(Uri.TryCreate(pageUrl,UriKind.Absolute,out var page)&&page.Scheme==Uri.UriSchemeHttps&&
+                page.Host.Equals("18780-server-100-oh2iwb2mqcm2.t.gptadmin.bezrabotnyi.com",StringComparison.OrdinalIgnoreCase))
+                return page.GetLeftPart(UriPartial.Authority);
+            return string.IsNullOrWhiteSpace(saved)?"https://order.bezrabotnyi.com":saved;
+        }
+
         private void DrawOnlineSetup(Rect panel)
         {
-            onlineEndpointInput??=PlayerPrefs.GetString("Order.Online.Endpoint","https://order.bezrabotnyi.com");
+#if UNITY_WEBGL
+            onlineEndpointInput??=DefaultOnlineEndpoint(Application.absoluteURL,PlayerPrefs.GetString("Order.Online.Endpoint", ""));
+#else
+            onlineEndpointInput??=DefaultOnlineEndpoint(null,PlayerPrefs.GetString("Order.Online.Endpoint", ""));
+#endif
             if(!directoryRequested&&!onlineBusy)RefreshRoomDirectory();
             Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),"СЕТЕВАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
             Label(new Rect(panel.x+14,panel.y+50,panel.width-28,16),"Сервер комнат",12,Muted);

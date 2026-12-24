@@ -12,7 +12,7 @@ namespace SpellDuel
             internal readonly Vector3 Center;
             internal readonly float Radius;
             internal Drop(BodyState b)
-            {Center=new Vector3(b.Position.x,b.Position.y,b.Position.z);Radius=WaterPhysics.Radius(b);}
+            {Center=new Vector3(b.Position.x,b.Position.y,b.Position.z);Radius=WaterPhysics.Radius(b)*1.12f;}
         }
         private static readonly int[,] Tets={
             {0,5,1,6},{0,1,2,6},{0,2,3,6},{0,3,7,6},{0,7,4,6},{0,4,5,6}};
@@ -96,9 +96,9 @@ namespace SpellDuel
                 radius=Mathf.Max(radius,d.Radius);
             }
             Vector3 size=hi-lo;
-            int nx=Mathf.Clamp(Mathf.CeilToInt(size.x/(radius*.48f)),5,16);
-            int ny=Mathf.Clamp(Mathf.CeilToInt(size.y/(radius*.48f)),5,16);
-            int nz=Mathf.Clamp(Mathf.CeilToInt(size.z/(radius*.48f)),5,16);
+            int nx=Mathf.Clamp(Mathf.CeilToInt(size.x/(radius*.35f)),7,22);
+            int ny=Mathf.Clamp(Mathf.CeilToInt(size.y/(radius*.35f)),7,22);
+            int nz=Mathf.Clamp(Mathf.CeilToInt(size.z/(radius*.35f)),7,22);
             Vector3 step=new Vector3(size.x/nx,size.y/ny,size.z/nz);
             int Index(int x,int y,int z)=>(z*(ny+1)+y)*(nx+1)+x;
             Vector3 Pos(int x,int y,int z)=>lo+Vector3.Scale(step,new Vector3(x,y,z));
@@ -165,7 +165,7 @@ namespace SpellDuel
                 fluidMesh.MarkDynamic();
                 fluidModel.AddComponent<MeshFilter>().sharedMesh=fluidMesh;
                 var surface=new Material(Resources.Load<Shader>("OrderFluidSurface"));
-                surface.SetColor("_BaseColor",new Color(.14f,.58f,.78f,.72f));
+                surface.SetColor("_BaseColor",new Color(.14f,.58f,.78f,.90f));
                 materials.Add(surface);
                 fluidModel.AddComponent<MeshRenderer>().sharedMaterial=surface;
             }

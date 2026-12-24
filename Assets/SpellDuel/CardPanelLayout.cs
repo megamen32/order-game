@@ -108,7 +108,7 @@ namespace SpellDuel
             var shelf=BaseHandShelf(width,height);
             if(BaseHandPage(shelf).Contains(point))return true;
             for(int i=palettePage*BasePaletteCount;i<Mathf.Min(Shelf.Length,(palettePage+1)*BasePaletteCount);i++)
-                if(ShelfButton(shelf,i).Contains(point))return true;
+                if(ShelfButton(shelf,PaletteOrder[i]).Contains(point))return true;
             return false;
         }
         private bool OverRowHandles(Vector2 point,float left,float wide,float height)

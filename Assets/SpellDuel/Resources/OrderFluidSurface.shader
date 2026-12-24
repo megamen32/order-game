@@ -1,6 +1,6 @@
 Shader "Order/Fluid Surface"
 {
-    Properties { _BaseColor("Water tint", Color)=(.14,.58,.78,.72) }
+    Properties { _BaseColor("Water tint", Color)=(.14,.58,.78,.90) }
     SubShader
     {
         Tags { "RenderPipeline"="UniversalPipeline" "RenderType"="Transparent" "Queue"="Transparent" }
@@ -8,7 +8,7 @@ Shader "Order/Fluid Surface"
         {
             Tags { "LightMode"="UniversalForwardOnly" }
             Blend SrcAlpha OneMinusSrcAlpha
-            ZWrite Off
+            ZWrite On
             Cull Back
             HLSLPROGRAM
             #pragma vertex Vert

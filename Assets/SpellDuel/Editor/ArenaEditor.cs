@@ -88,6 +88,16 @@ namespace SpellDuel
             Debug.Log("ORDER_ONLINE_NETWORK_OK");
         }
 
+        public static void WebRuntimeUxSmoke()
+        {
+            const string preview="https://18780-server-100-oh2iwb2mqcm2.t.gptadmin.bezrabotnyi.com";
+            Require(DuelPrototype.DefaultOnlineEndpoint(preview+"/","https://order.bezrabotnyi.com")==preview,"Preview defaults to its own public API even with a saved old address.");
+            Require(DuelPrototype.DefaultOnlineEndpoint("https://spellduel.bezrabotnyi.com/","")=="https://order.bezrabotnyi.com","Permanent web origin keeps the canonical API.");
+            Require(DuelPrototype.BrowserSafeGlyphText("□○→−↓↑↻")=="[]O->-v^R","All missing browser icons have visible ASCII fallbacks.");
+            Require(DuelPrototype.PaletteCard(0)==CardKind.CreateCube&&DuelPrototype.PaletteCard(1)==CardKind.CreateSphere&&DuelPrototype.PaletteCard(2)==CardKind.CreateWater&&DuelPrototype.PaletteCard(3)==CardKind.CreateIce,"All four creators must appear on the main palette.");
+            Debug.Log("ORDER_WEB_RUNTIME_UX_OK");
+        }
+
         public static void OnlineDirectorySmoke()
         {
             var rows=DuelPrototype.ParseRoomDirectory("{\"rooms\":[{\"code\":\"ABC123DEF0\",\"name\":\"Дуэль\",\"players\":1,\"capacity\":2},{\"code\":\"BAD\",\"name\":\"Invalid\",\"players\":1,\"capacity\":2},{\"code\":\"ABC123DEF1\",\"name\":\"Full\",\"players\":2,\"capacity\":2}]}");
