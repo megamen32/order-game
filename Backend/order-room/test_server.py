@@ -37,6 +37,34 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(self.rooms.get(self.code,b)["status"],"finished")
         self.now+=31*60*1000
         self.error(404,self.rooms.get,self.code,b)
+    def test_public_room_browser(self):
+        # Backwards-compatible default is private; only opted-in waiting rooms appear.
+        public=self.rooms.create({**VERSION,"isPublic":True,"roomName":"Дуэль"})
+        other=self.rooms.create({**VERSION,"isPublic":True,"roomName":"Не та версия","physicsVersion":"6.7.0"})
+        listing=self.rooms.list_open(VERSION)
+        self.assertEqual(listing,[dict(code=public["state"]["code"],name="Дуэль",players=1,capacity=2)])
+        self.assertNotIn(self.code,str(listing))
+        self.assertNotIn(public["token"],str(listing))
+        self.rooms.join(public["state"]["code"],VERSION)
+        self.assertEqual(self.rooms.list_open(VERSION),[])
+        self.error(422,self.rooms.create,{**VERSION,"isPublic":"true"})
+        self.error(422,self.rooms.create,{**VERSION,"isPublic":True,"roomName":"x"*41})
+        expiring=self.rooms.create({**VERSION,"isPublic":True,"roomName":"Expired"})
+        self.now+=31*60*1000
+        self.assertEqual(self.rooms.list_open(VERSION),[])
+
+    def test_room_browser_http(self):
+        import urllib.parse
+        srv=BoundedServer(("127.0.0.1",0),self.rooms)
+        t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
+        self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
+        room=self.rooms.create({**VERSION,"roomName":"Проверка","isPublic":True})
+        url=f"http://127.0.0.1:{srv.server_port}/v1/rooms?"+urllib.parse.urlencode(VERSION)
+        with urllib.request.urlopen(url,timeout=5) as r:
+            data=json.load(r)
+            self.assertEqual(data["rooms"],[dict(code=room["state"]["code"],name="Проверка",players=1,capacity=2)])
+            self.assertNotIn(room["token"],str(data))
+
     def test_browser_cors(self):
         srv=BoundedServer(("127.0.0.1",0))
         t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()

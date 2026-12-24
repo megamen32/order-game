@@ -88,6 +88,14 @@ namespace SpellDuel
             Debug.Log("ORDER_ONLINE_NETWORK_OK");
         }
 
+        public static void OnlineDirectorySmoke()
+        {
+            var rows=DuelPrototype.ParseRoomDirectory("{\"rooms\":[{\"code\":\"ABC123DEF0\",\"name\":\"Дуэль\",\"players\":1,\"capacity\":2},{\"code\":\"BAD\",\"name\":\"Invalid\",\"players\":1,\"capacity\":2},{\"code\":\"ABC123DEF1\",\"name\":\"Full\",\"players\":2,\"capacity\":2}]}");
+            Require(rows.Length==1&&rows[0].code=="ABC123DEF0"&&rows[0].name=="Дуэль","Only valid available room rows should be shown.");
+            Require(DuelPrototype.ParseRoomDirectory("{\"rooms\":[]}").Length==0,"Empty directory should be usable.");
+            Debug.Log("ORDER_ONLINE_DIRECTORY_OK");
+        }
+
         public static void OnlineProtocolSmoke()
         {
             var blue=new Lane(-1,0,new[]{new Card(CardKind.CreateCube),new Card(CardKind.Push)});

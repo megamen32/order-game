@@ -117,8 +117,9 @@ namespace SpellDuel
                 clearMenuFocus = false;
             }
             Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
-            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?396:menuPage==MenuPage.Main&&!hotseatMode?372:328;
-            var panel = new Rect(width*.5f-169, height*.5f-panelHeight*.5f, 338, panelHeight);
+            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:menuPage==MenuPage.Main&&!hotseatMode?372:328;
+            float panelWidth=menuPage==MenuPage.OnlineSetup?420:338;
+            var panel = new Rect(width*.5f-panelWidth*.5f, height*.5f-panelHeight*.5f, panelWidth, panelHeight);
             Panel(panel, new Color(.105f,.075f,.05f,.98f), new Color(.53f,.37f,.19f));
             if (menuPage == MenuPage.Save || menuPage == MenuPage.Load)
             {
