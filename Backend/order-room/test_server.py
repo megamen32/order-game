@@ -7,7 +7,7 @@ def scene(side):return empty_scenario(side,VERSION["engineVersion"],VERSION["phy
 class RoomsTests(unittest.TestCase):
     def setUp(self):
         self.now=100000000;self.rooms=Rooms(lambda:self.now)
-        self.host=self.rooms.create(VERSION);self.code=self.host["state"]["code"]
+        self.host=self.rooms.create({**VERSION,"isPublic":False});self.code=self.host["state"]["code"]
         self.a=self.host["token"]
     def error(self,status,call,*args):
         with self.assertRaises(RequestError) as got:call(*args)
@@ -38,8 +38,8 @@ class RoomsTests(unittest.TestCase):
         self.now+=31*60*1000
         self.error(404,self.rooms.get,self.code,b)
     def test_public_room_browser(self):
-        # Backwards-compatible default is private; only opted-in waiting rooms appear.
-        public=self.rooms.create({**VERSION,"isPublic":True,"roomName":"Дуэль"})
+        # Default public; privacy remains opt-in and hides waiting rooms.
+        public=self.rooms.create({**VERSION,"roomName":"Дуэль"})
         other=self.rooms.create({**VERSION,"isPublic":True,"roomName":"Не та версия","physicsVersion":"6.7.0"})
         listing=self.rooms.list_open(VERSION)
         self.assertEqual(listing,[dict(code=public["state"]["code"],name="Дуэль",players=1,capacity=2)])
@@ -58,7 +58,7 @@ class RoomsTests(unittest.TestCase):
         srv=BoundedServer(("127.0.0.1",0),self.rooms)
         t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
         self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
-        room=self.rooms.create({**VERSION,"roomName":"Проверка","isPublic":True})
+        room=self.rooms.create({**VERSION,"roomName":"Проверка"})
         url=f"http://127.0.0.1:{srv.server_port}/v1/rooms?"+urllib.parse.urlencode(VERSION)
         with urllib.request.urlopen(url,timeout=5) as r:
             data=json.load(r)

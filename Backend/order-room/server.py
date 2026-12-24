@@ -178,7 +178,7 @@ class Rooms:
             return [dict(code=r.code,name=r.name,players=1,capacity=2) for r in sorted(entries,key=lambda r:(-r.touched,r.code))]
     def create(self,data):
         engine,physics=self._versions(data)
-        listed=data.get("isPublic",False)
+        listed=data.get("isPublic",True)
         name=data.get("roomName","")
         if type(listed) is not bool or not isinstance(name,str) or len(name)>40 or any(unicodedata.category(c).startswith("C") for c in name):
             raise RequestError(422,"invalid room visibility or name")

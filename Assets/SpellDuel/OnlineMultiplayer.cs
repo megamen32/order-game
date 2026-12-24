@@ -22,7 +22,7 @@ namespace SpellDuel
             public int players,capacity;
         }
         [Serializable] private sealed class DirectoryReply { public DirectoryRoom[] rooms; }
-        private bool roomPublic, directoryRequested;
+        private bool roomPublic=true, directoryRequested;
         private string roomName="";
         private DirectoryRoom[] directoryRooms=Array.Empty<DirectoryRoom>();
         private Vector2 directoryScroll;
@@ -97,7 +97,7 @@ namespace SpellDuel
             Label(new Rect(panel.x+14,panel.y+50,panel.width-28,16),"Сервер комнат",12,Muted);
             GUI.SetNextControlName("onlineEndpoint");
             onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+70,panel.width-28,30),onlineEndpointInput,200);
-            roomPublic=GUI.Toggle(new Rect(panel.x+14,panel.y+110,panel.width-28,25),roomPublic,"Публичная комната");
+            roomPublic=!GUI.Toggle(new Rect(panel.x+14,panel.y+110,panel.width-28,25),!roomPublic,"Приватная комната");
             if(roomPublic)
             {
                 GUI.SetNextControlName("roomName");
