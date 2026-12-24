@@ -133,6 +133,15 @@ namespace SpellDuel
         }
 
         private int workerProfileRepaints;
+        private static Font browserHudFont;
+        private static Font BrowserHudFont()
+        {
+#if UNITY_WEBGL
+            return browserHudFont ??= Resources.Load<Font>("Fonts/OrderUIFont");
+#else
+            return null;
+#endif
+        }
         private void OnGUI()
         {
             if(workerProfileMode&&Event.current.type==EventType.Repaint)workerProfileRepaints++;
@@ -141,6 +150,9 @@ namespace SpellDuel
             if (scale <= 0) return;
             float width = Screen.width / scale, height = Screen.height / scale;
             var saved = GUI.matrix;
+            var savedFont = GUI.skin.font;
+            var bundledFont = BrowserHudFont();
+            if (bundledFont != null) GUI.skin.font = bundledFont;
             bool profile=FrameProfilingEnabled;
             long started=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             GUI.matrix = Matrix4x4.TRS(Vector3.zero, Quaternion.identity, new Vector3(scale, scale, 1));
@@ -164,6 +176,7 @@ namespace SpellDuel
             finally
             {
                 GUI.matrix = saved;
+                GUI.skin.font = savedFont;
                 if(profile)MeasureHud(started);
             }
         }
@@ -689,6 +702,7 @@ namespace SpellDuel
                 // Default IMGUI label padding was as large as the compact title height.
                 style = new GUIStyle(GUI.skin.label)
                 {
+                    font = BrowserHudFont() ?? GUI.skin.font,
                     fontSize = size, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold,
                     padding = new RectOffset(0,0,0,0), margin = new RectOffset(0,0,0,0),
                     clipping = TextClipping.Clip, wordWrap = false, fixedWidth = 0, fixedHeight = 0
@@ -784,7 +798,7 @@ namespace SpellDuel
             var key = (size, align, bold);
             if (!Styles.TryGetValue(key, out var style))
             {
-                style = new GUIStyle(GUI.skin.label) { fontSize = size, alignment = align,
+                style = new GUIStyle(GUI.skin.label) { font = BrowserHudFont() ?? GUI.skin.font, fontSize = size, alignment = align,
                     fontStyle = bold ? FontStyle.Bold : FontStyle.Normal, clipping = TextClipping.Clip };
                 Styles.Add(key, style);
             }
