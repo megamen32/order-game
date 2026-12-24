@@ -142,6 +142,32 @@ namespace SpellDuel
             return null;
 #endif
         }
+        private static Font browserSymbolsFont;
+        private static string BrowserLabelText(string text,GUIStyle style)
+        {
+#if UNITY_WEBGL
+            var regular=BrowserHudFont();
+            if(regular==null||string.IsNullOrEmpty(text))return text;
+            style.font=regular;
+            bool all=true;
+            foreach(char c in text)if(!char.IsWhiteSpace(c)&&!regular.HasCharacter(c)){all=false;break;}
+            if(all)return text;
+            var symbols=browserSymbolsFont??=Resources.Load<Font>("Fonts/OrderUISymbols");
+            if(symbols!=null)
+            {
+                bool fits=true;
+                foreach(char c in text)if(!char.IsWhiteSpace(c)&&!symbols.HasCharacter(c)){fits=false;break;}
+                if(fits){style.font=symbols;return text;}
+            }
+            // Legacy IMGUI does not always find an OS font in WebGL.
+            return text.Replace("□","[]").Replace("○","o").Replace("→","->")
+                .Replace("↓","v").Replace("↑","^").Replace("↶","<").Replace("↷",">")
+                .Replace("↻","R").Replace("Ⅱ","||").Replace("▶",">").Replace("◀","<")
+                .Replace("▾","v").Replace("▴","^");
+#else
+            return text;
+#endif
+        }
         private void OnGUI()
         {
             if(workerProfileMode&&Event.current.type==EventType.Repaint)workerProfileRepaints++;
@@ -652,7 +678,7 @@ namespace SpellDuel
             {
                 var icon = CardFaceText(Mathf.Max(8, Mathf.Min(Mathf.RoundToInt(25 * scale), Mathf.FloorToInt(art.height * .78f))));
                 icon.normal.textColor = CardInk;
-                GUI.Label(art, spell.Kind==CardKind.Function?"ƒ":ShelfIcon[i], icon);
+                GUI.Label(art, BrowserLabelText(spell.Kind==CardKind.Function?"ƒ":ShelfIcon[i],icon), icon);
             }
             if(spell.Kind==CardKind.Function)
             {
@@ -709,6 +735,7 @@ namespace SpellDuel
                 };
                 CardFaceStyles.Add(size, style);
             }
+            if(BrowserHudFont()!=null)style.font=BrowserHudFont();
             return style;
         }
 
@@ -810,7 +837,7 @@ namespace SpellDuel
         {
             var style = LabelStyle(size, align, bold);
             style.normal.textColor = color;
-            GUI.Label(r, text, style);
+            GUI.Label(r, BrowserLabelText(text,style), style);
         }
     }
 }

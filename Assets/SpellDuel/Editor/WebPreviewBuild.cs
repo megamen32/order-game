@@ -12,6 +12,9 @@ namespace SpellDuel
             var font = UnityEngine.Resources.Load<UnityEngine.Font>("Fonts/OrderUIFont");
             if (font == null || !font.HasCharacter('П') || !font.HasCharacter('ё'))
                 throw new InvalidOperationException("Bundled Cyrillic font not loaded");
+            ArenaEditor.OnlineDirectorySmoke();
+            ArenaEditor.CameraPanSmoke();
+            ArenaEditor.ReplayInterpolationSmoke();
             ArenaEditor.OpenArena();
             var result = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {

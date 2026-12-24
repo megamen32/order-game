@@ -100,7 +100,7 @@ namespace SpellDuel
         private void DrawHistoryControls(float left)
         {
             var menu=PauseMenuButtonRect(left);
-            if(Button(menu,"Ⅱ",Tile,Parchment,!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging))OpenPauseMenu();
+            if(Button(menu,"||",Tile,Parchment,!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging))OpenPauseMenu();
             RequestHudTooltip(menu,"Пауза · меню (Esc)");
             Rect r=HistoryControlsRect(left);
             var back=new Rect(r.x,r.y,32,r.height);var forward=new Rect(r.x+36,r.y,32,r.height);
