@@ -230,11 +230,31 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,fmt,*args):
         # No tokens, request bodies or room codes in logs.
         return
+    # Browser client lives on a separately hosted, explicitly selected domain.
+    # Native clients remain unchanged; CORS does not replace room-token auth.
+    browser_origin="https://spellduel.bezrabotnyi.com"
+    def cors_headers(self):
+        self.send_header("Vary","Origin")
+        if self.headers.get("Origin")==self.browser_origin:
+            self.send_header("Access-Control-Allow-Origin",self.browser_origin)
+    def do_OPTIONS(self):
+        headers={h.strip().lower() for h in self.headers.get("Access-Control-Request-Headers","").split(",") if h.strip()}
+        allowed=(self.headers.get("Origin")==self.browser_origin and
+                 self.headers.get("Access-Control-Request-Method") in ("GET","POST") and
+                 headers<= {"authorization","content-type"})
+        if not allowed:
+            return self.send_json(403,dict(error="origin or preflight not allowed"))
+        self.send_response(204);self.cors_headers()
+        self.send_header("Vary","Access-Control-Request-Method, Access-Control-Request-Headers")
+        self.send_header("Access-Control-Allow-Methods","GET, POST")
+        self.send_header("Access-Control-Allow-Headers","Authorization, Content-Type")
+        self.send_header("Access-Control-Max-Age","300")
+        self.send_header("Cache-Control","no-store");self.end_headers()
     def send_json(self,status,data):
         raw=canonical(data).encode("utf-8")
         self.send_response(status);self.send_header("Content-Type","application/json; charset=utf-8")
         self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(raw)))
-        self.send_header("X-Content-Type-Options","nosniff");self.end_headers()
+        self.send_header("X-Content-Type-Options","nosniff");self.cors_headers();self.end_headers()
         self.wfile.write(raw)
     def body(self):
         try:
@@ -259,6 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         self.dispatch("POST")
     def dispatch(self,method):
         try:
+            if self.headers.get("Origin") not in (None,self.browser_origin):
+                raise RequestError(403,"origin not allowed")
             parts=self.path.strip("/").split("/")
             if method=="GET" and parts==["healthz"]:
                 return self.send_json(200,dict(ok=True,protocol=PROTOCOL))
