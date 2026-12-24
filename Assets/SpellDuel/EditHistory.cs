@@ -94,10 +94,14 @@ namespace SpellDuel
                 RestoreEditHistory(Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift));
             else if(ctrl&&Input.GetKeyDown(KeyCode.Y))RestoreEditHistory(true);
         }
-        private static Rect HistoryControlsRect(float left)=>new(left,29,68,27);
-        private static bool OverHistoryControls(Vector2 point,float left)=>HistoryControlsRect(left).Contains(point);
+        internal static Rect PauseMenuButtonRect(float left)=>new(left,29,32,27);
+        private static Rect HistoryControlsRect(float left)=>new(left+36,29,68,27);
+        private static bool OverHistoryControls(Vector2 point,float left)=>PauseMenuButtonRect(left).Contains(point)||HistoryControlsRect(left).Contains(point);
         private void DrawHistoryControls(float left)
         {
+            var menu=PauseMenuButtonRect(left);
+            if(Button(menu,"Ⅱ",Tile,Parchment,!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging))OpenPauseMenu();
+            RequestHudTooltip(menu,"Пауза · меню (Esc)");
             Rect r=HistoryControlsRect(left);
             var back=new Rect(r.x,r.y,32,r.height);var forward=new Rect(r.x+36,r.y,32,r.height);
             if(Button(back,"↶",Tile,editHistory.CanUndo?Parchment:Muted,HistoryInputAllowed&&editHistory.CanUndo))RestoreEditHistory(false);

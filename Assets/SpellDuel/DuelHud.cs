@@ -239,12 +239,12 @@ namespace SpellDuel
             else DrawTurnIndicator(width);
             DrawHistoryControls(left);
             DrawCameraControls(left, wide);
-            DrawReplaySpeed(left,wide);
             DrawFlatCardView(width, left, wide);
             DrawAimControls(left);
             DrawGizmoDraftNotice(left);
             DrawFunctionTools(left);
             DrawReplayBar(left, wide, height);
+            DrawReplaySpeed(left,wide,height);
 
             int paletteSide=PaletteSide(hotseatMode,localTurn.Side);
             var (handFill,handBorder)=HandPanelColors(paletteSide);

@@ -14,6 +14,8 @@ namespace SpellDuel
         private float yaw, pitch, zoom, homeYaw, homePitch, homeZoom, orbitRadius;
         private int orbitFinger = -1, pinchFinger = -1;
         private float pinchSpacing;
+        private Vector2 pinchCenter;
+        private bool cameraMultiTouch;
         private bool mouseOrbit, touchWasActive;
         private Vector2 lastMouse;
 
@@ -38,6 +40,7 @@ namespace SpellDuel
                 return;
             }
             orbitFinger = pinchFinger = -1;
+            cameraMultiTouch=false;
             if (touchWasActive)
             {
                 touchWasActive = false;
@@ -97,6 +100,8 @@ namespace SpellDuel
                 {
                     pinchFinger = t.fingerId;
                     pinchSpacing = Mathf.Max(1f, Vector2.Distance(first.position, t.position));
+                    pinchCenter=(first.position+t.position)*.5f;
+                    cameraMultiTouch=true;bodyClickPending=false;
                 }
             }
 
@@ -104,8 +109,11 @@ namespace SpellDuel
             if (FindActiveTouch(pinchFinger, out var secondary))
             {
                 float spacing = Mathf.Max(1f, Vector2.Distance(primary.position, secondary.position));
+                var center=(primary.position+secondary.position)*.5f;
+                var delta=TouchGroundPanDelta(center-pinchCenter,yaw,zoom,orbitCamera.pixelRect.height);
+                TranslateCamera(delta);
                 SetZoom(zoom * pinchSpacing / spacing);
-                pinchSpacing = spacing;
+                pinchSpacing = spacing;pinchCenter=center;
             }
             else if (primary.phase == TouchPhase.Moved)
                 Orbit(primary.deltaPosition);
@@ -139,7 +147,7 @@ namespace SpellDuel
             float wide = width - 2 * left;
             if((cardLayoutGesture!=0||inspectorDragging)||OverCardUI(guiPoint,width,left,wide,height)||
                 OverHistoryControls(guiPoint,left)||CameraControlsRect(left,wide).Contains(guiPoint)||FlatToggleRect(left,wide).Contains(guiPoint)||
-                OverReplaySpeed(guiPoint,left,wide)||OverAimControls(guiPoint,left))return false;
+                OverReplaySpeed(guiPoint,left,wide,height)||OverAimControls(guiPoint,left))return false;
             return true; // Tabletop cards are decorative and never capture camera gestures.
         }
 
@@ -155,9 +163,19 @@ namespace SpellDuel
             return (right*input.x+forward*input.y)*Mathf.Max(.5f,size)*.95f*Mathf.Clamp(dt,0,.05f);
         }
 
-        private void PanCamera(Vector2 input,float dt)
+        internal static Vector3 TouchGroundPanDelta(Vector2 pixels,float yawDegrees,float size,float viewportHeight)
         {
-            arenaPivot+=GroundPanDelta(input,yaw,zoom,dt);
+            float a=yawDegrees*Mathf.Deg2Rad;
+            var forward=new Vector3(-Mathf.Sin(a),0,-Mathf.Cos(a));
+            var right=Vector3.Cross(Vector3.up,forward);
+            // Grab the scene: move the camera opposite the two-finger motion.
+            return -(right*pixels.x+forward*pixels.y)*2f*Mathf.Max(.5f,size)/Mathf.Max(1f,viewportHeight);
+        }
+
+        private void PanCamera(Vector2 input,float dt)=>TranslateCamera(GroundPanDelta(input,yaw,zoom,dt));
+        private void TranslateCamera(Vector3 delta)
+        {
+            arenaPivot+=delta;
             var room=ArenaSimulation.LowerFloorSize;
             arenaPivot.x=Mathf.Clamp(arenaPivot.x,-room.x*.5f+1,room.x*.5f-1);
             arenaPivot.z=Mathf.Clamp(arenaPivot.z,ArenaSimulation.LowerFloorCenter.z-room.z*.5f+1,

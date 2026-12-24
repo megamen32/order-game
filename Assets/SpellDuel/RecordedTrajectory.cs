@@ -324,7 +324,7 @@ namespace SpellDuel
             Vector2 gui=new(point.x/scale,(Screen.height-point.y)/scale);
             float width=Screen.width/scale,height=Screen.height/scale;
             float left=HudHorizontalMargin(width),wide=width-2*left;
-            if(OverCardUI(gui,width,left,wide,height)||OverAimControls(gui,left)||OverReplaySpeed(gui,left,wide)||
+            if(OverCardUI(gui,width,left,wide,height)||OverAimControls(gui,left)||OverReplaySpeed(gui,left,wide,height)||
                 OverHistoryControls(gui,left)||CameraControlsRect(left,wide).Contains(gui)||FlatToggleRect(left,wide).Contains(gui)||
                 !TryPathPick(point,Mathf.Max(8,7*scale),out int tick,out int body,out Vector3 position)||
                 PathOccluded(point,position))

@@ -711,7 +711,7 @@ namespace SpellDuel
             float width = Screen.width / scale, height = Screen.height / scale;
             float left = HudHorizontalMargin(width), wide = width - 2 * left;
             if((cardLayoutGesture!=0||inspectorDragging)||OverCardUI(gui,width,left,wide,height)||OverAimControls(gui,left)||
-                OverReplaySpeed(gui,left,wide)||OverHistoryControls(gui,left)||CameraControlsRect(left,wide).Contains(gui)||
+                OverReplaySpeed(gui,left,wide,height)||OverHistoryControls(gui,left)||CameraControlsRect(left,wide).Contains(gui)||
                 FlatToggleRect(left,wide).Contains(gui))return false;
             var card = cards[lane][selected];
             if(card.Kind==CardKind.RepulseArea)

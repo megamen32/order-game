@@ -28,7 +28,7 @@ namespace SpellDuel
             if(longestRow!=int.MaxValue)
                 panelWidth=Mathf.Min(panelWidth,Mathf.Max(112f,(Mathf.Max(1,longestRow)*64-6)*readable+20));
             return new Rect(side == 0 ? margin : width - margin - panelWidth,
-                height - 210f - panelHeight, panelWidth, panelHeight);
+                height - (side == 1 ? 250f : 210f) - panelHeight, panelWidth, panelHeight);
         }
 
         private int LongestRow(int side)
