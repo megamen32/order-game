@@ -528,17 +528,17 @@ namespace SpellDuel
                 seekToFinish?"→ финал":FrameCounterText(trace,replayScrubbing?ReplayStepIndex(replaySeconds,0,trace.Frames.Count):renderedFrame,pendingPreviewTick),9,pending?Muted:Parchment,TextAnchor.MiddleCenter);
         }
 
-        internal static Rect ReplaySpeedPanelRect(float left,float wide) => new(left+wide-198,68,198,34);
-        internal static Rect ReplaySpeedPopup(Rect rect) => new(rect.x,rect.yMax+4,rect.width,32);
-        private bool OverReplaySpeed(Vector2 pointer,float left,float wide)
+        internal static Rect ReplaySpeedPanelRect(float left,float wide,float height) => new(left+wide-198,height-243f,198,34);
+        internal static Rect ReplaySpeedPopup(Rect rect) => new(rect.x,rect.yMin-36,rect.width,32);
+        private bool OverReplaySpeed(Vector2 pointer,float left,float wide,float height)
         {
-            var r=ReplaySpeedPanelRect(left,wide);
+            var r=ReplaySpeedPanelRect(left,wide,height);
             return r.Contains(pointer)||replaySpeedMenuOpen&&ReplaySpeedPopup(r).Contains(pointer);
         }
 
-        private void DrawReplaySpeed(float left,float wide)
+        private void DrawReplaySpeed(float left,float wide,float height)
         {
-            var rect=ReplaySpeedPanelRect(left,wide);
+            var rect=ReplaySpeedPanelRect(left,wide,height);
             var popup=ReplaySpeedPopup(rect);
             var e=Event.current;
             Color ink=new(.12f,.085f,.06f,.94f),accent=new(.84f,.65f,.38f);
@@ -579,7 +579,7 @@ namespace SpellDuel
             }
             var drop=new Rect(rect.xMax-24,y,20,h);
             RequestHudTooltip(drop,"Быстрый выбор скорости");
-            if(Button(drop,replaySpeedMenuOpen?"▴":"▾",ink,Parchment,!DraggingCard))
+            if(Button(drop,replaySpeedMenuOpen?"▾":"▴",ink,Parchment,!DraggingCard))
             {
                 if(replaySpeedTextFocused)FinishReplaySpeedText();
                 GUI.FocusControl("");replaySpeedMenuOpen=!replaySpeedMenuOpen;

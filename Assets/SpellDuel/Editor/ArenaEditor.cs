@@ -1465,6 +1465,8 @@ namespace SpellDuel
             var forward=DuelPrototype.GroundPanDelta(Vector2.up,0,4,.05f);
             var right=DuelPrototype.GroundPanDelta(Vector2.right,0,4,.05f);
             var diagonal=DuelPrototype.GroundPanDelta(Vector2.one,0,4,.05f);
+            var touch=DuelPrototype.TouchGroundPanDelta(new Vector2(30,0),0,4,600);
+            Require(touch.x>0&&touch.y==0&&Mathf.Abs(touch.z)<.001f&&DuelPrototype.TouchGroundPanDelta(Vector2.zero,45,4,600)==Vector3.zero,"Moving two fingers together translates the scene opposite the gesture; a stationary pinch does not pan.");
             Require(forward.z<0&&right.x<0&&forward.y==0&&right.y==0&&
                 Mathf.Abs(diagonal.magnitude-forward.magnitude)<.001f,
                 "WASD moves in the horizontal camera-relative plane, without faster diagonal motion.");
@@ -2386,12 +2388,13 @@ namespace SpellDuel
             foreach(float width in new[]{1120f,1440f/(900f/730f),2200f})
             {
                 float wide=Mathf.Min(1150,width-52),left=(width-wide)*.5f;
-                var panel=DuelPrototype.ReplaySpeedPanelRect(left,wide);
+                var panel=DuelPrototype.ReplaySpeedPanelRect(left,wide,730f);
                 var camera=DuelPrototype.CameraControlsRect(left,wide);
                 var popup=DuelPrototype.ReplaySpeedPopup(panel);
-                Require(panel.x==camera.x&&panel.yMin>camera.yMax&&popup.yMin>panel.yMax&&
-                    popup.yMax<145&&panel.xMin>width*.5f+112&&panel.xMax<=left+wide,
-                    "Compact speed panel is right aligned, separate from camera and center turn status.");
+                Require(panel.xMax==left+wide&&panel.yMax<730f-203f&&popup.yMax<panel.yMin&&
+                    panel.yMin>camera.yMax&&panel.xMin>width*.5f+112,
+                    "Speed panel is right aligned immediately above the timeline; popup opens upwards.");
+                Require(DuelPrototype.PauseMenuButtonRect(left).width>=30,"Menu pause is a separate touch target.");
             }
             Require(DuelPrototype.ShouldInterpolateReplay(.49f,60)&&
                 !DuelPrototype.ShouldInterpolateReplay(.5f,60)&&
