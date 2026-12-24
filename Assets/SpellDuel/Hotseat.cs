@@ -90,8 +90,16 @@ namespace SpellDuel
         {
             var color=localTurn.Side==0?Blue:Gold;
             var pill=new Rect(width*.5f-112,29,224,34);
-            Panel(pill,new Color(.10f,.075f,.052f,.97f),color);
-            Label(pill,TurnLabel(),15,color,TextAnchor.MiddleCenter,true);
+            if(onlineMode&&onlineState?.status=="waiting"&&!onlineLost)
+            {
+                if(Button(pill,TurnLabel()+" · копировать",new Color(.10f,.075f,.052f,.97f),color,true))
+                    CopyOnlineRoomCode();
+            }
+            else
+            {
+                Panel(pill,new Color(.10f,.075f,.052f,.97f),color);
+                Label(pill,TurnLabel(),15,color,TextAnchor.MiddleCenter,true);
+            }
             if(onlineMode&&!string.IsNullOrEmpty(onlineNotice))
             {
                 var notice=new Rect(width*.5f-176,65,352,26);

@@ -295,9 +295,22 @@ namespace SpellDuel
         private string OnlineActionLabel()=>onlineLost?"Нет связи":onlineState?.status=="waiting"?"Копировать код":
             onlineState?.status=="finished"?"В песочницу":OnlineOwnTurn?"Отправить ход":"Ход соперника";
         private bool OnlineActionEnabled=>!onlineLost&&(onlineState?.status=="waiting"||onlineState?.status=="finished"||OnlineOwnTurn&&!onlineBusy);
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        private static extern void OrderCopyRoomCode(string code);
+#endif
+        private void CopyOnlineRoomCode()
+        {
+            if(onlineState?.status!="waiting"||!OnlineCodeValid(onlineState.code))return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            OrderCopyRoomCode(onlineState.code);
+#else
+            GUIUtility.systemCopyBuffer=onlineState.code;
+#endif
+        }
         private void OnlineAction()
         {
-            if(onlineState?.status=="waiting")GUIUtility.systemCopyBuffer=onlineState.code;
+            if(onlineState?.status=="waiting")CopyOnlineRoomCode();
             else if(onlineState?.status=="finished")ReturnToSandbox();
             else SubmitOnlineTurn();
         }
