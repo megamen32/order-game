@@ -37,6 +37,29 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(self.rooms.get(self.code,b)["status"],"finished")
         self.now+=31*60*1000
         self.error(404,self.rooms.get,self.code,b)
+    def test_browser_cors(self):
+        srv=BoundedServer(("127.0.0.1",0))
+        t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
+        self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
+        url=f"http://127.0.0.1:{srv.server_port}"
+        origin="https://spellduel.bezrabotnyi.com"
+        headers={"Origin":origin,"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"authorization, content-type"}
+        with urllib.request.urlopen(urllib.request.Request(url+"/v1/rooms",method="OPTIONS",headers=headers),timeout=5) as r:
+            self.assertEqual(r.status,204)
+            self.assertEqual(r.headers.get("Access-Control-Allow-Origin"),origin)
+            self.assertIn("authorization",r.headers.get("Access-Control-Allow-Headers","").lower())
+        with urllib.request.urlopen(urllib.request.Request(url+"/healthz",headers={"Origin":origin}),timeout=5) as r:
+            self.assertEqual(r.headers.get("Access-Control-Allow-Origin"),origin)
+            self.assertIn("Origin",r.headers.get("Vary",""))
+        with self.assertRaises(urllib.error.HTTPError) as got:
+            urllib.request.urlopen(urllib.request.Request(url+"/v1/rooms",method="OPTIONS",headers={**headers,"Origin":"https://unrelated.example"}),timeout=5)
+        self.assertEqual(got.exception.code,403)
+        self.assertIsNone(got.exception.headers.get("Access-Control-Allow-Origin"))
+        with self.assertRaises(urllib.error.HTTPError) as got:
+            urllib.request.urlopen(urllib.request.Request(url+"/v1/rooms/unknown",headers={"Origin":origin}),timeout=5)
+        self.assertIn(got.exception.code,(401,404))
+        self.assertEqual(got.exception.headers.get("Access-Control-Allow-Origin"),origin)
+
     def test_http_roundtrip(self):
         srv=BoundedServer(("127.0.0.1",0))
         t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
