@@ -1,0 +1,4 @@
+# Optional local player transport + its integration tests; not production image.
+mcp==1.30.0
+httpx==0.29.0
+uvicorn==0.56.0
