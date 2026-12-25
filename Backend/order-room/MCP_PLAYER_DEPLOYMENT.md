@@ -75,8 +75,21 @@ no wildcard listener has been started or tested on a real network here.
    or restarting it loses live room codes, seats, commitments and results.
    An empty public directory does not prove no private or active matches.
    Establish actual idle/maintenance state with the deployment owner and
-   arrange for new rooms to stop while current play finishes. This candidate
-   does not claim a verified live drain mechanism or silently terminate rooms.
+   arrange for new rooms to stop while current play finishes. The source-only
+   `Rooms.set_draining(bool)` and `Rooms.maintenance_status()` methods are an
+   in-process test boundary for a future trusted local operator integration,
+   not an HTTP/MCP route or a currently deployed maintenance control. They
+   atomically stop new creation, allow existing rooms and grants to continue,
+   and return only counts of all retained waiting/planning/finished rooms.
+   Finished rooms and authenticated ongoing reads remain retained under the
+   original idle TTL. Only `draining=true` plus zero retained rooms satisfies
+   the restart gate; a planning timeout alone is not sufficient. Resume
+   reverses the flag without altering any retained room.
+   The existing deployed process has no such boundary and no durable state
+   export. Installing this code still requires its first restart and explicit
+   owner maintenance acceptance if retained rooms cannot be confirmed absent.
+   This source-only test does not claim zero-loss migration, provide an
+   executable live drain mechanism, or silently terminate rooms.
    If active-room state cannot be confirmed, do not switch the singleton.
 4. Only after the above and authorized coordination: the candidate must
    replace, not run beside, the existing room authority. Preserve the existing

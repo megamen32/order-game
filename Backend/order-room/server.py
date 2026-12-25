@@ -163,8 +163,30 @@ def advance(room,now):
 class Rooms:
     def __init__(self,clock=wall_ms):
         self.clock=clock;self.lock=threading.Lock();self.rooms={}
+        self._draining=False
     def _cleanup(self,now):
         self.rooms={k:v for k,v in self.rooms.items() if now-v.touched<IDLE_TTL*1000}
+    def _maintenance_status_locked(self):
+        # Internal only: use the same idle retention/deadline rules as normal
+        # requests. Never touch a retained room or emit codes, seats or turns.
+        now=self.clock();self._cleanup(now)
+        counts=dict(waiting=0,planning=0,finished=0)
+        for room in self.rooms.values():
+            counts[advance(room,now).status]+=1
+        retained=len(self.rooms)
+        return dict(draining=self._draining,retained=retained,**counts,
+                    ready_for_restart=self._draining and retained==0)
+    def maintenance_status(self):
+        with self.lock:
+            return self._maintenance_status_locked()
+    def set_draining(self,enabled):
+        # A future local operator integration can call this on this very
+        # instance. There is deliberately no HTTP or MCP admin route.
+        if type(enabled) is not bool:
+            raise TypeError("maintenance drain flag must be boolean")
+        with self.lock:
+            self._draining=enabled
+            return self._maintenance_status_locked()
     def _versions(self,data):
         if data.get("protocol")!=PROTOCOL or not all(isinstance(data.get(k),str) and VERS_RE.fullmatch(data[k]) for k in ("engineVersion","physicsVersion")):
             raise RequestError(422,"unsupported protocol or physics")
@@ -201,6 +223,8 @@ class Rooms:
         name=name.strip() or "Дуэль"
         with self.lock:
             now=self.clock();self._cleanup(now)
+            if self._draining:
+                raise RequestError(503,"room creation paused for maintenance")
             if len(self.rooms)>=MAX_ROOMS:
                 raise RequestError(503,"room capacity reached")
             code=secrets.token_hex(5).upper()
