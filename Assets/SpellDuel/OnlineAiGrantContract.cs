@@ -46,6 +46,13 @@ namespace SpellDuel
 
         internal static bool CanInvite(string status,int side,string room)=>status=="waiting"&&side==-1&&RoomValid(room);
 
+        internal static bool TryApplyChallenge(string candidate,ref string current)
+        {
+            if(!ProofValid(candidate))return false;
+            current=candidate;
+            return true;
+        }
+
         internal static bool TryIssue(string challenge,out OnlineAiGrantIssue issue)
         {
             issue=null;

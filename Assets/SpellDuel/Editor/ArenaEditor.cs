@@ -186,6 +186,8 @@ namespace SpellDuel
         {
             var room="ABC123DEF0";var proof=new string('A',43);
             Require(OnlineAiGrantContract.CanInvite("waiting",-1,room)&&!OnlineAiGrantContract.CanInvite("waiting",1,room)&&!OnlineAiGrantContract.CanInvite("planning",-1,room),"Only waiting host may invite.");
+            string current="";
+            Require(OnlineAiGrantContract.TryApplyChallenge(proof,ref current)&&current==proof&&!OnlineAiGrantContract.TryApplyChallenge(null,ref current)&&current==proof,"Browser prompt accepts valid input and preserves on cancel.");
             Require(OnlineAiGrantContract.TryIssue(proof,out var request),"Valid challenge should issue explicit confirmation DTO.");
             var json=JsonUtility.ToJson(request);
             Require(json.Contains("\"confirm\":true")&&json.Contains("\"side\":1")&&json.Contains("\"sessionChallenge\"")&&!json.Contains("token"),"Grant request JSON contains explicit confirmation, not bearer.");

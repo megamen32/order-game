@@ -28,5 +28,30 @@ mergeInto(LibraryManager.library, {
     } catch (error) {
       selectable();
     }
+  },
+  OrderPromptAiChallenge: function (ptr) {
+    // The user explicitly opens a native browser input dialog. Never read the
+    // clipboard here: ordinary typing/paste is performed by the user.
+    var current = ptr ? UTF8ToString(ptr) : '';
+    var valid = function (value) {
+      return typeof value === 'string' && value.length === 43 && /^[A-Za-z0-9_-]{43}$/.test(value);
+    };
+    try {
+      var answer = window.prompt('Введите или вставьте код MCP-сессии выбранного ИИ (43 символа)', valid(current) ? current : '');
+      if (!valid(answer)) return 0;
+      // Strict ASCII means exactly 43 UTF-8 bytes plus terminator. Unity's
+      // IL2CPP string-return interop owns and frees this _malloc buffer.
+      var buffer = _malloc(44);
+      if (!buffer) return 0;
+      try {
+        stringToUTF8(answer, buffer, 44);
+        return buffer;
+      } catch (error) {
+        _free(buffer);
+        return 0;
+      }
+    } catch (error) {
+      return 0;
+    }
   }
 });

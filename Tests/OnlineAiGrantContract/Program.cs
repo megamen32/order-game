@@ -13,6 +13,9 @@ internal static class Program
         Require(!OnlineAiGrantContract.CanInvite("waiting",1,room)&&!OnlineAiGrantContract.CanInvite("planning",-1,room)&&!OnlineAiGrantContract.CanInvite("waiting",-1,"BAD"),"guest, nonwaiting, wrong room cannot invite");
         Require(OnlineAiGrantContract.TryIssue(proof,out var req)&&req.confirm&&req.side==1&&req.sessionChallenge==proof,"explicit consent request contains guest scope");
         Require(!OnlineAiGrantContract.TryIssue("  "+proof,out _)&&!OnlineAiGrantContract.TryIssue(proof+"\n",out _)&&!OnlineAiGrantContract.TryIssue(new string('Я',43),out _),"reject malformed session challenges");
+        string current="";
+        Require(OnlineAiGrantContract.TryApplyChallenge(proof,ref current)&&current==proof,"browser-native input accepts only a valid challenge");
+        Require(!OnlineAiGrantContract.TryApplyChallenge(null,ref current)&&current==proof&&!OnlineAiGrantContract.TryApplyChallenge(proof+"\n",ref current)&&current==proof,"cancelled or malformed browser input preserves the current challenge");
         var json=JsonSerializer.Serialize(req,new JsonSerializerOptions{IncludeFields=true});
         using var doc=JsonDocument.Parse(json);
         Require(doc.RootElement.GetProperty("confirm").GetBoolean()&&doc.RootElement.GetProperty("side").GetInt32()==1&&!doc.RootElement.TryGetProperty("token",out _),"serialized request has no bearer");
@@ -24,6 +27,6 @@ internal static class Program
         reply.expiresUnixMs=130001;Require(!OnlineAiGrantContract.TryShare(reply,room,out _,out _),"overlong grant rejected");
         reply.expiresUnixMs=130000;reply.grant=proof+"\n";Require(!OnlineAiGrantContract.TryShare(reply,room,out _,out _),"malformed grant rejected");
         Require(!OnlineAiGrantContract.ShareValid(proof)&&!OnlineAiGrantContract.ShareValid(share+"\n")&&OnlineAiGrantContract.ShareValid(share),"clipboard only allows exact envelope");
-        Console.WriteLine("ORDER_AI_GRANT_CONTRACT_OK 12 checks");
+        Console.WriteLine("ORDER_AI_GRANT_CONTRACT_OK 14 checks");
     }
 }

@@ -62,7 +62,13 @@ namespace SpellDuel
             }
             else
             {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                Label(new Rect(panel.x+10,panel.y+31,panel.width-108,19),"Код MCP-сессии (Ctrl+V / Cmd+V)",12,Muted);
+                if(Button(new Rect(panel.xMax-95,panel.y+28,85,22),"Ввести код",shade,Blue,!onlineBusy))
+                    PromptOnlineAiChallenge();
+#else
                 Label(new Rect(panel.x+10,panel.y+31,panel.width-20,19),"Код MCP-сессии от выбранного ИИ",12,Muted);
+#endif
                 GUI.SetNextControlName("onlineAiChallenge");
                 bool enabled=GUI.enabled;GUI.enabled=enabled&&!onlineBusy;
                 onlineAiChallenge=GUI.TextField(new Rect(panel.x+10,panel.y+52,panel.width-20,27),onlineAiChallenge,OnlineAiGrantContract.ProofLength);
@@ -119,6 +125,20 @@ namespace SpellDuel
 #if UNITY_WEBGL && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]
         private static extern void OrderCopyAiGrant(string share);
+        [System.Runtime.InteropServices.DllImport("__Internal")]
+        private static extern string OrderPromptAiChallenge(string current);
+
+        private void PromptOnlineAiChallenge()
+        {
+            if(!OnlineAiCanInvite||onlineBusy||OnlineAiGrantActive)return;
+            // Native browser text input is opened only by an explicit click.
+            // It does not read clipboard automatically or issue any grant.
+            var candidate=OrderPromptAiChallenge(onlineAiChallenge);
+            if(OnlineAiGrantContract.TryApplyChallenge(candidate,ref onlineAiChallenge))
+                onlineAiNotice="Код принят. Подтвердите приглашение";
+            else onlineAiNotice="Код не изменён";
+            GUI.FocusControl("");
+        }
 #endif
         private void CopyOnlineAiGrant()
         {

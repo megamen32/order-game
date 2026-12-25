@@ -88,7 +88,7 @@ no Docker daemon. The process defaults to room HTTP `127.0.0.1:8080` and MCP
 
 ## Gate before publication
 
-The waiting host's Unity HUD has a source-only «Пригласить ИИ» panel:
+The waiting host's Unity HUD has a «Пригласить ИИ» panel:
 paste the agent's `get_join_challenge` value, then explicitly click «Разрешить
 одному ИИ занять место». The existing authenticated room request issues a grant;
 only the waiting host can see, copy or revoke it. The countdown is calculated
@@ -96,8 +96,22 @@ from the server's response, and the named clipboard button copies the distinct
 share envelope `ORDER-AI-GRANT:<room code>:<grant>` (never the host bearer).
 The AI uses the room code and grant parts in its ordinary `join_room` tool.
 The host can revoke an unused grant; leaving without revocation still leaves its
-short server-side expiration. The actual Unity UI and browser gesture have not
-been render-tested. The source-only HTTP contract is:
+short server-side expiration. Actual local WebGL acceptance on `7a4d6fe` passed
+normal clipboard paste (`Cmd+V` in the isolated Mac browser), grant, copy,
+revoke, second grant, SDK join and a matching two-card transcript. Ordinary
+key typing did not fill the IMGUI challenge field in that browser test;
+the cause could not be isolated in the source-only Unity input path.
+
+The WebGL panel now explicitly labels the paste shortcuts and adds a local
+«Ввести код» button opening a normal browser-native input prompt. This is a
+user-gesture fallback for typing or pasting, not automatic clipboard access:
+only an exact 43-character ASCII challenge may be returned, cancel/invalid
+input preserves the previous value, and a separate explicit «Разрешить» click
+is still required. The JS allocation/string-return path follows Unity's
+[documented browser scripting interop](https://docs.unity3d.com/cn/2023.2/Manual/webgl-interactingwithbrowserscripting.html).
+Its pure C# contract and JS prompt behavior are tested; this new fallback has
+not yet been exercised in an actual WebGL build. The already proven IMGUI
+paste field remains available. The HTTP contract is:
 
 - `POST /v1/rooms/{code}/mcp-grant` with the existing host bearer and body
   `{confirm: true, side: 1, sessionChallenge: <challenge>}`. Response 201 contains
@@ -116,13 +130,13 @@ shared-process SDK ASGI application to the live singleton under an approved
 production Host/Origin/auth configuration and edge limits. Keep the existing
 room API reachable; scope any new HTTPS route to `/mcp` only. The default local
 entry point cannot make this production configuration change. A fixed pod
-transport candidate is described in `MCP_PLAYER_DEPLOYMENT.md`. Actual WebGL rendering/input and physics validation remain unverified; tests
-exercise the real WebGL room HTTP contract, a compiled pure C# request/reply
-contract, the browser clipboard helper, and source wiring, not a Unity browser
-client. The `OnlineAiInviteSmoke` editor entry point checks Unity JsonUtility
-serialization when the next WebGL acceptance build is run.
-Verify real human WebGL vs official remote MCP client end-to-end, including a
-verified deterministic physics preview/replay or headless engine. This adapter
+transport candidate is described in `MCP_PLAYER_DEPLOYMENT.md`. The private
+real WebGL/SDK acceptance described above verified the transcript and actual
+browser physics replay, not a remote public endpoint or independent agent
+physics. The new browser prompt requires a future real WebGL gesture check;
+`OnlineAiInviteSmoke` also checks the Unity JsonUtility contract when that
+acceptance build is run. Before public deployment, verify the genuine remote
+SDK path and a deterministic independent physics preview/replay or headless engine. This adapter
 exposes only peer agreement and the transcript, never claims server-authoritative
 physics. Do not publish an unauthenticated MCP endpoint or skip the human confirmation UI. Additional tools (`create_room`, physics preview) remain
 roadmap items rather than silently broadening this local surface.

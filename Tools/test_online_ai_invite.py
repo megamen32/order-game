@@ -32,6 +32,17 @@ class OnlineAiInviteWiringTests(unittest.TestCase):
         self.assertIn('if(next.status!="waiting")ResetOnlineAiInvite();', self.network)
         self.assertIn('onlineState=null;onlineToken=null;onlineNotice="";ResetOnlineAiInvite();', self.network)
 
+    def test_browser_native_challenge_prompt_does_not_issue_grant(self):
+        self.assertIn('"Код MCP-сессии (Ctrl+V / Cmd+V)"', self.ui)
+        self.assertIn('"Ввести код",shade,Blue,!onlineBusy))', self.ui)
+        self.assertIn('PromptOnlineAiChallenge();', self.ui)
+        prompt = self.ui.split('private void PromptOnlineAiChallenge()',1)[1].split('#endif',1)[0]
+        self.assertIn('OrderPromptAiChallenge(onlineAiChallenge)', prompt)
+        self.assertIn('TryApplyChallenge(candidate,ref onlineAiChallenge)', prompt)
+        self.assertNotIn('onlineToken',prompt)
+        self.assertNotIn('OnlineRequest',prompt)
+        self.assertNotIn('IssueOnlineAiGrant',prompt)
+
     def test_waiting_panel_blocks_camera_controls(self):
         self.assertIn('float noticeY=DrawOnlineAiInvite(width);', (ROOT/'Hotseat.cs').read_text())
         self.assertIn('OverOnlineAiInvite(point,width)||OverFlatControl', (ROOT/'CardPanelLayout.cs').read_text())
