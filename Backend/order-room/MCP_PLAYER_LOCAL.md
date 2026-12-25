@@ -10,7 +10,9 @@ changed by these files.
 
 - Official Python MCP SDK, stateful Streamable HTTP `/mcp` and JSON responses.
   No legacy `/sse` or `/messages/` routes. Local host validation and Origin
-  rejection are enabled. The application's factory does not start a listener.
+  rejection are enabled. The factory does not start a listener; the optional
+  `serve_player.py` private entry point starts only two loopback listeners in
+  one process, sharing exactly one `Rooms` instance.
 - `list_rooms`, `get_rules`, `get_join_challenge`, `join_room`, `get_match`,
   `submit_turn`, `get_result` are the only tools. There is no shell, generic network or admin
   interface. The room bearer stays in the adapter; MCP clients cannot read it or
@@ -32,24 +34,57 @@ changed by these files.
   local player sessions, and a request body limit of 128 KiB. No background
   moves, no new room creation and no player-claimed physics result.
 
-## Test
+## Private package and tests
 
-Install the optional dependencies from `requirements-mcp.txt` in a disposable
-local environment and run:
+`Dockerfile.player` is a separate staging recipe: an immutable official Python
+3.13-slim OCI index digest, a fully pinned transitive wheel-hash lock, only the
+three application source files, an unprivileged numeric user, no public bind or
+published port. `Dockerfile.player.dockerignore` restricts its build context.
+The existing K3s manifest, image and public room server remain unchanged.
+
+The lock was generated from official PyPI (Python 3.13, universal wheel
+resolution):
 
 ```
-python -m unittest -v test_server test_mcp_player
+uv --no-config pip compile requirements-mcp.txt --python-version 3.13 \
+  --universal --generate-hashes --no-build --default-index https://pypi.org/simple \
+  --output-file requirements-mcp.lock.txt
 ```
 
-The transport tests start a loopback-only ephemeral server, use the official
-MCP client for initialize, tools/list and tools/call, and use the same room
-service as an ordinary human seat. The synthetic human uses the real HTTP room API with its bearer and WebGL
-Origin; the official MCP client uses the same in-memory `Rooms` singleton.
-No fixture bypass or self-attested MCP consent is used. They check a forbidden origin and absent legacy paths, owner authentication,
-explicit confirmation, grant role/session/room scope, expiry/revocation/replay,
-atomic single consumption, wrong version/side/card/revision, hidden turns,
-simultaneous transcript equality, idempotent retry, deadline, session and rate
-bounds.
+In an isolated Python 3.13 environment install the hashed lock, then run the
+suite (no production network, no real user room):
+
+```
+python -m pip --isolated install --require-hashes --only-binary=:all: \
+  --index-url https://pypi.org/simple -r requirements-mcp.lock.txt
+python -m unittest -v test_server test_mcp_player test_packaged_player
+```
+
+The package test starts `serve_player.py` in a subprocess with two ephemeral
+loopback ports; both sockets are acquired before either starts. The synthetic
+human uses the actual WebGL room HTTP API with its bearer and WebGL Origin;
+the official MCP client uses the same in-memory `Rooms` singleton. It tests
+initialize/tools/list/tools/call, explicit owner-issued grant, hidden turns,
+identical transcript, denied Host/Origin, no legacy endpoints, graceful
+shutdown and conflicting port failure. The other tests cover ownership,
+revocation/expiry/replay, session bounds, malformed card, wrong seat/revision,
+private room visibility and simultaneous deadline.
+
+For a private container verification when a Docker daemon is available, from
+this backend directory (no port publishing or public ingress):
+
+```
+docker build -f Dockerfile.player -t order-player-private:local .
+docker run --rm --network none --read-only --tmpfs /tmp \
+  --mount type=bind,src="$PWD",dst=/tests,readonly \
+  -e PYTHONPATH=/app:/tests --entrypoint python3 order-player-private:local \
+  -B -m unittest -v test_server test_mcp_player test_packaged_player
+```
+
+The local process and hashed lock have passed on Python 3.13. The image has not
+been built or run in a Linux container in this source-only phase; the Mac had
+no Docker daemon. The process defaults to room HTTP `127.0.0.1:8080` and MCP
+`127.0.0.1:8081/mcp`; there is deliberately no host-binding override or ingress.
 
 ## Gate before publication
 
@@ -73,9 +108,14 @@ been render-tested. The source-only HTTP contract is:
   token or user-selected session challenge. The server consumes the grant
   atomically with joining the ordinary second seat.
 
-Integrate the SDK ASGI application with the same running production singleton
-(or an explicitly scoped authenticated HTTP adapter), with approved HTTPS
-Host/Origin/auth configuration and edge limits. Actual WebGL rendering/input and physics validation remain unverified; tests
+The existing deployment is the single `order-game/order-room` pod, with
+`server.py` in a ConfigMap and a stdlib Python image on port 8080. Do not start a
+second authority or deploy the private loopback image as if it were production.
+After isolated image and browser acceptance, intentionally connect the tested
+shared-process SDK ASGI application to the live singleton under an approved
+production Host/Origin/auth configuration and edge limits. Keep the existing
+room API reachable; scope any new HTTPS route to `/mcp` only. The private
+entry point deliberately cannot make this production configuration change. Actual WebGL rendering/input and physics validation remain unverified; tests
 exercise the real WebGL room HTTP contract, a compiled pure C# request/reply
 contract, the browser clipboard helper, and source wiring, not a Unity browser
 client. The `OnlineAiInviteSmoke` editor entry point checks Unity JsonUtility

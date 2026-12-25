@@ -1,0 +1,6 @@
+*
+!Dockerfile.player
+!requirements-mcp.lock.txt
+!server.py
+!mcp_player.py
+!serve_player.py

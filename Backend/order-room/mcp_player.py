@@ -1,6 +1,6 @@
 """Local Streamable HTTP player adapter for the Order room service.
 
-No deployment entry point is provided. A host must pass the *same* Rooms
+No public deployment entry point is provided. A host must pass the *same* Rooms
 instance used by its regular HTTP room service; owner grants are issued there.
 """
 from collections import deque

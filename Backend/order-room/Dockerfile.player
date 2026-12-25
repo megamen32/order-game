@@ -1,0 +1,10 @@
+# Private loopback-only staging image, not the deployed order-room image.
+# Official Python multiarch OCI index (immutable digest).
+FROM docker.io/library/python:3.13-slim@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /app
+COPY requirements-mcp.lock.txt /app/requirements-mcp.lock.txt
+RUN python3 -m pip --isolated install --no-cache-dir --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --no-deps -r /app/requirements-mcp.lock.txt
+COPY --chown=10001:10001 server.py mcp_player.py serve_player.py /app/
+USER 10001:10001
+ENTRYPOINT ["python3","-B","-u","/app/serve_player.py"]
