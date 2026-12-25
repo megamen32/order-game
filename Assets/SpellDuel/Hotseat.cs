@@ -84,7 +84,7 @@ namespace SpellDuel
         private const float TurnBannerDuration=1.5f;
         private void AnnounceLocalTurn() => turnBannerUntil=Time.unscaledTime+TurnBannerDuration;
         internal static bool TurnBannerVisible(float now,float until) => now<until;
-        private string ActiveSideName() => onlineMode ? (OnlineOwnTurn?"ВАШ ХОД":"ХОД СОПЕРНИКА") : aiMode ? localTurn.Side==0?"ВАШ ХОД":"ХОД ИИ" :
+        private string ActiveSideName() => onlineMode ? (OnlineOwnTurn?"СОБЕРИТЕ ЗАКЛИНАНИЕ":"ВЫ ГОТОВЫ") : aiMode ? localTurn.Side==0?"ВАШ ХОД":"ХОД ИИ" :
             localTurn.Side==0?"ХОД СИНИХ":"ХОД ЯНТАРНЫХ";
         private void DrawTurnIndicator(float width)
         {

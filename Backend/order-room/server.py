@@ -12,7 +12,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit, parse_qs
 
-PROTOCOL = 1
+PROTOCOL = 2
 TURN_SECONDS = 60
 IDLE_TTL = 30 * 60
 MAX_ROOMS = 128
@@ -121,13 +121,15 @@ class Room:
     name: str = ""
 
 def public(room):
-    active=0 if room.status!="planning" else (-1 if not room.turns[0] else 1)
+    finished=room.status=="finished"
     transcript=sha256((room.turns[0]+"\n"+room.turns[1]).encode("utf-8")).hexdigest() if room.status=="finished" else ""
     agreement=""
     if all(room.outcomes):
         agreement="agreed" if room.outcomes[0]==room.outcomes[1] else "different"
-    return dict(code=room.code,status=room.status,revision=room.revision,activeSide=active,
-                deadlineUnixMs=room.deadline,serverTimeUnixMs=wall_ms(),blue=room.turns[0],amber=room.turns[1],
+    return dict(code=room.code,status=room.status,revision=room.revision,activeSide=0,
+                blueReady=bool(room.turns[0]),amberReady=bool(room.turns[1]),
+                deadlineUnixMs=room.deadline,serverTimeUnixMs=wall_ms(),
+                blue=room.turns[0] if finished else "",amber=room.turns[1] if finished else "",
                 transcriptHash=transcript,resultState=agreement,
                 result=room.outcomes[0] if agreement=="agreed" else "")
 
@@ -135,13 +137,14 @@ def finish_turn(room,index,scenario,now):
     turns=list(room.turns);turns[index]=scenario
     finished=bool(turns[0] and turns[1])
     return replace(room,turns=tuple(turns),status="finished" if finished else "planning",
-                   revision=room.revision+1,deadline=0 if finished else now+TURN_SECONDS*1000,touched=now)
+                   revision=room.revision+1,deadline=0 if finished else room.deadline,touched=now)
 
 def advance(room,now):
-    while room.status=="planning" and now>=room.deadline:
-        index=0 if not room.turns[0] else 1
+    if room.status=="planning" and now>=room.deadline:
         deadline=room.deadline
-        room=finish_turn(room,index,empty_scenario((-1,1)[index],room.engine,room.physics),deadline)
+        for index in range(2):
+            if not room.turns[index]:
+                room=finish_turn(room,index,empty_scenario((-1,1)[index],room.engine,room.physics),deadline)
     return room
 
 class Rooms:
@@ -220,9 +223,13 @@ class Rooms:
                 if room.turns[index]==scenario:
                     return public(room)
                 raise RequestError(409,"turn already committed")
-            if (room.status!="planning" or (0 if not room.turns[0] else 1)!=index or
-                type(data.get("revision")) is not int or data["revision"]!=room.revision):
-                raise RequestError(409,"not current turn")
+            # Both seats act against the same planning revision. A commit by
+            # the other seat must not invalidate a concurrent request.
+            planning_revision=room.revision-sum(bool(turn) for turn in room.turns)
+            revision=data.get("revision")
+            if (room.status!="planning" or type(revision) is not int or
+                not planning_revision<=revision<=room.revision):
+                raise RequestError(409,"not current round")
             room=finish_turn(room,index,scenario,now);self.rooms[code]=room
             return public(room)
     def result(self,code,token,data):

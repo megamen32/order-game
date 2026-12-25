@@ -32,7 +32,7 @@ namespace SpellDuel
         // Unity -batchmode -nographics -projectPath ... -executeMethod SpellDuel.ArenaEditor.Smoke -quit
         [Serializable] private sealed class OnlineSmokeVersion
         {
-            public int protocol=1;
+            public int protocol=2;
             public string engineVersion=SandboxPresets.EngineVersion,physicsVersion=SandboxPresets.PhysicsVersion;
         }
         [Serializable] private sealed class OnlineSmokeJoin
@@ -73,13 +73,15 @@ namespace SpellDuel
             Require(a!=null&&a.side==-1&&a.state.status=="waiting","Created room.");
             var path=server+"/v1/rooms/"+a.state.code;
             var b=JsonUtility.FromJson<OnlineSmokeJoin>(OnlineSmokeHttp("POST",path+"/join",body));
-            Require(b!=null&&b.side==1&&b.state.activeSide==-1,"Joined room.");
+            Require(b!=null&&b.side==1&&b.state.activeSide==0&&DuelPrototype.CanPlanOnline(b.state,-1)&&DuelPrototype.CanPlanOnline(b.state,1),"Both seats plan immediately.");
             string Encode(int side,CardKind kind)=>SandboxPresets.Encode(new SandboxPresets.Scenario("Online",
                 new[]{new Lane(side,0,new[]{new Card(kind),new Card(CardKind.Push)})},0));
             var turnA=JsonUtility.ToJson(new OnlineSmokeTurn{revision=b.state.revision,scenario=Encode(-1,CardKind.CreateCube)});
             var afterA=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("POST",path+"/turn",turnA,a.token));
-            Require(afterA.activeSide==1,"Amber turn.");
-            var turnB=JsonUtility.ToJson(new OnlineSmokeTurn{revision=afterA.revision,scenario=Encode(1,CardKind.CreateWater)});
+            Require(afterA.activeSide==0&&afterA.blueReady&&!afterA.amberReady&&
+                string.IsNullOrEmpty(afterA.blue)&&string.IsNullOrEmpty(afterA.amber)&&afterA.deadlineUnixMs==b.state.deadlineUnixMs&&
+                !DuelPrototype.CanPlanOnline(afterA,-1)&&DuelPrototype.CanPlanOnline(afterA,1),"Commit stays hidden; second seat keeps the same deadline.");
+            var turnB=JsonUtility.ToJson(new OnlineSmokeTurn{revision=b.state.revision,scenario=Encode(1,CardKind.CreateWater)});
             var afterB=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("POST",path+"/turn",turnB,b.token));
             var other=JsonUtility.FromJson<DuelPrototype.OnlineRoomState>(OnlineSmokeHttp("GET",path,null,a.token));
             Require(afterB.status=="finished"&&afterB.transcriptHash==other.transcriptHash&&

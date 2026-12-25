@@ -1,7 +1,7 @@
 import json, threading, unittest, urllib.request, urllib.error
 from server import Rooms, BoundedServer, RequestError, empty_scenario, TURN_SECONDS
 
-VERSION=dict(protocol=1,engineVersion="7000.0.0b2",physicsVersion="7.0.0")
+VERSION=dict(protocol=2,engineVersion="7000.0.0b2",physicsVersion="7.0.0")
 def scene(side):return empty_scenario(side,VERSION["engineVersion"],VERSION["physicsVersion"])
 
 class RoomsTests(unittest.TestCase):
@@ -14,29 +14,78 @@ class RoomsTests(unittest.TestCase):
         self.assertEqual(got.exception.status,status)
     def test_two_seats_version_turn_idempotency_and_result(self):
         self.error(409,self.rooms.join,self.code,{**VERSION,"physicsVersion":"6.7.0"})
-        b=self.rooms.join(self.code,VERSION)["token"]
+        joined=self.rooms.join(self.code,VERSION)
+        b=joined["token"]; start=joined["state"]
+        self.assertEqual(start["activeSide"],0)
+        self.assertFalse(start["blueReady"]);self.assertFalse(start["amberReady"])
         self.error(409,self.rooms.join,self.code,VERSION)
         self.error(401,self.rooms.get,self.code,"")
-        self.error(409,self.rooms.submit,self.code,b,dict(revision=2,scenario=scene(1)))
         self.error(422,self.rooms.submit,self.code,self.a,dict(revision=2,scenario=scene(1)))
         self.error(409,self.rooms.submit,self.code,self.a,dict(revision=1,scenario=scene(-1)))
-        aturn=self.rooms.submit(self.code,self.a,dict(revision=2,scenario=scene(-1)))
-        self.assertEqual(aturn["activeSide"],1)
-        self.assertEqual(self.rooms.submit(self.code,self.a,dict(revision=2,scenario=scene(-1)))["revision"],3)
-        final=self.rooms.submit(self.code,b,dict(revision=3,scenario=scene(1)))
+        # Amber may commit first. The other client still has revision 2.
+        after_b=self.rooms.submit(self.code,b,dict(revision=2,scenario=scene(1)))
+        for state in (after_b,self.rooms.get(self.code,self.a),self.rooms.get(self.code,b)):
+            self.assertEqual(state["status"],"planning")
+            self.assertEqual(state["activeSide"],0)
+            self.assertFalse(state["blueReady"]);self.assertTrue(state["amberReady"])
+            self.assertEqual((state["blue"],state["amber"],state["transcriptHash"]),("","",""))
+            self.assertEqual(state["deadlineUnixMs"],start["deadlineUnixMs"])
+        self.assertEqual(self.rooms.submit(self.code,b,dict(revision=2,scenario=scene(1)))["revision"],3)
+        altered=json.loads(scene(1));altered["title"]="changed"
+        self.error(409,self.rooms.submit,self.code,b,dict(revision=3,scenario=json.dumps(altered)))
+        final=self.rooms.submit(self.code,self.a,dict(revision=2,scenario=scene(-1)))
         self.assertEqual(final["status"],"finished")
+        self.assertTrue(final["blueReady"] and final["amberReady"])
+        self.assertEqual((final["blue"],final["amber"]),(scene(-1),scene(1)))
         self.assertEqual(self.rooms.get(self.code,self.a)["transcriptHash"],final["transcriptHash"])
         x=dict(transcriptHash=final["transcriptHash"],verdict="LeftWins")
         self.rooms.result(self.code,self.a,x)
         self.assertEqual(self.rooms.result(self.code,b,x)["resultState"],"agreed")
+
+    def test_simultaneous_submissions_from_same_revision(self):
+        joined=self.rooms.join(self.code,VERSION)
+        b=joined["token"]; revision=joined["state"]["revision"]
+        barrier=threading.Barrier(2); results=[]; failures=[]
+        def submit(token,side):
+            try:
+                barrier.wait(timeout=3)
+                results.append(self.rooms.submit(self.code,token,dict(revision=revision,scenario=scene(side))))
+            except Exception as exc: failures.append(exc)
+        threads=[threading.Thread(target=submit,args=(self.a,-1)),threading.Thread(target=submit,args=(b,1))]
+        for t in threads:t.start()
+        for t in threads:t.join(5)
+        self.assertFalse(failures);self.assertEqual(len(results),2)
+        final=self.rooms.get(self.code,b)
+        self.assertEqual(final["status"],"finished")
+        self.assertEqual((final["blue"],final["amber"]),(scene(-1),scene(1)))
+        self.assertEqual(final["revision"],revision+2)
+        self.assertEqual(sorted(r["status"] for r in results),["finished","planning"])
+
+    def test_one_shared_timeout_preserves_committed_side(self):
+        joined=self.rooms.join(self.code,VERSION); b=joined["token"]
+        deadline=joined["state"]["deadlineUnixMs"]
+        self.now+=TURN_SECONDS*1000-1
+        committed=json.loads(scene(1));committed["title"]="Amber committed"
+        first=self.rooms.submit(self.code,b,dict(revision=2,scenario=json.dumps(committed)))
+        self.assertEqual(first["deadlineUnixMs"],deadline)
+        self.now+=1
+        final=self.rooms.get(self.code,b)
+        self.assertEqual(final["status"],"finished")
+        self.assertEqual(final["blue"],scene(-1))
+        self.assertEqual(json.loads(final["amber"]),committed)
+        self.error(409,self.rooms.submit,self.code,self.a,dict(revision=2,scenario=json.dumps({**json.loads(scene(-1)),"title":"late"})))
+
     def test_timeout_and_expiry(self):
         b=self.rooms.join(self.code,VERSION)["token"]
         self.now+=TURN_SECONDS*1000
-        self.assertEqual(self.rooms.get(self.code,b)["activeSide"],1)
-        self.now+=TURN_SECONDS*1000
-        self.assertEqual(self.rooms.get(self.code,b)["status"],"finished")
+        final=self.rooms.get(self.code,b)
+        self.assertEqual(final["status"],"finished")
+        self.assertEqual((final["blue"],final["amber"]),(scene(-1),scene(1)))
         self.now+=31*60*1000
         self.error(404,self.rooms.get,self.code,b)
+    def test_old_protocol_rejected(self):
+        self.error(422,self.rooms.create,{**VERSION,"protocol":1})
+
     def test_public_room_browser(self):
         # Default public; privacy remains opt-in and hides waiting rooms.
         public=self.rooms.create({**VERSION,"roomName":"Дуэль"})
@@ -104,7 +153,8 @@ class RoomsTests(unittest.TestCase):
         b=request(path+"/join",VERSION)
         s=request(path+"/turn",dict(revision=2,scenario=scene(-1)),a["token"])
         self.assertEqual(s["revision"],3)
-        s=request(path+"/turn",dict(revision=3,scenario=scene(1)),b["token"])
+        self.assertEqual((s["blue"],s["amber"]),("",""))
+        s=request(path+"/turn",dict(revision=2,scenario=scene(1)),b["token"])
         self.assertEqual(request(path,token=a["token"])["transcriptHash"],s["transcriptHash"])
 
 if __name__=="__main__":unittest.main()

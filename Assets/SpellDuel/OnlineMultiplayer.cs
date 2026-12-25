@@ -11,7 +11,7 @@ namespace SpellDuel
     {
         [Serializable] private sealed class OnlineVersion
         {
-            public int protocol=1;
+            public int protocol=2;
             public string engineVersion=SandboxPresets.EngineVersion, physicsVersion=SandboxPresets.PhysicsVersion;
             public bool isPublic;
             public string roomName="";
@@ -48,6 +48,7 @@ namespace SpellDuel
         {
             public string code,status,blue,amber,transcriptHash,resultState,result;
             public int revision,activeSide;
+            public bool blueReady,amberReady;
             public long deadlineUnixMs,serverTimeUnixMs;
         }
         [Serializable] private sealed class OnlineJoin
@@ -63,7 +64,13 @@ namespace SpellDuel
         private string onlineToken,onlineBaseUrl,onlineCodeInput="",onlineNotice="";
         private string onlineEndpointInput;
         private double onlineDeadline,onlineNextPoll;
-        private bool OnlineOwnTurn=>onlineMode&&!onlineLost&&!onlineSubmitting&&onlineState?.status=="planning"&&onlineState.activeSide==onlineSide;
+        internal static bool SideCommitted(OnlineRoomState state,int side)=>
+            state!=null&&(side==-1?state.blueReady:side==1&&state.amberReady);
+        internal static bool CanPlanOnline(OnlineRoomState state,int side)=>
+            (side==-1||side==1)&&state?.status=="planning"&&!SideCommitted(state,side);
+        private bool OnlineOwnTurn=>onlineMode&&!onlineLost&&!onlineSubmitting&&CanPlanOnline(onlineState,onlineSide);
+        private int OnlineLocalSide=>onlineSide<0?0:1;
+        private bool OnlineOpponentReady=>SideCommitted(onlineState,-onlineSide);
         private bool OnlineCanEdit(int side)=>OnlineOwnTurn && side==(onlineSide<0?0:1);
 
         internal static bool OnlineCodeValid(string code)=>code!=null&&code.Length==10&&code.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
@@ -151,7 +158,7 @@ namespace SpellDuel
             directoryRequested=true;
             if(!TryOnlineBase(onlineEndpointInput,out var url)){onlineNotice="Нужен HTTPS-адрес сервера";return;}
             onlineBaseUrl=url;
-            var query="/v1/rooms?protocol=1&engineVersion="+Uri.EscapeDataString(SandboxPresets.EngineVersion)+"&physicsVersion="+Uri.EscapeDataString(SandboxPresets.PhysicsVersion);
+            var query="/v1/rooms?protocol=2&engineVersion="+Uri.EscapeDataString(SandboxPresets.EngineVersion)+"&physicsVersion="+Uri.EscapeDataString(SandboxPresets.PhysicsVersion);
             StartCoroutine(OnlineRequest("GET",query,null,false,text=>{directoryRooms=ParseRoomDirectory(text);directoryScroll=Vector2.zero;onlineNotice="";}));
         }
 
@@ -223,7 +230,7 @@ namespace SpellDuel
             double now=Time.realtimeSinceStartupAsDouble;
             float time=(float)Math.Max(0,onlineDeadline-now);
             if(onlineState.status=="planning")
-                localTurn=new LocalTurn(onlineState.activeSide<0?0:1,onlineState.activeSide<0?1:2,time);
+                localTurn=new LocalTurn(OnlineLocalSide,1,time);
             if(onlineBusy||now<onlineNextPoll)return;
             if(OnlineOwnTurn&&time<=2f){SubmitOnlineTurn();return;}
             if(onlineState.status=="finished"&&reveal&&!onlineResultSent&&!string.IsNullOrEmpty(onlineState.transcriptHash))
@@ -254,22 +261,26 @@ namespace SpellDuel
         {
             if(next==null||!OnlineCodeValid(next.code)||next.revision<1||
                 (next.status!="waiting"&&next.status!="planning"&&next.status!="finished")||
-                next.status=="planning"&&(next.activeSide!=-1&&next.activeSide!=1)||
+                next.activeSide!=0||
+                next.status=="planning"&&(!string.IsNullOrEmpty(next.blue)||!string.IsNullOrEmpty(next.amber))||
                 onlineState!=null&&(onlineState.code!=next.code||next.revision<onlineState.revision))
             {onlineNotice="Неверное состояние комнаты";return;}
             Lane[] blue=null,amber=null;
             if(!string.IsNullOrEmpty(next.blue)&&!TryOnlineSide(next.blue,-1,out blue)||
                 !string.IsNullOrEmpty(next.amber)&&!TryOnlineSide(next.amber,1,out amber)||
-                next.status=="finished"&&(blue==null||amber==null||string.IsNullOrEmpty(next.transcriptHash)))
+                next.status=="finished"&&(blue==null||amber==null||!next.blueReady||!next.amberReady||string.IsNullOrEmpty(next.transcriptHash)))
             {onlineNotice="Несовместимые заклинания";onlineLost=true;return;}
+            var previousStatus=onlineState?.status;
             bool changed=onlineState==null||next.revision!=onlineState.revision;
             onlineState=next;onlineNotice="";
             onlineDeadline=Time.realtimeSinceStartupAsDouble+
                 Math.Max(0,Math.Min(60,(next.deadlineUnixMs-next.serverTimeUnixMs)/1000.0));
-            if(!changed)return;
+            localTurn=new LocalTurn(OnlineLocalSide,1,(float)Math.Max(0,onlineDeadline-Time.realtimeSinceStartupAsDouble));
+            // A peer's ready flag is not a new turn. Preserve the player's
+            // current cards, selection and undo history until both are committed.
+            if(!changed || previousStatus=="planning"&&next.status=="planning")return;
             var local=Lanes();
             var merged=(blue??local.Where(l=>l.Side==-1).ToArray()).Concat(amber??local.Where(l=>l.Side==1).ToArray()).ToArray();
-            localTurn=new LocalTurn(next.activeSide==1?1:0,next.activeSide==1?2:1,(float)Math.Max(0,onlineDeadline-Time.realtimeSinceStartupAsDouble));
             loadingPreset=true;
             try{ApplySavedRows(merged);Refresh();PreservePreviewTick(0);UpdateReplayFrame();}
             finally{loadingPreset=false;}
@@ -290,10 +301,11 @@ namespace SpellDuel
                 return verdict==RoundVerdict.LeftWins?"ПОБЕДА СИНИХ":verdict==RoundVerdict.RightWins?"ПОБЕДА ЯНТАРНЫХ":"НИЧЬЯ";
             }
             int sec=Mathf.Clamp(Mathf.CeilToInt(localTurn.Remaining),0,60);
-            return $"{(OnlineOwnTurn?"ВАШ ХОД":"ХОД СОПЕРНИКА")} · {sec/60:00}:{sec%60:00}";
+            var label=SideCommitted(onlineState,onlineSide)?"ВЫ ГОТОВЫ":OnlineOpponentReady?"СОПЕРНИК ГОТОВ":"ВАШ ХОД";
+            return $"{label} · {sec/60:00}:{sec%60:00}";
         }
         private string OnlineActionLabel()=>onlineLost?"Нет связи":onlineState?.status=="waiting"?"Копировать код":
-            onlineState?.status=="finished"?"В песочницу":OnlineOwnTurn?"Отправить ход":"Ход соперника";
+            onlineState?.status=="finished"?"В песочницу":OnlineOwnTurn?"Подтвердить ход":"Ждём соперника";
         private bool OnlineActionEnabled=>!onlineLost&&(onlineState?.status=="waiting"||onlineState?.status=="finished"||OnlineOwnTurn&&!onlineBusy);
 #if UNITY_WEBGL && !UNITY_EDITOR
         [System.Runtime.InteropServices.DllImport("__Internal")]

@@ -14,6 +14,9 @@ namespace SpellDuel
                 throw new InvalidOperationException("Bundled Cyrillic font not loaded");
             ArenaEditor.WebRuntimeUxSmoke();
             ArenaEditor.OnlineDirectorySmoke();
+            ArenaEditor.OnlineProtocolSmoke();
+            if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ORDER_ONLINE_TEST_URL")))
+                ArenaEditor.OnlineNetworkSmoke();
             OrderBranding.Apply();
             ArenaEditor.CameraPanSmoke();
             ArenaEditor.ReplayInterpolationSmoke();
