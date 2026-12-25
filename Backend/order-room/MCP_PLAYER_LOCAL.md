@@ -11,19 +11,22 @@ changed by these files.
 - Official Python MCP SDK, stateful Streamable HTTP `/mcp` and JSON responses.
   No legacy `/sse` or `/messages/` routes. Local host validation and Origin
   rejection are enabled. The application's factory does not start a listener.
-- `list_rooms`, `get_rules`, `join_room`, `get_match`, `submit_turn`,
-  `get_result` are the only tools. There is no shell, generic network or admin
+- `list_rooms`, `get_rules`, `get_join_challenge`, `join_room`, `get_match`,
+  `submit_turn`, `get_result` are the only tools. There is no shell, generic network or admin
   interface. The room bearer stays in the adapter; MCP clients cannot read it or
   specify another seat's token. Public directory excludes private rooms.
 - One ordinary second-player seat per SDK session. Own room state is retrieved
   through the existing authenticated room methods. Unrevealed opponent cards
   remain hidden until both commitments or shared timeout; the server still
   permits identical retry of a committed turn, rejecting altered retries.
-- One-shot room-bound owner consent must be checked by a **trusted host callback**
-  before `Rooms.join`; without a callback the adapter rejects all joins. A tool
-  caller cannot self-attest approval. An invalid version after grant validation
-  may consume the grant, intentionally failing closed. There is no user-facing
-  grant issuance or production authorization service in this source-only phase.
+- The agent calls `get_join_challenge` and gives the challenge to the human
+  room host. The host's existing authenticated room API explicitly issues a
+  one-time grant for that challenge and guest seat. The adapter binds the grant
+  to its own SDK session; a different session cannot spend it. Only a host
+  bearer can issue or revoke grants. Invalid/unknown/occupied private rooms all
+  produce the same invalid-grant error for an unapproved MCP caller. Grant
+  validation and consumption are atomic with normal seat allocation. Wrong
+  versions do not consume a grant; a successful join (human or agent) does.
 - Room service bounds are retained; an MCP session has a 120-second idle timeout,
   a 30-minute maximum age, 30 tool requests per 10 seconds, 32 concurrent SDK and
   local player sessions, and a request body limit of 128 KiB. No background
@@ -40,21 +43,37 @@ python -m unittest -v test_server test_mcp_player
 
 The transport tests start a loopback-only ephemeral server, use the official
 MCP client for initialize, tools/list and tools/call, and use the same room
-service as an ordinary human seat. The fixture authorizer permits only one
-explicit, synthetic room grant. They check a forbidden origin and absent legacy
-paths, wrong grant/version/side/card/revision, hidden turns, simultaneous
-transcript equality, idempotent retry, deadline, session and rate bounds.
+service as an ordinary human seat. The synthetic human uses the real HTTP room API with its bearer and WebGL
+Origin; the official MCP client uses the same in-memory `Rooms` singleton.
+No fixture bypass or self-attested MCP consent is used. They check a forbidden origin and absent legacy paths, owner authentication,
+explicit confirmation, grant role/session/room scope, expiry/revocation/replay,
+atomic single consumption, wrong version/side/card/revision, hidden turns,
+simultaneous transcript equality, idempotent retry, deadline, session and rate
+bounds.
 
 ## Gate before publication
 
-Implement and test trusted grant issuance/consumption in the actual owner's
-match UI or authentication layer; the existing browser room service does not
-provide that contract today. Integrate the SDK ASGI application with the same
-running production singleton (or an explicitly scoped authenticated HTTP
-adapter), with approved HTTPS Host/Origin/auth configuration and edge limits.
+Integrate the already-tested owner-grant contract into an actual WebGL host UI:
+show the specific MCP session challenge, wait for the human's explicit approval,
+issue the grant with the host bearer, and return only the grant to the intended
+agent. The source-only contract is:
+
+- `POST /v1/rooms/{code}/mcp-grant` with the existing host bearer and body
+  `{confirm: true, side: 1, sessionChallenge: <challenge>}`. Response 201 contains
+  a one-time grant and its expiration (120 seconds).
+- `POST /v1/rooms/{code}/mcp-grant-revoke` with the host bearer cancels an unused
+  grant. A subsequent issuance invalidates an earlier one.
+- MCP `join_room` accepts the grant, room code and compatible versions, not a
+  token or user-selected session challenge. The server consumes the grant
+  atomically with joining the ordinary second seat.
+
+Integrate the SDK ASGI application with the same running production singleton
+(or an explicitly scoped authenticated HTTP adapter), with approved HTTPS
+Host/Origin/auth configuration and edge limits. Actual WebGL UI and physics
+validation remain unverified; tests exercise the real WebGL room HTTP contract,
+not a Unity browser client.
 Verify real human WebGL vs official remote MCP client end-to-end, including a
 verified deterministic physics preview/replay or headless engine. This adapter
 exposes only peer agreement and the transcript, never claims server-authoritative
-physics. Do not publish an unauthenticated MCP endpoint or use the local test
-callback in production. Additional tools (`create_room`, physics preview) remain
+physics. Do not publish an unauthenticated MCP endpoint or skip the human confirmation UI. Additional tools (`create_room`, physics preview) remain
 roadmap items rather than silently broadening this local surface.

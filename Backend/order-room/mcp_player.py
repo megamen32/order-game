@@ -1,19 +1,20 @@
 """Local Streamable HTTP player adapter for the Order room service.
 
-No deployment entry point is provided. A host must supply trusted join consent
-and pass the *same* Rooms instance used by its regular HTTP room service.
+No deployment entry point is provided. A host must pass the *same* Rooms
+instance used by its regular HTTP room service; owner grants are issued there.
 """
 from collections import deque
 from dataclasses import dataclass, field
+from secrets import token_urlsafe
 from threading import RLock
 from time import monotonic
-from typing import Callable
 from weakref import WeakKeyDictionary
 
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from server import CREATORS, KINDS, MODIFIERS, MAX_BODY, PROTOCOL, ROOM_RE, TURN_SECONDS, Rooms
+from server import (CREATORS, KINDS, MODIFIERS, MAX_BODY, MCP_GRANT_TTL_SECONDS,
+                    PROTOCOL, ROOM_RE, TURN_SECONDS, Rooms)
 
 MAX_SESSIONS = 32
 SESSION_IDLE_SECONDS = 120
@@ -27,6 +28,7 @@ class _Player:
     created: float
     touched: float
     requests: deque = field(default_factory=deque)
+    challenge: str = field(default_factory=lambda: token_urlsafe(32))
     room_code: str = ''
     token: str = ''
     side: int = 0
@@ -34,9 +36,8 @@ class _Player:
 
 class _Players:
     """One private seat per SDK session; tokens never leave this boundary."""
-    def __init__(self, rooms: Rooms, authorize_join: Callable[[str, str], bool], clock=monotonic):
+    def __init__(self, rooms: Rooms, clock=monotonic):
         self.rooms = rooms
-        self.authorize_join = authorize_join
         self.clock = clock
         self.lock = RLock()
         # When the SDK closes a session its seat credentials become unreachable.
@@ -72,6 +73,7 @@ class _Players:
             return {
                 'protocol': PROTOCOL,
                 'planningSeconds': TURN_SECONDS,
+                'ownerGrantSeconds': MCP_GRANT_TTL_SECONDS,
                 'cardKinds': sorted(KINDS),
                 'cardModifiers': sorted(MODIFIERS),
                 'scenarioVersion': 1,
@@ -88,6 +90,14 @@ class _Players:
                 'resultAuthority': 'The server validates and reveals the common transcript, not Unity physics.',
             }
 
+    def join_challenge(self, session):
+        with self.lock:
+            player = self._player(session)
+            if player.room_code:
+                raise ValueError('this session already owns one room seat')
+            return {'sessionChallenge': player.challenge, 'side': 1,
+                    'ownerGrantSeconds': MCP_GRANT_TTL_SECONDS}
+
     def join(self, session, room_code, consent_grant, version):
         with self.lock:
             player = self._player(session)
@@ -95,11 +105,9 @@ class _Players:
                 raise ValueError('this session already owns one room seat')
             if not ROOM_RE.fullmatch(room_code) or not 1 <= len(consent_grant) <= 256:
                 raise ValueError('invalid join request')
-            # No self-attested boolean: a trusted host must validate a room-bound
-            # owner consent grant, one-time and outside this MCP tool surface.
-            if not self.authorize_join(room_code, consent_grant):
-                raise ValueError('room-specific owner consent required')
-            joined = self.rooms.join(room_code, version)
+            # The ordinary room host issues and consumes the grant through
+            # server-owned authenticated state; no MCP caller can self-attest.
+            joined = self.rooms.join_mcp(room_code, version, consent_grant, player.challenge)
             player.room_code, player.token, player.side = room_code, joined['token'], joined['side']
             return {'side': player.side, 'state': joined['state']}
 
@@ -126,14 +134,14 @@ class _Players:
                 'resultState': state['resultState'], 'result': state['result'], 'serverAuthoritative': False}
 
 
-def create_player_mcp(rooms: Rooms, *, authorize_join: Callable[[str, str], bool] | None = None) -> FastMCP:
+def create_player_mcp(rooms: Rooms) -> FastMCP:
     """Build a local-only, stateful SDK Streamable HTTP application.
 
-    By default all joins are denied. The host must separately verify owner
-    consent and supply a room-bound one-time grant validator before enabling
-    joins. This source adapter does not provide OAuth/production ingress setup.
+    A join requires a room-host-issued, one-time grant for the exact SDK
+    session challenge. This source adapter does not provide production ingress
+    or a WebGL confirmation UI.
     """
-    players = _Players(rooms, authorize_join or (lambda _code, _grant: False))
+    players = _Players(rooms)
     mcp = FastMCP(
         'order-player',
         instructions='Play one ordinary room seat with a room-bound owner consent grant. No admin tools.',
@@ -159,6 +167,11 @@ def create_player_mcp(rooms: Rooms, *, authorize_join: Callable[[str, str], bool
     def get_rules(ctx: Context) -> dict:
         """Get server-validated card types, scenario bounds and planning time."""
         return players.rules(ctx.session)
+
+    @mcp.tool()
+    def get_join_challenge(ctx: Context) -> dict:
+        """Obtain the session challenge to show the human room host for explicit approval."""
+        return players.join_challenge(ctx.session)
 
     @mcp.tool()
     def join_room(room_code: str, consent_grant: str, protocol: int, engine_version: str, physics_version: str, ctx: Context) -> dict:

@@ -16,7 +16,7 @@ except ImportError as exc:
 
 from mcp_player import (create_player_mcp, _Players, MAX_REQUESTS, MAX_SESSIONS,
                         SESSION_IDLE_SECONDS, SESSION_MAX_AGE_SECONDS, REQUEST_WINDOW_SECONDS)
-from server import Rooms, PROTOCOL, TURN_SECONDS
+from server import BoundedServer, Rooms, PROTOCOL, TURN_SECONDS
 from test_server import scene, VERSION
 
 
@@ -24,17 +24,14 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.now = int(time.time() * 1000)
         self.rooms = Rooms(clock=lambda: self.now)
-        self.host = self.rooms.create(VERSION)
-        self.private = self.rooms.create({**VERSION, "isPublic": False})
+        self.room_server = BoundedServer(('127.0.0.1', 0), self.rooms)
+        self.room_thread = threading.Thread(target=self.room_server.serve_forever, daemon=True)
+        self.room_thread.start()
+        self.room_url = f'http://127.0.0.1:{self.room_server.server_port}'
+        self.host = await self.human_request('POST', '/v1/rooms', VERSION, expected=201)
+        self.private = await self.human_request('POST', '/v1/rooms', {**VERSION, 'isPublic': False}, expected=201)
         self.code = self.host['state']['code']
-        self.grants = {(self.code, 'owner-grant')}
-        def authorize(code, grant):
-            item = (code, grant)
-            if item not in self.grants:
-                return False
-            self.grants.remove(item)
-            return True
-        mcp = create_player_mcp(self.rooms, authorize_join=authorize)
+        mcp = create_player_mcp(self.rooms)
         sock = socket.socket()
         sock.bind(('127.0.0.1', 0))
         self.port = sock.getsockname()[1]
@@ -51,6 +48,30 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.server.should_exit = True
         await asyncio.to_thread(self.thread.join, 5)
+        await asyncio.to_thread(self.room_server.shutdown)
+        self.room_server.server_close()
+        await asyncio.to_thread(self.room_thread.join, 5)
+
+    async def human_request(self, method, path, data=None, *, token=None, expected=200):
+        headers = {'Origin': 'https://spellduel.bezrabotnyi.com'}
+        if token:
+            headers['Authorization'] = f'Bearer {token}'
+        async with httpx.AsyncClient() as http:
+            response = await http.request(method, self.room_url + path, json=data, headers=headers)
+        self.assertEqual(response.status_code, expected, response.text)
+        self.assertEqual(response.headers.get('Access-Control-Allow-Origin'), headers['Origin'])
+        return response.json()
+
+    async def owner_grant(self, client, host=None):
+        host = host or self.host
+        code = host['state']['code']
+        challenge = await self.invoke(client, 'get_join_challenge')
+        grant = await self.human_request('POST', f'/v1/rooms/{code}/mcp-grant',
+            {'confirm': True, 'side': 1, 'sessionChallenge': challenge['sessionChallenge']},
+            token=host['token'], expected=201)
+        self.assertEqual(grant['roomCode'], code)
+        self.assertEqual(grant['side'], 1)
+        return grant['grant']
 
     async def invoke(self, client, name, args=None, *, error=False):
         result = await client.call_tool(name, args or {})
@@ -60,7 +81,7 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
         return result.structuredContent or json.loads(result.content[0].text)
 
     @staticmethod
-    def join_args(code, grant='owner-grant', physics=None):
+    def join_args(code, grant, physics=None):
         return dict(room_code=code, consent_grant=grant, engine_version=VERSION['engineVersion'],
                     physics_version=physics or VERSION['physicsVersion'], protocol=PROTOCOL)
 
@@ -69,7 +90,7 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
             initialized = await peer.initialize()
             self.assertTrue(initialized.protocolVersion)
             names = {tool.name for tool in (await peer.list_tools()).tools}
-            self.assertEqual(names, {'list_rooms','get_rules','join_room','get_match','submit_turn','get_result'})
+            self.assertEqual(names, {'list_rooms','get_rules','get_join_challenge','join_room','get_match','submit_turn','get_result'})
             rooms = await self.invoke(peer, 'list_rooms', dict(protocol=PROTOCOL, engine_version=VERSION['engineVersion'], physics_version=VERSION['physicsVersion']))
             self.assertEqual([item['code'] for item in rooms['rooms']], [self.code])
             self.assertNotIn('token', str(rooms))
@@ -77,25 +98,30 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('CreateCube', rules['cardKinds'])
             await self.invoke(peer, 'get_match', error=True)
             await self.invoke(peer, 'join_room', self.join_args(self.code, 'wrong'), error=True)
-            # Wrong version is rejected by the canonical room service, not accepted by this adapter.
-            self.grants.add((self.code, 'wrong-version-grant'))
-            await self.invoke(peer, 'join_room', self.join_args(self.code, 'wrong-version-grant', 'bad'), error=True)
-            joined = await self.invoke(peer, 'join_room', self.join_args(self.code))
+            grant = await self.owner_grant(peer)
+            # A different MCP session cannot spend a valid room-host grant.
+            async with streamable_http_client(self.url) as (r2, w2, _), ClientSession(r2, w2) as second:
+                await second.initialize()
+                await self.invoke(second, 'get_match', error=True)
+                await self.invoke(second, 'join_room', self.join_args(self.code, grant), error=True)
+            await self.invoke(peer, 'join_room', self.join_args(self.code, grant, 'bad'), error=True)
+            joined = await self.invoke(peer, 'join_room', self.join_args(self.code, grant))
             self.assertEqual(joined['side'], 1)
             self.assertEqual(joined['state']['status'], 'planning')
             self.assertNotIn('token', str(joined))
+            self.assertNotIn(grant, str(joined))
             revision = joined['state']['revision']
-            await self.invoke(peer, 'join_room', self.join_args(self.private['state']['code']), error=True)
+            await self.invoke(peer, 'join_room', self.join_args(self.private['state']['code'], grant), error=True)
             async with streamable_http_client(self.url) as (r2, w2, _), ClientSession(r2, w2) as second:
                 await second.initialize()
                 await self.invoke(second, 'get_match', error=True)
                 await self.invoke(second, 'submit_turn', {'revision': revision, 'scenario': scene(1)}, error=True)
-                await self.invoke(second, 'join_room', self.join_args(self.code), error=True)
+                await self.invoke(second, 'join_room', self.join_args(self.code, grant), error=True)
             await self.invoke(peer, 'submit_turn', {'revision': revision, 'scenario': scene(-1)}, error=True)
             bad = json.loads(scene(1)); bad['rows'][0]['cards'] = [{'kind':'Forbidden','modifier':'None'}]
             await self.invoke(peer, 'submit_turn', {'revision': revision, 'scenario': json.dumps(bad)}, error=True)
             await self.invoke(peer, 'submit_turn', {'revision': revision - 1, 'scenario': scene(1)}, error=True)
-            first = self.rooms.submit(self.code, self.host['token'], {'revision': revision, 'scenario': scene(-1)})
+            first = await self.human_request('POST', f'/v1/rooms/{self.code}/turn', {'revision': revision, 'scenario': scene(-1)}, token=self.host['token'])
             observed = await self.invoke(peer, 'get_match')
             self.assertTrue(observed['state']['blueReady'])
             self.assertEqual(observed['state']['blue'], '')
@@ -103,7 +129,7 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(observed['state']['deadlineUnixMs'], first['deadlineUnixMs'])
             final = await self.invoke(peer, 'submit_turn', {'revision': revision, 'scenario': scene(1)})
             self.assertEqual(final['state']['status'], 'finished')
-            human = self.rooms.get(self.code, self.host['token'])
+            human = await self.human_request('GET', f'/v1/rooms/{self.code}', token=self.host['token'])
             self.assertEqual(final['state']['transcriptHash'], human['transcriptHash'])
             self.assertEqual(final['state']['blue'], human['blue'])
             self.assertEqual(final['state']['amber'], human['amber'])
@@ -116,6 +142,26 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(result['serverAuthoritative'])
             self.assertEqual(result['transcriptHash'], human['transcriptHash'])
 
+    async def test_private_grant_http_revocation_and_scope(self):
+        code = self.private['state']['code']
+        async with streamable_http_client(self.url) as (read, write, _), ClientSession(read, write) as peer:
+            await peer.initialize()
+            challenge = (await self.invoke(peer, 'get_join_challenge'))['sessionChallenge']
+            grant_path = f'/v1/rooms/{code}/mcp-grant'
+            payload = {'confirm': True, 'side': 1, 'sessionChallenge': challenge}
+            await self.human_request('POST', grant_path, payload, token=self.host['token'], expected=403)
+            await self.human_request('POST', grant_path, {**payload, 'confirm': False}, token=self.private['token'], expected=422)
+            grant = (await self.human_request('POST', grant_path, payload, token=self.private['token'], expected=201))['grant']
+            await self.human_request('POST', grant_path + '-revoke', token=self.private['token'])
+            await self.invoke(peer, 'join_room', self.join_args(code, grant), error=True)
+            visible = await self.invoke(peer, 'list_rooms', dict(protocol=PROTOCOL, engine_version=VERSION['engineVersion'], physics_version=VERSION['physicsVersion']))
+            self.assertNotIn(code, [r['code'] for r in visible['rooms']])
+            fresh = await self.owner_grant(peer, self.private)
+            joined = await self.invoke(peer, 'join_room', self.join_args(code, fresh))
+            self.assertEqual(joined['side'], 1)
+            self.assertEqual(joined['state']['code'], code)
+            self.assertNotIn('grant', joined['state'])
+
     async def test_deadline_and_transport_only(self):
         async with httpx.AsyncClient() as http:
             self.assertEqual((await http.get(self.url.replace('/mcp', '/sse'))).status_code, 404)
@@ -125,7 +171,8 @@ class PlayerMcpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(bad.status_code, 403)
         async with streamable_http_client(self.url) as (read, write, _), ClientSession(read, write) as peer:
             await peer.initialize()
-            joined = await self.invoke(peer, 'join_room', self.join_args(self.code))
+            grant = await self.owner_grant(peer)
+            joined = await self.invoke(peer, 'join_room', self.join_args(self.code, grant))
             self.now += TURN_SECONDS * 1000
             late = json.loads(scene(1)); late['title']='too late'
             await self.invoke(peer, 'submit_turn', {'revision':joined['state']['revision'], 'scenario':json.dumps(late)}, error=True)
@@ -140,7 +187,7 @@ class PlayerLimitsTests(unittest.TestCase):
     def test_rate_and_expired_seat(self):
         now = [0.]
         rooms = Rooms()
-        adapter = _Players(rooms, lambda _code, _grant: False, clock=lambda: now[0])
+        adapter = _Players(rooms, clock=lambda: now[0])
         session = self.Session()
         for _ in range(MAX_REQUESTS):
             adapter.rules(session)
@@ -154,7 +201,7 @@ class PlayerLimitsTests(unittest.TestCase):
 
     def test_session_capacity_and_scope(self):
         now = [0.]
-        adapter = _Players(Rooms(), lambda _code, _grant: False, clock=lambda: now[0])
+        adapter = _Players(Rooms(), clock=lambda: now[0])
         sessions = [self.Session() for _ in range(MAX_SESSIONS)]
         for session in sessions:
             adapter.rules(session)

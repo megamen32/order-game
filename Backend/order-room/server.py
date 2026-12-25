@@ -17,6 +17,8 @@ TURN_SECONDS = 60
 IDLE_TTL = 30 * 60
 MAX_ROOMS = 128
 MAX_BODY = 128 * 1024
+MCP_GRANT_TTL_SECONDS = 120
+TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 ROOM_RE = re.compile(r"^[A-F0-9]{10}$")
 VERS_RE = re.compile(r"^[A-Za-z0-9.\-]{1,32}$")
 KINDS = frozenset("CreateCube Push Shrink Spin CreateSphere Grow Compress Heavier Lighter Split Pause Attract Freeze Link RepulseArea Anchor Reflect Repel Function Fire Chill CreateWater CreateIce".split())
@@ -106,6 +108,13 @@ def empty_scenario(side,engine,physics):
                           hasLoopRegion=False,loopInTick=-1,loopOutTick=-1,rows=[dict(identity=[side,0],cards=[])]))
 
 @dataclass(frozen=True)
+class McpGrant:
+    token_hash: bytes
+    session_hash: bytes
+    side: int
+    expires: int
+
+@dataclass(frozen=True)
 class Room:
     code: str
     engine: str
@@ -119,6 +128,7 @@ class Room:
     touched: int
     listed: bool = False
     name: str = ""
+    mcp_grant: McpGrant | None = None
 
 def public(room):
     finished=room.status=="finished"
@@ -165,7 +175,7 @@ class Rooms:
         room=advance(room,now);self.rooms[code]=room
         return room
     def _auth(self,room,token):
-        if not isinstance(token,str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}",token):
+        if not isinstance(token,str) or not TOKEN_RE.fullmatch(token):
             raise RequestError(401,"authorization required")
         h=digest(token)
         for i,seat in enumerate(room.seats):
@@ -197,16 +207,63 @@ class Rooms:
             room=Room(code,engine,physics,(digest(token),b""),("",""),("",""),"waiting",1,0,now,listed,name if listed else "")
             self.rooms[code]=room
             return dict(token=token,side=-1,state=public(room))
+    def _join_waiting(self,room,versions,now):
+        # Called only under self.lock. Both human and MCP guests occupy exactly
+        # the same second seat and invalidate any outstanding guest grant.
+        if versions!=(room.engine,room.physics) or room.status!="waiting":
+            raise RequestError(409,"room full or physics mismatch")
+        token=secrets.token_urlsafe(32)
+        room=replace(room,seats=(room.seats[0],digest(token)),status="planning",
+                     revision=room.revision+1,deadline=now+TURN_SECONDS*1000,
+                     touched=now,mcp_grant=None)
+        self.rooms[room.code]=room
+        return dict(token=token,side=1,state=public(room))
     def join(self,code,data):
         versions=self._versions(data)
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
-            if versions!=(room.engine,room.physics) or room.status!="waiting":
-                raise RequestError(409,"room full or physics mismatch")
-            token=secrets.token_urlsafe(32)
-            room=replace(room,seats=(room.seats[0],digest(token)),status="planning",revision=room.revision+1,deadline=now+TURN_SECONDS*1000,touched=now)
-            self.rooms[code]=room
-            return dict(token=token,side=1,state=public(room))
+            return self._join_waiting(room,versions,now)
+    def _mcp_owner(self,room,token):
+        if self._auth(room,token)!=0:
+            raise RequestError(403,"only the room host may grant the guest seat")
+    def issue_mcp_grant(self,code,token,data):
+        # The actual host must explicitly consent to this particular session
+        # challenge and right seat. Only its existing room bearer can issue it.
+        with self.lock:
+            now=self.clock();self._cleanup(now);room=self._load(code,now)
+            self._mcp_owner(room,token)
+            challenge=data.get("sessionChallenge")
+            if (data.get("confirm") is not True or type(data.get("side")) is not int or
+                data["side"]!=1 or not isinstance(challenge,str) or not TOKEN_RE.fullmatch(challenge)):
+                raise RequestError(422,"explicit host consent, guest side and session challenge required")
+            if room.status!="waiting":
+                raise RequestError(409,"room is not waiting for a guest")
+            grant=secrets.token_urlsafe(32)
+            expiry=now+MCP_GRANT_TTL_SECONDS*1000
+            self.rooms[code]=replace(room,mcp_grant=McpGrant(digest(grant),digest(challenge),1,expiry),touched=now)
+            return dict(grant=grant,roomCode=code,side=1,expiresUnixMs=expiry)
+    def revoke_mcp_grant(self,code,token):
+        with self.lock:
+            now=self.clock();self._cleanup(now);room=self._load(code,now)
+            self._mcp_owner(room,token)
+            self.rooms[code]=replace(room,mcp_grant=None,touched=now)
+            return dict(revoked=True)
+    def join_mcp(self,code,data,grant,challenge):
+        if not all(isinstance(value,str) and TOKEN_RE.fullmatch(value) for value in (grant,challenge)):
+            raise RequestError(403,"valid room-bound MCP grant required")
+        with self.lock:
+            now=self.clock();self._cleanup(now)
+            # An unauthenticated MCP request must not reveal whether an
+            # arbitrary private room exists, is occupied, or is expired.
+            room=self.rooms.get(code) if isinstance(code,str) and ROOM_RE.fullmatch(code) else None
+            auth=room.mcp_grant if room is not None and room.status=="waiting" else None
+            if (auth is None or auth.side!=1 or now>=auth.expires or
+                not compare_digest(auth.token_hash,digest(grant)) or
+                not compare_digest(auth.session_hash,digest(challenge))):
+                raise RequestError(403,"valid room-bound MCP grant required")
+            # Version validation and seat allocation remain atomic with grant
+            # consumption. A mere failed validation never grants a seat.
+            return self._join_waiting(room,self._versions(data),now)
     def get(self,code,token):
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
@@ -323,6 +380,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_json(200,self.server.rooms.get(code,self.token()))
                 if method=="POST" and len(parts)==4:
                     if parts[3]=="join":return self.send_json(200,self.server.rooms.join(code,self.body()))
+                    if parts[3]=="mcp-grant":return self.send_json(201,self.server.rooms.issue_mcp_grant(code,self.token(),self.body()))
+                    if parts[3]=="mcp-grant-revoke":return self.send_json(200,self.server.rooms.revoke_mcp_grant(code,self.token()))
                     if parts[3]=="turn":return self.send_json(200,self.server.rooms.submit(code,self.token(),self.body()))
                     if parts[3]=="result":return self.send_json(200,self.server.rooms.result(code,self.token(),self.body()))
             raise RequestError(404,"not found")

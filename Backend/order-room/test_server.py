@@ -157,4 +157,82 @@ class RoomsTests(unittest.TestCase):
         s=request(path+"/turn",dict(revision=2,scenario=scene(1)),b["token"])
         self.assertEqual(request(path,token=a["token"])["transcriptHash"],s["transcriptHash"])
 
+
+class McpGrantsTests(unittest.TestCase):
+    """An ordinary room host, not an agent, explicitly grants one second seat."""
+    def setUp(self):
+        self.now = 100000
+        self.rooms = Rooms(clock=lambda: self.now)
+        self.host = self.rooms.create({**VERSION, 'isPublic': False})
+        self.code = self.host['state']['code']
+        self.other = self.rooms.create(VERSION)
+        self.other_code = self.other['state']['code']
+        self.challenge = 'A' * 43
+        self.other_challenge = 'B' * 43
+
+    def reject(self, status, fn, *args):
+        with self.assertRaises(RequestError) as err:
+            fn(*args)
+        self.assertEqual(err.exception.status, status)
+
+    def issue(self, challenge=None):
+        return self.rooms.issue_mcp_grant(self.code, self.host['token'],
+                                          {'confirm': True, 'side': 1, 'sessionChallenge': challenge or self.challenge})
+
+    def join(self, grant, challenge=None, *, code=None, version=None):
+        return self.rooms.join_mcp(code or self.code, version or VERSION, grant, challenge or self.challenge)
+
+    def test_grant_requires_owner_confirmation_and_exact_scope(self):
+        self.reject(403, self.rooms.issue_mcp_grant, self.code, self.other['token'],
+                    {'confirm': True, 'side': 1, 'sessionChallenge': self.challenge})
+        for bad in ({'confirm': False, 'side': 1, 'sessionChallenge': self.challenge},
+                    {'confirm': True, 'side': -1, 'sessionChallenge': self.challenge},
+                    {'confirm': True, 'side': True, 'sessionChallenge': self.challenge},
+                    {'confirm': True, 'side': 1, 'sessionChallenge': 'short'}):
+            self.reject(422, self.rooms.issue_mcp_grant, self.code, self.host['token'], bad)
+        self.assertNotIn(self.code, [x['code'] for x in self.rooms.list_open(VERSION)])
+        grant = self.issue()['grant']
+        self.assertNotIn('grant', self.rooms.get(self.code, self.host['token']))
+        self.assertNotIn(grant, str(self.rooms.list_open(VERSION)))
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, grant, self.other_challenge)
+        self.reject(403, self.rooms.join_mcp, self.other_code, VERSION, grant, self.challenge)
+        self.reject(403, self.rooms.join_mcp, 'AAAAAAAAAA' if self.code != 'AAAAAAAAAA' else 'BBBBBBBBBB', VERSION, grant, self.challenge)
+        self.reject(409, self.rooms.join_mcp, self.code, {**VERSION,'physicsVersion':'wrong'}, grant, self.challenge)
+        peer = self.join(grant)
+        self.assertEqual(peer['side'], 1)
+        self.assertEqual(peer['state']['status'], 'planning')
+        self.assertNotIn('grant', peer['state'])
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, grant, self.challenge)
+        self.reject(403, self.rooms.get, self.code, self.other['token'])
+        self.reject(403, self.rooms.issue_mcp_grant, self.code, peer['token'],
+                    {'confirm': True, 'side': 1, 'sessionChallenge': self.challenge})
+
+    def test_grant_revoked_expired_or_replaced(self):
+        old = self.issue()['grant']
+        replacement = self.issue()['grant']
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, old, self.challenge)
+        self.reject(403, self.rooms.revoke_mcp_grant, self.code, self.other['token'])
+        self.rooms.revoke_mcp_grant(self.code, self.host['token'])
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, replacement, self.challenge)
+        exp = self.issue()
+        self.now = exp['expiresUnixMs']
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, exp['grant'], self.challenge)
+        # Normal human join remains unchanged and invalidates unused MCP grants.
+        fresh = self.issue()['grant']
+        self.rooms.join(self.code, VERSION)
+        self.reject(403, self.rooms.join_mcp, self.code, VERSION, fresh, self.challenge)
+
+    def test_atomic_single_grant_consumption(self):
+        grant = self.issue()['grant']
+        barrier=threading.Barrier(2); successes=[]; failures=[]
+        def join():
+            barrier.wait(timeout=3)
+            try: successes.append(self.join(grant))
+            except RequestError as e: failures.append(e.status)
+        threads=[threading.Thread(target=join) for _ in range(2)]
+        for t in threads:t.start()
+        for t in threads:t.join(5)
+        self.assertEqual(len(successes),1)
+        self.assertEqual(failures,[403])
+
 if __name__=="__main__":unittest.main()
