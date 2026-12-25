@@ -1,6 +1,7 @@
 """Apply Order's responsive browser shell to generated Unity WebGL output."""
 from pathlib import Path
 import shutil,sys
+from patch_web_touch_jspi import patch_frameworks
 
 MARKER='/* ORDER_FULL_VIEWPORT */'
 STYLE='''
@@ -19,5 +20,6 @@ def patch(root:Path, icon:Path):
     styles=css.read_text(encoding='utf-8').split(MARKER,1)[0].rstrip()
     css.write_text(styles+'\n'+STYLE,encoding='utf-8')
     shutil.copyfile(icon,root/'TemplateData/order-icon.png')
+    patch_frameworks(root)
 
 if __name__=='__main__': patch(Path(sys.argv[1]),Path(sys.argv[2]))
