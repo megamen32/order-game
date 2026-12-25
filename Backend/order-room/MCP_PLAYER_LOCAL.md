@@ -114,8 +114,9 @@ second authority or deploy the private loopback image as if it were production.
 After isolated image and browser acceptance, intentionally connect the tested
 shared-process SDK ASGI application to the live singleton under an approved
 production Host/Origin/auth configuration and edge limits. Keep the existing
-room API reachable; scope any new HTTPS route to `/mcp` only. The private
-entry point deliberately cannot make this production configuration change. Actual WebGL rendering/input and physics validation remain unverified; tests
+room API reachable; scope any new HTTPS route to `/mcp` only. The default local
+entry point cannot make this production configuration change. A fixed pod
+transport candidate is described in `MCP_PLAYER_DEPLOYMENT.md`. Actual WebGL rendering/input and physics validation remain unverified; tests
 exercise the real WebGL room HTTP contract, a compiled pure C# request/reply
 contract, the browser clipboard helper, and source wiring, not a Unity browser
 client. The `OnlineAiInviteSmoke` editor entry point checks Unity JsonUtility
@@ -125,3 +126,5 @@ verified deterministic physics preview/replay or headless engine. This adapter
 exposes only peer agreement and the transcript, never claims server-authoritative
 physics. Do not publish an unauthenticated MCP endpoint or skip the human confirmation UI. Additional tools (`create_room`, physics preview) remain
 roadmap items rather than silently broadening this local surface.
+
+The production-candidate Host/Origin checks are covered by `test_pod_player.py` over ephemeral loopback ports. This test does not bind a real pod/network listener or alter current deployment.

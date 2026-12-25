@@ -13,6 +13,9 @@ import unicodedata
 from urllib.parse import urlsplit, parse_qs
 
 PROTOCOL = 2
+CANONICAL_ROOM_HOST = "order.bezrabotnyi.com"
+APPROVED_BROWSER_ORIGIN = "https://spellduel.bezrabotnyi.com"
+POD_ROOM_HOSTS = (CANONICAL_ROOM_HOST, CANONICAL_ROOM_HOST + ":443")
 TURN_SECONDS = 60
 IDLE_TTL = 30 * 60
 MAX_ROOMS = 128
@@ -312,7 +315,7 @@ class Handler(BaseHTTPRequestHandler):
         return
     # Browser client lives on a separately hosted, explicitly selected domain.
     # Native clients remain unchanged; CORS does not replace room-token auth.
-    browser_origin="https://spellduel.bezrabotnyi.com"
+    browser_origin=APPROVED_BROWSER_ORIGIN
     def cors_headers(self):
         self.send_header("Vary","Origin")
         if self.headers.get("Origin")==self.browser_origin:
@@ -392,11 +395,26 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError,TypeError,OverflowError,RecursionError):
             self.send_json(400,dict(error="invalid request"))
 
+class PodRoomHandler(Handler):
+    """Exact production authority only. Local/legacy Handler is unchanged."""
+    def _transport_allowed(self):
+        hosts=self.headers.get_all("Host",[])
+        origins=self.headers.get_all("Origin",[])
+        return len(hosts)==1 and hosts[0] in POD_ROOM_HOSTS and (not origins or origins==[self.browser_origin])
+    def dispatch(self,method):
+        if not self._transport_allowed():
+            return self.send_json(403,dict(error="host or origin not allowed"))
+        return super().dispatch(method)
+    def do_OPTIONS(self):
+        if not self._transport_allowed():
+            return self.send_json(403,dict(error="host or origin not allowed"))
+        return super().do_OPTIONS()
+
 class BoundedServer(ThreadingHTTPServer):
     daemon_threads=True
     request_queue_size=64
-    def __init__(self,address,rooms=None):
-        super().__init__(address,Handler);self.rooms=rooms or Rooms();self.slots=threading.BoundedSemaphore(32)
+    def __init__(self,address,rooms=None,*,handler_class=Handler):
+        super().__init__(address,handler_class);self.rooms=rooms or Rooms();self.slots=threading.BoundedSemaphore(32)
     def process_request(self,request,client_address):
         if not self.slots.acquire(False):
             self.shutdown_request(request);return

@@ -13,8 +13,8 @@ from weakref import WeakKeyDictionary
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 
-from server import (CREATORS, KINDS, MODIFIERS, MAX_BODY, MCP_GRANT_TTL_SECONDS,
-                    PROTOCOL, ROOM_RE, TURN_SECONDS, Rooms)
+from server import (APPROVED_BROWSER_ORIGIN, POD_ROOM_HOSTS, CREATORS, KINDS, MODIFIERS, MAX_BODY,
+                    MCP_GRANT_TTL_SECONDS, PROTOCOL, ROOM_RE, TURN_SECONDS, Rooms)
 
 MAX_SESSIONS = 32
 SESSION_IDLE_SECONDS = 120
@@ -134,12 +134,13 @@ class _Players:
                 'resultState': state['resultState'], 'result': state['result'], 'serverAuthoritative': False}
 
 
-def create_player_mcp(rooms: Rooms) -> FastMCP:
-    """Build a local-only, stateful SDK Streamable HTTP application.
+def create_player_mcp(rooms: Rooms, *, pod_transport: bool = False) -> FastMCP:
+    """Build the SDK Streamable HTTP app; local policy remains default.
 
     A join requires a room-host-issued, one-time grant for the exact SDK
     session challenge. This source adapter does not provide production ingress
-    or a WebGL confirmation UI.
+    or a public deployment. The pod policy is fixed to the canonical game
+    authority and approved browser origin, never a caller-provided allowlist.
     """
     players = _Players(rooms)
     mcp = FastMCP(
@@ -150,8 +151,8 @@ def create_player_mcp(rooms: Rooms) -> FastMCP:
         session_idle_timeout=SESSION_IDLE_SECONDS, max_sessions=MAX_SESSIONS,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
-            allowed_hosts=['127.0.0.1:*', 'localhost:*', '[::1]:*'],
-            allowed_origins=[],
+            allowed_hosts=list(POD_ROOM_HOSTS) if pod_transport else ['127.0.0.1:*', 'localhost:*', '[::1]:*'],
+            allowed_origins=[APPROVED_BROWSER_ORIGIN] if pod_transport else [],
         ),
     )
 
@@ -194,3 +195,34 @@ def create_player_mcp(rooms: Rooms) -> FastMCP:
         return players.result(ctx.session)
 
     return mcp
+
+
+class _ExactPodMcpAuthority:
+    """Reject ambiguous duplicate authority headers before the SDK reads them.
+
+    The SDK still validates its own exact configured allowlist. Raw ASGI header
+    inspection is necessary because duplicate Origin fields can otherwise be
+    collapsed to the first value by a framework header accessor.
+    """
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http':
+            headers = scope.get('headers', [])
+            hosts = [value for key,value in headers if key.lower()==b'host']
+            origins = [value for key,value in headers if key.lower()==b'origin']
+            if (len(hosts)!=1 or hosts[0] not in tuple(h.encode('ascii') for h in POD_ROOM_HOSTS) or
+                origins not in ([], [APPROVED_BROWSER_ORIGIN.encode('ascii')])):
+                body=b'{"error":"host or origin not allowed"}'
+                await send({'type':'http.response.start','status':403,'headers':[
+                    (b'content-type',b'application/json'),(b'cache-control',b'no-store'),
+                    (b'content-length',str(len(body)).encode('ascii'))]})
+                await send({'type':'http.response.body','body':body})
+                return
+        await self.app(scope,receive,send)
+
+
+def create_player_http_app(rooms: Rooms, *, pod_transport: bool = False):
+    app=create_player_mcp(rooms,pod_transport=pod_transport).streamable_http_app()
+    return _ExactPodMcpAuthority(app) if pod_transport else app

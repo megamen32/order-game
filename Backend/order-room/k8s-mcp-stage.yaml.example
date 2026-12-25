@@ -1,0 +1,92 @@
+# SOURCE-ONLY TEMPLATE, NOT AN APPLYABLE RELEASE.
+# Verify the live singleton, approved staging node/capacity, internal immutable
+# image and actual NetworkPolicy enforcement before substituting placeholders.
+# No Service, Ingress, NodePort, LoadBalancer or gateway route is included.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: order-game-mcp-stage
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-room-mcp-stage
+  namespace: order-game-mcp-stage
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: order-room-mcp-stage
+  template:
+    metadata:
+      labels:
+        app: order-room-mcp-stage
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: REPLACE_WITH_APPROVED_STAGING_NODE
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: room-and-mcp
+          image: REPLACE_WITH_APPROVED_INTERNAL_IMAGE_DIGEST
+          imagePullPolicy: Never
+          args: ["--profile", "pod"]
+          env:
+            - name: ORDER_MCP_PRODUCTION_POD
+              value: "1"
+          ports:
+            - name: http
+              containerPort: 8080
+            - name: mcp
+              containerPort: 8081
+          resources:
+            # Starting envelope copied from the existing room deployment;
+            # measure actual SDK image usage during staging before cutover.
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 160Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: order.bezrabotnyi.com
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: order.bezrabotnyi.com
+            periodSeconds: 10
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-room-mcp-stage-deny-network
+  namespace: order-game-mcp-stage
+spec:
+  podSelector:
+    matchLabels:
+      app: order-room-mcp-stage
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
