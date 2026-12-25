@@ -171,6 +171,17 @@ namespace SpellDuel
             Debug.Log("ORDER_ONLINE_PROTOCOL_OK");
         }
 
+        public static void OnlineLoopbackPreviewSmoke()
+        {
+            const string local="http://127.0.0.1:18180",other="http://127.0.0.1:18181",production="https://spellduel.bezrabotnyi.com/";
+            Require(DuelPrototype.TryOnlineBaseForPage(local,local+"/index.html",false,true,out var accepted)&&accepted==local,"Exact browser loopback origin permitted for preview only.");
+            Require(!DuelPrototype.TryOnlineBaseForPage(other,local,false,true,out _)&&!DuelPrototype.TryOnlineBaseForPage(local,production,false,true,out _)&&!DuelPrototype.TryOnlineBaseForPage("http://192.168.1.2:18180",local,false,true,out _),"Production, other ports and LAN HTTP remain denied.");
+            Require(!DuelPrototype.TryOnlineBaseForPage(local+"/v1",local,false,true,out _)&&!DuelPrototype.TryOnlineBaseForPage(local+"?bad=1",local,false,true,out _),"Preview only accepts exact authority, no endpoint path or query.");
+            Require(DuelPrototype.TryOnlineBaseForPage("https://order.bezrabotnyi.com",production,false,false,out _)&&DuelPrototype.DefaultOnlineEndpointForPage(local+"/index.html","https://order.bezrabotnyi.com",true)==local,"Local preview defaults itself without changing production HTTPS.");
+            Require(!DuelPrototype.TryOnlineBaseForPage(local,local,false,false,out _)&&DuelPrototype.DefaultOnlineEndpointForPage(local,"https://order.bezrabotnyi.com",false)=="https://order.bezrabotnyi.com","Release compile path never allows loopback HTTP.");
+            Debug.Log("ORDER_ONLINE_LOOPBACK_PREVIEW_OK");
+        }
+
         public static void OnlineAiInviteSmoke()
         {
             var room="ABC123DEF0";var proof=new string('A',43);

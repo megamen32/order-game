@@ -75,12 +75,31 @@ namespace SpellDuel
 
         internal static bool OnlineCodeValid(string code)=>code!=null&&code.Length==10&&code.All(c=>c is >= '0' and <= '9' or >= 'A' and <= 'F');
 
-        internal static bool TryOnlineBase(string text,out string baseUrl)
+#if ORDER_LOCAL_WEB_ACCEPTANCE
+        private const bool LocalWebAcceptanceBuild=true;
+#else
+        private const bool LocalWebAcceptanceBuild=false;
+#endif
+        internal static bool TryOnlineBase(string text,out string baseUrl)=>
+            TryOnlineBaseForPage(text,Application.absoluteURL,Application.isEditor,LocalWebAcceptanceBuild,out baseUrl);
+
+        internal static bool TryOnlineBaseForPage(string text,string pageUrl,bool editor,bool acceptanceBuild,out string baseUrl)
         {
             baseUrl=null;
             if(!Uri.TryCreate(text?.Trim(),UriKind.Absolute,out var uri)||!string.IsNullOrEmpty(uri.UserInfo)||
-                !string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment)||
-                (uri.Scheme!=Uri.UriSchemeHttps&&!(Application.isEditor&&uri.IsLoopback&&uri.Scheme==Uri.UriSchemeHttp)))return false;
+                !string.IsNullOrEmpty(uri.Query)||!string.IsNullOrEmpty(uri.Fragment))return false;
+            // The browser's own loopback preview may use its exact same HTTP
+            // origin. Production pages still cannot select any HTTP endpoint,
+            // including loopback on another authority or ordinary LAN hosts.
+#if ORDER_LOCAL_WEB_ACCEPTANCE || UNITY_EDITOR
+            bool localPreview=acceptanceBuild&&uri.Scheme==Uri.UriSchemeHttp&&uri.IsLoopback&&uri.AbsolutePath=="/"&&
+                Uri.TryCreate(pageUrl,UriKind.Absolute,out var page)&&page.Scheme==Uri.UriSchemeHttp&&
+                page.IsLoopback&&string.IsNullOrEmpty(page.UserInfo)&&
+                page.GetLeftPart(UriPartial.Authority).Equals(uri.GetLeftPart(UriPartial.Authority),StringComparison.OrdinalIgnoreCase);
+#else
+            const bool localPreview=false;
+#endif
+            if(uri.Scheme!=Uri.UriSchemeHttps&&!(editor&&uri.IsLoopback&&uri.Scheme==Uri.UriSchemeHttp)&&!localPreview)return false;
             baseUrl=uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
             return true;
         }
@@ -96,13 +115,20 @@ namespace SpellDuel
             return true;
         }
 
-        internal static string DefaultOnlineEndpoint(string pageUrl,string saved)
+        internal static string DefaultOnlineEndpoint(string pageUrl,string saved)=>DefaultOnlineEndpointForPage(pageUrl,saved,LocalWebAcceptanceBuild);
+
+        internal static string DefaultOnlineEndpointForPage(string pageUrl,string saved,bool acceptanceBuild)
         {
             // A specifically published temporary game page provides its own room API.
             // Native and permanent web builds retain the canonical room server.
-            if(Uri.TryCreate(pageUrl,UriKind.Absolute,out var page)&&page.Scheme==Uri.UriSchemeHttps&&
-                page.Host.Equals("18780-server-100-oh2iwb2mqcm2.t.gptadmin.bezrabotnyi.com",StringComparison.OrdinalIgnoreCase))
-                return page.GetLeftPart(UriPartial.Authority);
+            if(Uri.TryCreate(pageUrl,UriKind.Absolute,out var page)&&string.IsNullOrEmpty(page.UserInfo))
+            {
+#if ORDER_LOCAL_WEB_ACCEPTANCE || UNITY_EDITOR
+                if(acceptanceBuild&&page.Scheme==Uri.UriSchemeHttp&&page.IsLoopback)return page.GetLeftPart(UriPartial.Authority);
+#endif
+                if(page.Scheme==Uri.UriSchemeHttps&&page.Host.Equals("18780-server-100-oh2iwb2mqcm2.t.gptadmin.bezrabotnyi.com",StringComparison.OrdinalIgnoreCase))
+                    return page.GetLeftPart(UriPartial.Authority);
+            }
             return string.IsNullOrWhiteSpace(saved)?"https://order.bezrabotnyi.com":saved;
         }
 
