@@ -134,7 +134,7 @@ namespace SpellDuel
             return $"{ActiveSideName()} · {remaining/60:00}:{remaining%60:00}";
         }
 
-        private void StartHotseat(bool artificial = false, bool randomHand = false)
+        private void StartHotseat(bool artificial = false, bool randomHand = false, bool externalAi = false)
         {
             if (hotseatMode) return;
             SaveLastSession();
@@ -148,6 +148,7 @@ namespace SpellDuel
             sandboxBeforeHotseat=new SandboxPresets.Scenario(previous.Title,copy,previous.Tick);
             hotseatMode=true;
             aiMode=artificial;
+            builtinAi=artificial&&!externalAi;
             randomHandMode=randomHand&&!artificial;
             handRandom=randomHandMode?new System.Random():null;
             dealtHands=randomHandMode?new[]{DealStartingHand(handRandom),DealStartingHand(handRandom)}:null;
@@ -197,7 +198,7 @@ namespace SpellDuel
         private void TickLocalTurn(float delta)
         {
             if (onlineMode || !hotseatMode || MenuIsOpen || !Application.isFocused) return;
-            if(PollAiResponse())return;
+            if(builtinAi?PollBuiltinAi():PollAiResponse())return;
             LocalTurn advanced=localTurn.Advance(delta);
             if(advanced.Number!=localTurn.Number) HandoffTurn(advanced);
             else localTurn=advanced;

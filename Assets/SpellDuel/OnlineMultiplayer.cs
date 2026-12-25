@@ -290,6 +290,32 @@ namespace SpellDuel
             {onlineFinalStarted=true;cast=shadow;StartReplay();}
         }
 
+        internal bool VerifyOnlineCardReveal(int side)
+        {
+            StartHotseat();
+            onlineMode=true;onlineSide=side;onlineFinalStarted=false;onlineState=null;
+            string code="ABC123DEF0";
+            var blue=new Lane(-1,0,new[]{new Card(CardKind.CreateCube),new Card(CardKind.Push,Modifier.AimAtVial)});
+            var amber=new Lane(1,0,new[]{new Card(CardKind.CreateSphere),new Card(CardKind.Grow)});
+            string Packet(Lane row)=>SandboxPresets.Encode(new SandboxPresets.Scenario("Online",new[]{row},0));
+            try
+            {
+                ApplyOnlineState(new OnlineRoomState{code=code,status="planning",revision=2,deadlineUnixMs=60000});
+                var mine=side<0?blue:amber;
+                var own=sideLanes[side<0?0:1][0];
+                foreach(var c in mine.Whites)if(!InsertAt(own,cards[own].Count,c))return false;
+                ApplyOnlineState(new OnlineRoomState{code=code,status="planning",revision=3,blueReady=true,deadlineUnixMs=60000});
+                if(cards[own].Count!=mine.Whites.Count||cards[sideLanes[side<0?1:0][0]].Count!=0)return false;
+                var final=new OnlineRoomState{code=code,status="finished",revision=4,blueReady=true,amberReady=true,
+                    blue=Packet(blue),amber=Packet(amber),transcriptHash="test-transcript"};
+                ApplyOnlineState(final);
+                // Both read-only rows are still the actual cards consumed by DrawFlatCardView.
+                return onlineFinalStarted&&cast!=null&&Lanes().Any(r=>r.Side==-1&&r.Whites.SequenceEqual(blue.Whites))&&
+                    Lanes().Any(r=>r.Side==1&&r.Whites.SequenceEqual(amber.Whites))&&!CanEditLane(sideLanes[0][0])&&!CanEditLane(sideLanes[1][0]);
+            }
+            finally{ReturnToSandbox();}
+        }
+
         private string OnlineTurnLabel()
         {
             if(onlineLost)return "СВЯЗЬ ПОТЕРЯНА";

@@ -90,6 +90,52 @@ namespace SpellDuel
             Debug.Log("ORDER_ONLINE_NETWORK_OK");
         }
 
+        public static void OnlineCardRevealSmoke()
+        {
+            foreach(int side in new[]{-1,1})
+            {
+                var root=new GameObject("Online card reveal check");
+                try{var arena=root.AddComponent<DuelPrototype>();arena.InitializeArena();
+                    Require(arena.VerifyOnlineCardReveal(side),"Both full card rows visible after simultaneous first resolution; hidden until both confirm.");}
+                finally{UnityEngine.Object.DestroyImmediate(root);}
+            }
+            Debug.Log("ORDER_ONLINE_CARD_REVEAL_OK");
+        }
+
+        public static void SimpleOpponentSmoke()
+        {
+            var attack=SimpleOpponent.Attack(-1);
+            Require(attack.Whites.Any(c=>c.Kind==CardKind.Push&&c.Black==Modifier.AimAtVial),"AI uses normal aimed push.");
+            var incoming=new BodyState(0,new float3(2.2f,1.3f,.2f),new float3(8,0,0),quaternion.identity);
+            Require(SimpleOpponent.Incoming(new[]{incoming},30,1,out var threat),"Incoming opponent projectile detected.");
+            Require(!SimpleOpponent.Incoming(new[]{incoming.With(velocity:new float3(-8,0,0))},30,1,out _),"Retreat is not a threat.");
+            Require(!SimpleOpponent.Incoming(new[]{incoming.With(id:1)},30,1,out _),"Friendly projectile is not a threat.");
+            var defend=SimpleOpponent.Plan(1,threat);
+            Require(defend.Length==2&&defend[1].Whites.Any(c=>c.Kind==CardKind.Reflect)&&SpellFunctions.ValidLayout(defend),"Attack plus legal reflective shield.");
+            var opening=ArenaSimulation.OpeningSnapshot();
+            var baseline=ArenaSimulation.Evaluate(opening,new[]{attack});
+            SimpleOpponent.Threat? live=null;
+            for(int i=0;i<baseline.Frames.Count;i++)if(SimpleOpponent.Incoming(baseline.Frames[i],i,1,out var found)){live=found;break;}
+            Require(live.HasValue,"Real aimed shot reaches defensive corridor.");
+            var shield=SimpleOpponent.Shield(1,live.Value);
+            var protectedTrace=ArenaSimulation.Evaluate(opening,new[]{attack,shield});
+            Debug.Log($"ORDER_AI_PHYSICS baseline={baseline.BrokenVials} shield={protectedTrace.BrokenVials} tick={live.Value.Tick}");
+            Require((baseline.BrokenVials&2)!=0&&(protectedTrace.BrokenVials&2)==0,"Real shield protects amber vial from representative aimed attack.");
+            var combined=ArenaSimulation.Evaluate(opening,new[]{attack}.Concat(SimpleOpponent.Plan(1,live)).ToArray());
+            Debug.Log($"ORDER_AI_COMBINED verd={combined.BrokenVials}");
+            Require((combined.BrokenVials&2)==0,"AI can attack and protect its vial in one composition.");
+            var root=new GameObject("Built-in opponent check");
+            try{var arena=root.AddComponent<DuelPrototype>();arena.InitializeArena();Require(arena.VerifyBuiltinAi(),"Built-in bot completes a turn without external files.");}
+            finally{UnityEngine.Object.DestroyImmediate(root);}
+            Debug.Log("ORDER_SIMPLE_OPPONENT_OK");
+        }
+
+        public static void NewOpponentChecks()
+        {
+            OnlineCardRevealSmoke();
+            SimpleOpponentSmoke();
+        }
+
         public static void WebRuntimeUxSmoke()
         {
             const string preview="https://18780-server-100-oh2iwb2mqcm2.t.gptadmin.bezrabotnyi.com";

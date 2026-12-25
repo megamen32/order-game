@@ -117,7 +117,12 @@ namespace SpellDuel
                 clearMenuFocus = false;
             }
             Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
-            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:menuPage==MenuPage.Main&&!hotseatMode?372:328;
+            #if UNITY_WEBGL && !UNITY_EDITOR
+            const float mainMenuHeight=372;
+#else
+            const float mainMenuHeight=410;
+#endif
+            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:menuPage==MenuPage.Main&&!hotseatMode?mainMenuHeight:328;
             float panelWidth=menuPage==MenuPage.OnlineSetup?420:338;
             var panel = new Rect(width*.5f-panelWidth*.5f, height*.5f-panelHeight*.5f, panelWidth, panelHeight);
             Panel(panel, new Color(.105f,.075f,.05f,.98f), new Color(.53f,.37f,.19f));
@@ -166,7 +171,12 @@ namespace SpellDuel
                     if (MenuButton(panel,3,"Два игрока",84,39,34)) SwitchMenuPage(MenuPage.LocalSetup);
                     if (MenuButton(panel,4,"Сетевая игра",84,39,34)) SwitchMenuPage(MenuPage.OnlineSetup);
                     if (MenuButton(panel,5,"Против ИИ (локально)",84,39,34)) StartHotseat(artificial:true);
+                    #if !UNITY_WEBGL || UNITY_EDITOR
+                    if (MenuButton(panel,6,"Внешний агент",84,39,34)) StartHotseat(artificial:true,externalAi:true);
+                    if (MenuButton(panel,7,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
+#else
                     if (MenuButton(panel,6,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
+#endif
                 }
                 return;
             }

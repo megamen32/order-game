@@ -597,6 +597,7 @@ namespace SpellDuel
         private static Vector3 Point(float3 p) => new Vector3(p.x, p.y, p.z);
         private void OnDestroy()
         {
+            ResetBuiltinAi();
             gizmoDraftCalculation?.Dispose();
             calculation?.Dispose();
             foreach(var retired in retiredCalculations)retired.Dispose();

@@ -15,6 +15,8 @@ namespace SpellDuel
             ArenaEditor.WebRuntimeUxSmoke();
             ArenaEditor.OnlineDirectorySmoke();
             ArenaEditor.OnlineProtocolSmoke();
+            ArenaEditor.OnlineCardRevealSmoke();
+            ArenaEditor.SimpleOpponentSmoke();
             if(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ORDER_ONLINE_TEST_URL")))
                 ArenaEditor.OnlineNetworkSmoke();
             OrderBranding.Apply();

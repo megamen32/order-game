@@ -133,6 +133,7 @@ namespace SpellDuel
 
         private void PublishAiTurn(string state=null)
         {
+            if(builtinAi){ResetBuiltinAi();return;}
             if(!aiMode && state!="inactive")return;
             try
             {
@@ -192,7 +193,7 @@ namespace SpellDuel
             var original=Lanes();
             try
             {
-                StartHotseat(artificial:true);
+                StartHotseat(artificial:true,externalAi:true);
                 int human=sideLanes[0][0];
                 if(!InsertAt(human,0,new Card(CardKind.CreateCube)))return false;
                 EndLocalTurn();
@@ -233,6 +234,8 @@ namespace SpellDuel
         private void EndAiExchange()
         {
             if(aiMode)PublishAiTurn("inactive");
+            builtinAi=false;
+            ResetBuiltinAi();
         }
     }
 }
