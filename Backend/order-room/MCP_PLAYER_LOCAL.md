@@ -53,14 +53,20 @@ bounds.
 
 ## Gate before publication
 
-Integrate the already-tested owner-grant contract into an actual WebGL host UI:
-show the specific MCP session challenge, wait for the human's explicit approval,
-issue the grant with the host bearer, and return only the grant to the intended
-agent. The source-only contract is:
+The waiting host's Unity HUD has a source-only «Пригласить ИИ» panel:
+paste the agent's `get_join_challenge` value, then explicitly click «Разрешить
+одному ИИ занять место». The existing authenticated room request issues a grant;
+only the waiting host can see, copy or revoke it. The countdown is calculated
+from the server's response, and the named clipboard button copies the distinct
+share envelope `ORDER-AI-GRANT:<room code>:<grant>` (never the host bearer).
+The AI uses the room code and grant parts in its ordinary `join_room` tool.
+The host can revoke an unused grant; leaving without revocation still leaves its
+short server-side expiration. The actual Unity UI and browser gesture have not
+been render-tested. The source-only HTTP contract is:
 
 - `POST /v1/rooms/{code}/mcp-grant` with the existing host bearer and body
   `{confirm: true, side: 1, sessionChallenge: <challenge>}`. Response 201 contains
-  a one-time grant and its expiration (120 seconds).
+  a one-time grant plus `serverTimeUnixMs` and `expiresUnixMs` (120 seconds).
 - `POST /v1/rooms/{code}/mcp-grant-revoke` with the host bearer cancels an unused
   grant. A subsequent issuance invalidates an earlier one.
 - MCP `join_room` accepts the grant, room code and compatible versions, not a
@@ -69,9 +75,11 @@ agent. The source-only contract is:
 
 Integrate the SDK ASGI application with the same running production singleton
 (or an explicitly scoped authenticated HTTP adapter), with approved HTTPS
-Host/Origin/auth configuration and edge limits. Actual WebGL UI and physics
-validation remain unverified; tests exercise the real WebGL room HTTP contract,
-not a Unity browser client.
+Host/Origin/auth configuration and edge limits. Actual WebGL rendering/input and physics validation remain unverified; tests
+exercise the real WebGL room HTTP contract, a compiled pure C# request/reply
+contract, the browser clipboard helper, and source wiring, not a Unity browser
+client. The `OnlineAiInviteSmoke` editor entry point checks Unity JsonUtility
+serialization when the next WebGL acceptance build is run.
 Verify real human WebGL vs official remote MCP client end-to-end, including a
 verified deterministic physics preview/replay or headless engine. This adapter
 exposes only peer agreement and the transcript, never claims server-authoritative

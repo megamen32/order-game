@@ -191,7 +191,11 @@ class McpGrantsTests(unittest.TestCase):
                     {'confirm': True, 'side': 1, 'sessionChallenge': 'short'}):
             self.reject(422, self.rooms.issue_mcp_grant, self.code, self.host['token'], bad)
         self.assertNotIn(self.code, [x['code'] for x in self.rooms.list_open(VERSION)])
-        grant = self.issue()['grant']
+        reply = self.issue()
+        self.assertEqual(reply['serverTimeUnixMs'], self.now)
+        self.assertEqual(reply['expiresUnixMs'] - reply['serverTimeUnixMs'], 120000)
+        grant = reply['grant']
+        self.assertNotEqual(grant, self.host['token'])
         self.assertNotIn('grant', self.rooms.get(self.code, self.host['token']))
         self.assertNotIn(grant, str(self.rooms.list_open(VERSION)))
         self.reject(403, self.rooms.join_mcp, self.code, VERSION, grant, self.other_challenge)

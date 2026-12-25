@@ -100,9 +100,10 @@ namespace SpellDuel
                 Panel(pill,new Color(.10f,.075f,.052f,.97f),color);
                 Label(pill,TurnLabel(),15,color,TextAnchor.MiddleCenter,true);
             }
+            float noticeY=DrawOnlineAiInvite(width);
             if(onlineMode&&!string.IsNullOrEmpty(onlineNotice))
             {
-                var notice=new Rect(width*.5f-176,65,352,26);
+                var notice=new Rect(width*.5f-176,noticeY,352,26);
                 Panel(notice,new Color(.12f,.07f,.04f,.95f),Muted);
                 Label(notice,onlineNotice,12,Parchment,TextAnchor.MiddleCenter);
                 return;

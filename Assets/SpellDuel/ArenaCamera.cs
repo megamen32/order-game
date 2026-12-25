@@ -49,7 +49,7 @@ namespace SpellDuel
             }
 
             if(Application.isFocused&&!MenuIsOpen&&!DraggingCard&&!gizmoDragging&&!scalarDragging&&
-                !functionTextFocused&&!parameterTextFocused&&!presetTextFocused&&!replaySpeedTextFocused&&!linkPickMode&&!replayScrubbing&&!gizmoPointerOwned&&scrollDragLane<0&&cardLayoutGesture==0&&!inspectorDragging&&string.IsNullOrEmpty(Input.compositionString))
+                !onlineAiInviteOpen&&!functionTextFocused&&!parameterTextFocused&&!presetTextFocused&&!replaySpeedTextFocused&&!linkPickMode&&!replayScrubbing&&!gizmoPointerOwned&&scrollDragLane<0&&cardLayoutGesture==0&&!inspectorDragging&&string.IsNullOrEmpty(Input.compositionString))
             {
                 var input=new Vector2((Input.GetKey(KeyCode.D)?1:0)-(Input.GetKey(KeyCode.A)?1:0),
                     (Input.GetKey(KeyCode.W)?1:0)-(Input.GetKey(KeyCode.S)?1:0));

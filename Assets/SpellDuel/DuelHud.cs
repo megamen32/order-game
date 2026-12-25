@@ -235,7 +235,7 @@ namespace SpellDuel
             Event e = Event.current;
             if (e.button == 0 && ((gizmoPointerOwned && (e.type == EventType.MouseDown ||
                     e.type == EventType.MouseDrag || e.type == EventType.MouseUp)) ||
-                (e.type == EventType.MouseDown && TryGizmoHit(HudToScreen(e.mousePosition), out _, out _))))
+                (e.type == EventType.MouseDown && !OverOnlineAiInvite(e.mousePosition,width) && TryGizmoHit(HudToScreen(e.mousePosition), out _, out _))))
                 e.Use();
             if (!editing) { CancelCardDrag(); CancelParameterDrag(); }
             if (DraggingCard && e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)

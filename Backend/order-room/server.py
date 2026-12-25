@@ -241,7 +241,7 @@ class Rooms:
             grant=secrets.token_urlsafe(32)
             expiry=now+MCP_GRANT_TTL_SECONDS*1000
             self.rooms[code]=replace(room,mcp_grant=McpGrant(digest(grant),digest(challenge),1,expiry),touched=now)
-            return dict(grant=grant,roomCode=code,side=1,expiresUnixMs=expiry)
+            return dict(grant=grant,roomCode=code,side=1,serverTimeUnixMs=now,expiresUnixMs=expiry)
     def revoke_mcp_grant(self,code,token):
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)

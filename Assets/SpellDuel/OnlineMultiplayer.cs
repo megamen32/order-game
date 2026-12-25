@@ -177,6 +177,7 @@ namespace SpellDuel
                         (joined.side!=-1&&joined.side!=1)||joined.state==null||!OnlineCodeValid(joined.state.code))
                     {onlineNotice="Сервер вернул неверный ответ";return;}
                     StartHotseat();
+                    ResetOnlineAiInvite();
                     onlineMode=true;onlineLost=false;onlineSide=joined.side;onlineToken=joined.token;
                     onlineFinalStarted=false;onlineResultSent=false;onlineState=null;
                     onlineCodeInput=joined.state.code;onlineNotice="";
@@ -184,7 +185,8 @@ namespace SpellDuel
                 }));
         }
 
-        private IEnumerator OnlineRequest(string verb,string path,string body,bool authenticated,Action<string> success)
+        private IEnumerator OnlineRequest(string verb,string path,string body,bool authenticated,Action<string> success,
+            bool roomLossOn404=true,Action<long> failure=null)
         {
             if(onlineBusy)yield break;
             onlineBusy=true;
@@ -216,7 +218,9 @@ namespace SpellDuel
                         409=>"Ход изменился или комната полна",
                         422=>"Карты или версия не приняты",
                         _=>"Нет связи с сервером"};
-                    if(authenticated&&request.responseCode is 401 or 403 or 404)onlineLost=true;
+                    if(authenticated&&(request.responseCode==401||request.responseCode==403||roomLossOn404&&request.responseCode==404))
+                    {onlineLost=true;ResetOnlineAiInvite();}
+                    failure?.Invoke(request.responseCode);
                     onlineNextPoll=Time.realtimeSinceStartupAsDouble+2;
                 }
             }
@@ -269,10 +273,11 @@ namespace SpellDuel
             if(!string.IsNullOrEmpty(next.blue)&&!TryOnlineSide(next.blue,-1,out blue)||
                 !string.IsNullOrEmpty(next.amber)&&!TryOnlineSide(next.amber,1,out amber)||
                 next.status=="finished"&&(blue==null||amber==null||!next.blueReady||!next.amberReady||string.IsNullOrEmpty(next.transcriptHash)))
-            {onlineNotice="Несовместимые заклинания";onlineLost=true;return;}
+            {onlineNotice="Несовместимые заклинания";onlineLost=true;ResetOnlineAiInvite();return;}
             var previousStatus=onlineState?.status;
             bool changed=onlineState==null||next.revision!=onlineState.revision;
             onlineState=next;onlineNotice="";
+            if(next.status!="waiting")ResetOnlineAiInvite();
             onlineDeadline=Time.realtimeSinceStartupAsDouble+
                 Math.Max(0,Math.Min(60,(next.deadlineUnixMs-next.serverTimeUnixMs)/1000.0));
             localTurn=new LocalTurn(OnlineLocalSide,1,(float)Math.Max(0,onlineDeadline-Time.realtimeSinceStartupAsDouble));
@@ -356,7 +361,7 @@ namespace SpellDuel
         {
             ++onlineGeneration;
             onlineMode=onlineBusy=onlineSubmitting=onlineLost=onlineResultSent=onlineFinalStarted=false;
-            onlineState=null;onlineToken=null;onlineNotice="";
+            onlineState=null;onlineToken=null;onlineNotice="";ResetOnlineAiInvite();
             directoryRequested=false;directoryRooms=Array.Empty<DirectoryRoom>();directoryScroll=Vector2.zero;
         }
     }

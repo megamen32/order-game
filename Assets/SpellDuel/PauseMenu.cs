@@ -66,6 +66,7 @@ namespace SpellDuel
         private bool HandlePauseMenuInput()
         {
             if (!Input.GetKeyDown(KeyCode.Escape)) return false;
+            if(onlineAiInviteOpen&&!MenuIsOpen){onlineAiInviteOpen=false;return true;}
             if (MenuIsOpen)
             {
                 if (presetTextFocused)

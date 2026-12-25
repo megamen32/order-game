@@ -171,6 +171,20 @@ namespace SpellDuel
             Debug.Log("ORDER_ONLINE_PROTOCOL_OK");
         }
 
+        public static void OnlineAiInviteSmoke()
+        {
+            var room="ABC123DEF0";var proof=new string('A',43);
+            Require(OnlineAiGrantContract.CanInvite("waiting",-1,room)&&!OnlineAiGrantContract.CanInvite("waiting",1,room)&&!OnlineAiGrantContract.CanInvite("planning",-1,room),"Only waiting host may invite.");
+            Require(OnlineAiGrantContract.TryIssue(proof,out var request),"Valid challenge should issue explicit confirmation DTO.");
+            var json=JsonUtility.ToJson(request);
+            Require(json.Contains("\"confirm\":true")&&json.Contains("\"side\":1")&&json.Contains("\"sessionChallenge\"")&&!json.Contains("token"),"Grant request JSON contains explicit confirmation, not bearer.");
+            var reply=JsonUtility.FromJson<OnlineAiGrantReply>("{\"roomCode\":\""+room+"\",\"grant\":\""+proof+"\",\"side\":1,\"serverTimeUnixMs\":10000,\"expiresUnixMs\":130000}");
+            Require(OnlineAiGrantContract.TryShare(reply,room,out var share,out var seconds)&&seconds==120&&OnlineAiGrantContract.ShareValid(share),"Use server relative expiration and only typed share envelope.");
+            Require(!OnlineAiGrantContract.TryShare(reply,"ABC123DEF1",out _,out _)&&!OnlineAiGrantContract.ShareValid(proof),"Never copy a raw bearer nor mismatched room response.");
+            Require(JsonUtility.FromJson<OnlineAiGrantRevokeReply>("{\"revoked\":true}").revoked,"Revoke response acknowledged.");
+            Debug.Log("ORDER_ONLINE_AI_INVITE_OK");
+        }
+
         public static void MobileHudWidthSmoke()
         {
             // iPhone screenshot: 1536x710 landscape. Use the same logical
