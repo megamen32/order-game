@@ -102,21 +102,8 @@ namespace SpellDuel
             return nearest;
         }
 
-        internal static bool CandidateFitsStock(IEnumerable<Lane> own,int[] stock)
-        {
-            if(stock==null)return true;
-            var remaining=(int[])stock.Clone();
-            foreach(var lane in own)
-            {
-                if(!SpellFunctions.TryExpand(lane.Whites,out var leaves))return false;
-                foreach(var card in leaves)
-                {
-                    int kind=(int)card.Kind;
-                    if(kind<0||kind>=remaining.Length||--remaining[kind]<0)return false;
-                }
-            }
-            return true;
-        }
+        internal static bool CandidateFitsStock(IEnumerable<Lane> own,int[] stock) =>
+            CardHandRules.FitsStock(own,stock);
 
         // Tactical templates must also work in random-hand mode. Reserve only
         // cards actually present in the stock, choosing either ordinary creator
@@ -196,7 +183,7 @@ namespace SpellDuel
         {
             var stock=randomHandMode?dealtHands[1]:null;
             if(adaptStock)own=SimpleOpponent.FitTemplateToStock(own,stock);
-            if(!SimpleOpponent.CandidateFitsStock(own,stock))return;
+            if(!CanUseScenarioCards(1,own))return;
             string key=SandboxPresets.Encode(new SandboxPresets.Scenario("Локальный ИИ",own,0));
             if(!builtinPlanKeys.Add(key))return;
             if(priority)builtinPlans.Insert(0,own);else builtinPlans.Add(own);
@@ -224,7 +211,7 @@ namespace SpellDuel
             while(builtinPlans.Count>0&&builtinEvaluated<BuiltinMaxEvaluations)
             {
                 var own=builtinPlans[0];builtinPlans.RemoveAt(0);
-                if(!SimpleOpponent.CandidateFitsStock(own,randomHandMode?dealtHands[1]:null))continue;
+                if(!CanUseScenarioCards(1,own))continue;
                 var scenario=SandboxPresets.Encode(new SandboxPresets.Scenario("Локальный ИИ",own,0));
                 var response=JsonUtility.ToJson(new AiTurnExchange.Response{version=AiTurnExchange.Version,
                     side=1,turnId=builtinTurn,ownScenarioJson=scenario});

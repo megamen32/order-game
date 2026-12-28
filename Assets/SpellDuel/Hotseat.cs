@@ -19,6 +19,25 @@ namespace SpellDuel
             new LocalTurn(Side,Number,Remaining-seconds);
     }
 
+    internal static class CardHandRules
+    {
+        internal static bool FitsStock(IEnumerable<Lane> own,int[] stock)
+        {
+            if(stock==null)return true;
+            var remaining=(int[])stock.Clone();
+            foreach(var lane in own)
+            {
+                if(!SpellFunctions.TryExpand(lane.Whites,out var leaves))return false;
+                foreach(var leaf in leaves)
+                {
+                    int kind=(int)leaf.Kind;
+                    if(leaf.Kind==CardKind.Function||kind<0||kind>=remaining.Length||--remaining[kind]<0)return false;
+                }
+            }
+            return true;
+        }
+    }
+
     internal sealed partial class DuelPrototype
     {
         private bool hotseatMode;
@@ -72,17 +91,7 @@ namespace SpellDuel
         {
             if(!randomHandMode)return true;
             if(dealtHands==null||side<0||side>=dealtHands.Length||dealtHands[side]==null)return false;
-            var remaining=(int[])dealtHands[side].Clone();
-            foreach(var lane in lanes)
-            {
-                if(lane.Side!=(side==0?-1:1))continue;
-                if(!SpellFunctions.TryExpand(lane.Whites,out var leaves))return false;
-                foreach(var leaf in leaves)
-                {
-                    if(leaf.Kind==CardKind.Function||--remaining[(int)leaf.Kind]<0)return false;
-                }
-            }
-            return true;
+            return CardHandRules.FitsStock(System.Linq.Enumerable.Where(lanes,l=>l.Side==(side==0?-1:1)),dealtHands[side]);
         }
 
         private int HandRemaining(int side)

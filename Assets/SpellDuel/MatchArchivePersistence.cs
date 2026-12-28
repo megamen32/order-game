@@ -53,7 +53,7 @@ namespace SpellDuel
             int visible=!onlineMode||revealedOnline?MatchArchive.Both:onlineSide<0?MatchArchive.Blue:MatchArchive.Amber;
             int ready=onlineMode?(SideCommitted(onlineState,-1)?MatchArchive.Blue:0)|(SideCommitted(onlineState,1)?MatchArchive.Amber:0):0;
             bool final=phase=="final";
-            string result=final?(verdict==RoundVerdict.Pending?"Draw":verdict.ToString()):"Pending";
+            string result=final?verdict.ToString():"Pending";
             string state=onlineMode&&(onlineState?.resultState is "pending" or "agreed" or "different")?onlineState.resultState:"";
             int[] blueHand=randomHandMode&&dealtHands?.Length==2?dealtHands[0]:null;
             int[] amberHand=randomHandMode&&dealtHands?.Length==2?dealtHands[1]:null;
@@ -96,7 +96,7 @@ namespace SpellDuel
 
         private void CaptureMatchArchiveFinished()
         {
-            if(!hotseatMode||!reveal||matchArchiveFinal)return;
+            if(!hotseatMode||!reveal||verdict==RoundVerdict.Pending||matchArchiveFinal)return;
             EnsureMatchArchive();CaptureMatchArchive("final");matchArchiveFinal=true;
         }
 
@@ -105,7 +105,7 @@ namespace SpellDuel
             if(!hotseatMode||matchArchiveFault)throw new InvalidDataException("Match history unavailable");
             // Export is read-only: do not append another history entry, commit a
             // draft, change the replay or touch the room API.
-            bool final=cast!=null&&reveal;
+            bool final=cast!=null&&reveal&&verdict!=RoundVerdict.Pending;
             return MatchArchive.Encode(new MatchArchive.Document{
                 mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode,
                 seed=!onlineMode&&randomHandMode?matchArchiveSeed:0,
@@ -356,7 +356,7 @@ namespace SpellDuel
             }
             if(Time.unscaledTime<archiveMessageUntil)
                 Label(new Rect(panel.x+8,panel.yMax-60,panel.width-16,24),archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
-            if(MenuButton(panel,0,"Назад",panel.height-34,34,28))SwitchMenuPage(MenuPage.Pause);
+            if(MenuButton(panel,0,"Назад",panel.height-34,34,28))SwitchMenuPage(MenuPage.SingleSetup);
         }
     }
 }

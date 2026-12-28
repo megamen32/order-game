@@ -5,7 +5,7 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
@@ -20,7 +20,7 @@ namespace SpellDuel
             MenuPage.Closed => MenuPage.Pause,
             MenuPage.Pause => MenuPage.Closed,
             MenuPage.SingleSetup or MenuPage.MultiplayerSetup => MenuPage.Main,
-            MenuPage.ConfirmNew or MenuPage.AiSetup => MenuPage.SingleSetup,
+            MenuPage.ConfirmNew or MenuPage.AiSetup or MenuPage.MatchArchive => MenuPage.SingleSetup,
             MenuPage.LocalSetup or MenuPage.OnlineCardSetup => MenuPage.MultiplayerSetup,
             MenuPage.OnlineSetup => MenuPage.OnlineCardSetup,
             _ => MenuPage.Pause
@@ -135,9 +135,9 @@ namespace SpellDuel
             }
             Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
 #if UNITY_WEBGL && !UNITY_EDITOR
-            const float singleMenuHeight=328;
+            const float singleMenuHeight=371;
 #else
-            const float singleMenuHeight=372;
+            const float singleMenuHeight=415;
 #endif
             float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:
                 menuPage==MenuPage.SingleSetup?singleMenuHeight:328;
@@ -150,6 +150,11 @@ namespace SpellDuel
                 return;
             }
             if (menuPage == MenuPage.Settings) { DrawDisplaySettings(panel); return; }
+            if(menuPage==MenuPage.MatchArchive)
+            {
+                if(hotseatMode){SwitchMenuPage(MenuPage.Main);return;}
+                DrawMatchArchiveMenu(panel);return;
+            }
             if (menuPage == MenuPage.ConfirmNew)
             {
                 Label(new Rect(panel.x+10,panel.y+25,panel.width-20,34), "НОВАЯ ПЕСОЧНИЦА", 18, Parchment, TextAnchor.MiddleCenter, true);
@@ -184,11 +189,12 @@ namespace SpellDuel
                 if(MenuButton(panel,1,"Новая песочница",60,43))SwitchMenuPage(MenuPage.ConfirmNew);
                 if(MenuButton(panel,2,"Против ИИ",60,43))SwitchMenuPage(MenuPage.AiSetup);
                 if(MenuButton(panel,3,"Открыть сценарий",60,43))SwitchMenuPage(MenuPage.Load);
+                if(MenuButton(panel,4,"Архив матчей",60,43))SwitchMenuPage(MenuPage.MatchArchive);
 #if !UNITY_WEBGL || UNITY_EDITOR
-                if(MenuButton(panel,4,"Внешний агент",60,43))StartHotseat(artificial:true,externalAi:true);
-                if(MenuButton(panel,5,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
+                if(MenuButton(panel,5,"Внешний агент",60,43))StartHotseat(artificial:true,externalAi:true);
+                if(MenuButton(panel,6,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
 #else
-                if(MenuButton(panel,4,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
+                if(MenuButton(panel,5,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
 #endif
                 return;
             }
