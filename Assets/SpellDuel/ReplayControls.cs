@@ -401,6 +401,7 @@ namespace SpellDuel
             {
                 reveal = true;
                 verdict = RoundPlayback.Verdict(trace.BrokenVials);
+                CaptureMatchArchiveFinished();
             }
             bool newFrame=frame!=renderedFrame||!ReferenceEquals(trace,renderedTrace);
             if(newFrame||fraction==0&&renderedFraction!=0)

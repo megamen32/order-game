@@ -70,7 +70,7 @@ namespace SpellDuel
             {Title=title;Lanes=lanes;Tick=tick;EngineVersion=engineVersion;PhysicsVersion=physicsVersion;LoopInTick=loopInTick;LoopOutTick=loopOutTick;}
         }
 
-        internal static string Encode(Scenario scenario)
+        internal static string Encode(Scenario scenario,bool prettyPrint=true)
         {
             var rows = new Row[scenario.Lanes.Length];
             for (int i = 0; i < rows.Length; i++)
@@ -84,7 +84,7 @@ namespace SpellDuel
                 version = Version, title = scenario.Title, rows = rows, tick = scenario.Tick,
                 engineVersion=EngineVersion,physicsVersion=PhysicsVersion,
                 hasLoopRegion=scenario.LoopInTick>=0||scenario.LoopOutTick>=0,loopInTick=scenario.LoopInTick,loopOutTick=scenario.LoopOutTick
-            }, true);
+            }, prettyPrint);
         }
 
         private static void FillCard(CardValue value,Card card)

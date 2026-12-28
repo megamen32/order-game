@@ -1,0 +1,362 @@
+using System;
+using System.IO;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text;
+using UnityEngine;
+
+namespace SpellDuel
+{
+    internal sealed partial class DuelPrototype
+    {
+        private readonly List<MatchArchive.Step> matchArchiveHistory=new();
+        private string matchArchiveMode;
+        private int matchArchiveSeed,matchArchiveBytes;
+        private bool matchArchiveFault,matchArchiveFinal;
+        private MatchArchive.Imported importedMatch;
+        private Vector2 matchArchiveScroll;
+        private string matchArchivePath="";
+        private bool archiveBackupDone;
+        private string archiveMessage="";
+        private float archiveMessageUntil;
+        private string ArchiveMode => onlineMode?"online":aiMode?"ai":"local";
+
+        private void BeginMatchArchive()
+        {
+            matchArchiveHistory.Clear();
+            matchArchiveBytes=0;
+            matchArchiveFault=matchArchiveFinal=false;
+            matchArchiveMode=ArchiveMode;
+            if(!onlineMode) CaptureMatchArchive("start");
+        }
+
+        private void EnsureMatchArchive()
+        {
+            if(matchArchiveMode!=ArchiveMode)BeginMatchArchive();
+        }
+
+        private MatchArchive.Step SnapshotMatchArchive(string phase,bool includeDraft=false)
+        {
+            var rows=Lanes();
+            int tick=Mathf.Clamp(pendingPreviewTick>=0?pendingPreviewTick:CaptureParameterTick(),0,ArenaSimulation.MaxRecordedTick);
+            // Parameter previews can be captured without committing them to the live layout.
+            if(includeDraft&&SelectedCard)
+            {
+                if(gizmoDragging&&gizmoLane==lane&&gizmoIndex==selected)
+                    rows=DraftLanes(rows,laneSides[lane]==0?-1:1,laneSlots[lane],selected,CurrentGizmoDraftCard());
+                else if(scalarDragging&&scalarIndex>=0)
+                    rows=DraftLanes(rows,laneSides[lane]==0?-1:1,laneSlots[lane],selected,
+                        WithFieldValue(cards[lane][selected],scalarIndex,scalarPreview));
+            }
+            bool revealedOnline=onlineMode&&onlineState?.status=="finished";
+            int visible=!onlineMode||revealedOnline?MatchArchive.Both:onlineSide<0?MatchArchive.Blue:MatchArchive.Amber;
+            int ready=onlineMode?(SideCommitted(onlineState,-1)?MatchArchive.Blue:0)|(SideCommitted(onlineState,1)?MatchArchive.Amber:0):0;
+            bool final=phase=="final";
+            string result=final?(verdict==RoundVerdict.Pending?"Draw":verdict.ToString()):"Pending";
+            string state=onlineMode&&(onlineState?.resultState is "pending" or "agreed" or "different")?onlineState.resultState:"";
+            int[] blueHand=randomHandMode&&dealtHands?.Length==2?dealtHands[0]:null;
+            int[] amberHand=randomHandMode&&dealtHands?.Length==2?dealtHands[1]:null;
+            return MatchArchive.Snapshot(phase,Mathf.Max(1,localTurn.Number),onlineMode?Mathf.Max(0,onlineState?.revision??0):0,
+                onlineMode?onlineSide:localTurn.Side==0?-1:1,visible,ready,
+                Mathf.Clamp(localTurn.Remaining,0,LocalTurn.Duration),rows,tick,loopInTick,loopOutTick,blueHand,amberHand,result,state);
+        }
+
+        private void CaptureMatchArchive(string phase)
+        {
+            if(!hotseatMode||matchArchiveFault)return;
+            try
+            {
+                var step=SnapshotMatchArchive(phase);
+                int extra=Encoding.UTF8.GetByteCount(JsonUtility.ToJson(step))+1;
+                if(matchArchiveHistory.Count>=MatchArchive.MaxSteps||matchArchiveBytes>MatchArchive.MaxBytes-extra-512)
+                {matchArchiveFault=true;return;}
+                matchArchiveHistory.Add(step);matchArchiveBytes+=extra;
+            }
+            catch(Exception ex)
+            {matchArchiveFault=true;Debug.LogWarning("Order archive capture: "+ex.GetType().Name);}
+        }
+
+        private void CaptureMatchArchiveTurn()
+        {
+            if(!hotseatMode||onlineMode)return;
+            EnsureMatchArchive(); CaptureMatchArchive("committed");
+        }
+
+        private void CaptureMatchArchiveOnline()
+        {
+            if(!onlineMode)return;
+            EnsureMatchArchive();
+            CaptureMatchArchive(onlineState.status=="finished"?"revealed":
+                onlineState.status=="waiting"?"waiting":onlineState.blueReady||onlineState.amberReady?"ready":"start");
+            // Protocol 2 hides authoritative card payloads until the reveal.
+            // A ready flag is an observation, not proof this locally visible
+            // draft was the server's committed layout (e.g. deadline fallback).
+        }
+
+        private void CaptureMatchArchiveFinished()
+        {
+            if(!hotseatMode||!reveal||matchArchiveFinal)return;
+            EnsureMatchArchive();CaptureMatchArchive("final");matchArchiveFinal=true;
+        }
+
+        private string CurrentMatchArchive()
+        {
+            if(!hotseatMode||matchArchiveFault)throw new InvalidDataException("Match history unavailable");
+            // Export is read-only: do not append another history entry, commit a
+            // draft, change the replay or touch the room API.
+            bool final=cast!=null&&reveal;
+            return MatchArchive.Encode(new MatchArchive.Document{
+                mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode,
+                seed=!onlineMode&&randomHandMode?matchArchiveSeed:0,
+                history=matchArchiveMode==ArchiveMode?matchArchiveHistory.ToArray():Array.Empty<MatchArchive.Step>(),
+                current=SnapshotMatchArchive(final?"final":"draft",true)});
+        }
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [DllImport("__Internal")] private static extern int OrderArchiveDownload(string name,string content);
+        [DllImport("__Internal")] private static extern int OrderArchivePick(int maxBytes);
+        [DllImport("__Internal")] private static extern int OrderArchivePoll();
+        [DllImport("__Internal")] private static extern int OrderArchiveCopy(IntPtr buffer,int size);
+#endif
+        private void ArchiveNotice(string text)
+        {
+            archiveMessage=text;archiveMessageUntil=Time.unscaledTime+6f;
+        }
+
+        private void ExportCurrentMatch()
+        {
+            if(!hotseatMode)return;
+            try
+            {
+                string json=CurrentMatchArchive();
+                string name="order-match-"+DateTime.UtcNow.ToString("yyyyMMdd-HHmmss",System.Globalization.CultureInfo.InvariantCulture)+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+".order.json";
+#if UNITY_WEBGL && !UNITY_EDITOR
+                if(OrderArchiveDownload(name,json)!=1)throw new IOException("Browser download");
+                ArchiveNotice("Файл матча передан браузеру.");
+#else
+                string folder=Path.Combine(PresetFolder,"match-exports");Directory.CreateDirectory(folder);
+                string file=Path.Combine(folder,name);
+                using(var stream=new FileStream(file,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {byte[] bytes=new UTF8Encoding(false).GetBytes(json);stream.Write(bytes,0,bytes.Length);}
+                ArchiveNotice("Файл: "+file);
+#if UNITY_EDITOR
+                UnityEditor.EditorUtility.RevealInFinder(file);
+#endif
+#endif
+            }
+            catch(Exception ex){ArchiveNotice("Сохранить матч не удалось. Игра не изменена.");Debug.LogWarning("Order archive export: "+ex.GetType().Name);}
+        }
+
+        private bool ParseMatchArchive(string json)
+        {
+            if(hotseatMode||!MatchArchive.TryDecode(json,out var candidate))
+            {ArchiveNotice("Неверный или несовместимый файл матча.");return false;}
+            importedMatch=candidate;archiveBackupDone=false;matchArchiveScroll=Vector2.zero;
+            ArchiveNotice("Выберите шаг матча.");return true;
+        }
+
+        private void ImportMatchArchiveFile(string path)
+        {
+            if(hotseatMode||string.IsNullOrWhiteSpace(path))return;
+            try
+            {
+                if(new FileInfo(path).Length>MatchArchive.MaxBytes)throw new InvalidDataException("Large archive");
+                ParseMatchArchive(File.ReadAllText(path,new UTF8Encoding(false,true)));
+            }
+            catch(Exception){ArchiveNotice("Не удалось прочитать файл. Песочница не изменена.");}
+        }
+
+        private void PickMatchArchive()
+        {
+            if(hotseatMode)return;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if(OrderArchivePick(MatchArchive.MaxBytes)!=1)ArchiveNotice("Не удалось открыть выбор файла.");
+#elif UNITY_EDITOR
+            ImportMatchArchiveFile(UnityEditor.EditorUtility.OpenFilePanel("Открыть файл матча",PresetFolder,"json"));
+#else
+            ImportMatchArchiveFile(matchArchivePath);
+#endif
+        }
+
+        private void PollMatchArchiveImport()
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            int size=OrderArchivePoll();
+            if(size==0||size==-1)return;
+            if(size<0){if(size!=-2)ArchiveNotice("Файл не прочитан или слишком велик.");return;}
+            if(size>MatchArchive.MaxBytes)return;
+            var bytes=new byte[size];
+            var pin=GCHandle.Alloc(bytes,GCHandleType.Pinned);
+            try
+            {
+                if(OrderArchiveCopy(pin.AddrOfPinnedObject(),size)!=size)throw new IOException();
+                if(!hotseatMode)ParseMatchArchive(new UTF8Encoding(false,true).GetString(bytes));
+            }
+            catch(Exception){ArchiveNotice("Не удалось прочитать файл.");}
+            finally{pin.Free();}
+#endif
+        }
+
+        private bool ApplyMatchArchiveStep(int index)
+        {
+            if(hotseatMode||importedMatch==null||index<0||index>=importedMatch.Scenarios.Length)return false;
+            var saved=importedMatch.Scenarios[index];
+            var prior=CurrentScenario("Песочница до импорта");
+            prior=new SandboxPresets.Scenario(prior.Title,EditHistory.Copy(prior.Lanes),prior.Tick,
+                loopInTick:prior.LoopInTick,loopOutTick:prior.LoopOutTick);
+            bool changed=false;
+            try
+            {
+                // A portable import never discards the old sandbox, even if the
+                // user immediately edits and triggers its ordinary autosave.
+                if(!archiveBackupDone)
+                {
+                    SandboxPresets.Write(Path.Combine(PresetFolder,"scenario-before-import-"+Guid.NewGuid().ToString("N")+".json"),
+                        prior,replace:false);
+                    archiveBackupDone=true;
+                }
+                loadingPreset=true;
+                try
+                {
+                    changed=true;ApplySavedRows(saved.Lanes);loopInTick=saved.LoopInTick;loopOutTick=saved.LoopOutTick;
+                    Refresh();PreservePreviewTick(saved.Tick);UpdateReplayFrame();
+                }
+                finally{loadingPreset=false;}
+                WarnPhysicsVersion(saved);
+                SaveLastSession(committedEdit:true);
+                if(!loadedDifferentPhysics)
+                {
+                    var step=importedMatch.At(index);
+                    PresetNotice(step.visibleSides==MatchArchive.Both?"Шаг открыт в песочнице.":
+                        "Шаг открыт. Скрытые карты соперника неизвестны.",8);
+                }
+                resumeAfterMenu=false;ClosePauseMenu();return true;
+            }
+            catch(Exception ex)
+            {
+                if(changed)
+                {
+                    loadingPreset=true;
+                    try{ApplySavedRows(prior.Lanes);loopInTick=prior.LoopInTick;loopOutTick=prior.LoopOutTick;
+                        Refresh();PreservePreviewTick(prior.Tick);UpdateReplayFrame();}
+                    catch(Exception recovery){Debug.LogWarning("Order archive restore: "+recovery.GetType().Name);}
+                    finally{loadingPreset=false;}
+                }
+                ArchiveNotice("Не удалось открыть шаг.");Debug.LogWarning("Order archive import: "+ex.GetType().Name);return false;
+            }
+        }
+
+        internal bool VerifyMatchArchiveCapture(string folder)
+        {
+            presetTestFolder=folder;
+            var prior=EditHistory.Copy(Lanes());
+            try
+            {
+                StartHotseat(randomHand:true);
+                var blue=sideLanes[0][0];
+                var kind=AvailableCardCount(0,CardKind.CreateCube)>0?CardKind.CreateCube:CardKind.CreateSphere;
+                if(!InsertAt(blue,0,new Card(kind)))return false;
+                EndLocalTurn();
+                var amber=sideLanes[1][0];
+                var other=AvailableCardCount(1,CardKind.CreateCube)>0?CardKind.CreateCube:CardKind.CreateSphere;
+                if(!InsertAt(amber,0,new Card(other)))return false;
+                var observed=EditHistory.Copy(Lanes());
+                int turn=localTurn.Number, historyCount=matchArchiveHistory.Count;
+                string saved=CurrentMatchArchive();
+                if(!MatchArchive.TryDecode(saved,out var matchFile)||!matchFile.File.hasSeed||
+                    matchFile.File.seed!=matchArchiveSeed||matchFile.File.history.Length!=2||
+                    matchFile.File.history[0].phase!="start"||matchFile.File.history[1].phase!="committed"||
+                    !SameLanes(matchFile.Scenarios[2].Lanes,observed)||
+                    matchFile.Scenarios[1].Lanes.Single(l=>l.Side==1).Whites.Count!=0||
+                    CurrentMatchArchive()!=saved||historyCount!=matchArchiveHistory.Count||
+                    localTurn.Number!=turn||!SameLanes(observed,Lanes()))return false;
+                EndLocalTurn();
+                if(!MatchArchive.TryDecode(CurrentMatchArchive(),out var later)||
+                    later.File.history.Length!=3||later.File.history[2].actor!=1)return false;
+                ReturnToSandbox();
+                if(!SameLanes(prior,Lanes())||!ParseMatchArchive(saved)||!ApplyMatchArchiveStep(1)||
+                    !SameLanes(matchFile.Scenarios[1].Lanes,Lanes()))return false;
+                if(Directory.GetFiles(folder,"scenario-before-import-*.json").Length!=1)return false;
+
+                // Protocol 2 exposes only the client's own cards until final reveal.
+                StartHotseat();onlineMode=true;onlineSide=-1;onlineState=null;
+                onlineToken="TEST_ONLY_TOKEN_NEVER_EXPORT";
+                const string code="ABC123DEF0";
+                ApplyOnlineState(new OnlineRoomState{code=code,status="planning",revision=2,deadlineUnixMs=60000});
+                if(!InsertAt(sideLanes[0][0],0,new Card(CardKind.CreateCube)))return false;
+                ApplyOnlineState(new OnlineRoomState{code=code,status="planning",revision=3,blueReady=true,deadlineUnixMs=60000});
+                string mid=CurrentMatchArchive();
+                if(mid.Contains(code)||mid.Contains(onlineToken)||!MatchArchive.TryDecode(mid,out var partial)||
+                    partial.File.current.visibleSides!=MatchArchive.Blue||
+                    partial.File.current.readySides!=MatchArchive.Blue||partial.File.history.Length!=2||partial.File.history[1].phase!="ready")return false;
+                string Packet(int side,CardKind card)=>SandboxPresets.Encode(new SandboxPresets.Scenario("Online",
+                    new[]{new Lane(side,0,new[]{new Card(card)})},0));
+                ApplyOnlineState(new OnlineRoomState{code=code,status="finished",revision=4,blueReady=true,amberReady=true,
+                    blue=Packet(-1,CardKind.CreateCube),amber=Packet(1,CardKind.CreateSphere),transcriptHash="test"});
+                reveal=true;verdict=RoundVerdict.LeftWins;CaptureMatchArchiveFinished(); // finalized replay hook
+                string final=CurrentMatchArchive();
+                bool ok=MatchArchive.TryDecode(final,out var complete)&&complete.File.history.Length==4&&
+                    complete.File.current.phase=="final"&&complete.File.current.result=="LeftWins"&&
+                    complete.File.current.visibleSides==MatchArchive.Both&&
+                    complete.Scenarios.Last().Lanes.Single(l=>l.Side==1).Whites[0].Kind==CardKind.CreateSphere&&
+                    !final.Contains(code)&&!final.Contains(onlineToken);
+                return ok;
+            }
+            finally
+            {
+                if(hotseatMode)ReturnToSandbox();
+                loadingPreset=true;
+                try{ApplySavedRows(prior);Refresh();}
+                finally{loadingPreset=false;presetTestFolder=null;}
+            }
+        }
+
+        internal static Rect MatchArchiveExportRect(float left)=>new(left+108,29,150,27);
+        private void DrawMatchArchiveExport(float left)
+        {
+            if(!hotseatMode)return;
+            var r=MatchArchiveExportRect(left);
+            if(Button(r,cast!=null&&reveal?"Сохранить итог":"Сохранить матч",Tile,Parchment,true))ExportCurrentMatch();
+            RequestHudTooltip(r,"Экспорт истории и текущей раскладки в файл");
+            if(Time.unscaledTime<archiveMessageUntil)
+                Label(new Rect(r.x,r.yMax+2,300,24),archiveMessage,11,Parchment);
+        }
+
+        private void DrawMatchArchiveMenu(Rect panel)
+        {
+            Label(new Rect(panel.x+10,panel.y+10,panel.width-20,28),"ИСТОРИЯ МАТЧА",18,Parchment,TextAnchor.MiddleCenter,true);
+#if !UNITY_WEBGL && !UNITY_EDITOR
+            GUI.SetNextControlName("OrderArchivePath");
+            matchArchivePath=GUI.TextField(new Rect(panel.x+20,panel.y+42,panel.width-40,25),matchArchivePath,512);
+#endif
+            if(MenuButton(panel,0,"Открыть файл",70,36,32))PickMatchArchive();
+            var viewport=new Rect(panel.x+14,panel.y+107,panel.width-28,Mathf.Max(36,panel.height-176));
+            if(importedMatch==null)Label(viewport,"Выберите файл .order.json",12,Muted,TextAnchor.MiddleCenter);
+            else
+            {
+                var n=importedMatch.Scenarios.Length;
+                var inner=new Rect(0,0,viewport.width-16,Mathf.Max(viewport.height,n*29));
+                matchArchiveScroll=GUI.BeginScrollView(viewport,matchArchiveScroll,inner);
+                int chosen=-1;
+                int first=Mathf.Max(0,Mathf.FloorToInt(matchArchiveScroll.y/29f));
+                int end=Mathf.Min(n,first+Mathf.CeilToInt(viewport.height/29f)+2);
+                for(int i=first;i<end;i++)
+                {
+                    var s=importedMatch.At(i);
+                    string phase=s.phase=="final"?"Итог":s.phase=="draft"?"Черновик":s.phase=="revealed"?"Раскрытие":
+                        s.phase=="committed"?"Ход":s.phase=="ready"?"Готовность":s.phase=="waiting"?"Ожидание":"Начало";
+                    string detail=s.phase=="final"?(s.result=="LeftWins"?"синие":s.result=="RightWins"?"янтарные":"ничья"):
+                        s.visibleSides!=MatchArchive.Both?"скрыто":"";
+                    string info=$"{i+1}. {phase} {s.turn}"+(detail.Length>0?" · "+detail:"");
+                    if(Button(new Rect(0,i*29,inner.width-2,27),info,Tile,Parchment,true))chosen=i;
+                }
+                GUI.EndScrollView();
+                if(chosen>=0&&ApplyMatchArchiveStep(chosen))return;
+            }
+            if(Time.unscaledTime<archiveMessageUntil)
+                Label(new Rect(panel.x+8,panel.yMax-60,panel.width-16,24),archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
+            if(MenuButton(panel,0,"Назад",panel.height-34,34,28))SwitchMenuPage(MenuPage.Pause);
+        }
+    }
+}
