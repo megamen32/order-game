@@ -1192,6 +1192,7 @@ namespace SpellDuel
                 var arena=root.AddComponent<DuelPrototype>();
                 arena.InitializeArena();
                 Require(arena.VerifyRandomHands(),"Both players have bounded hands, moving/removing returns inventory, own turn replenishes once.");
+                Require(arena.VerifyUnifiedCardModes(),"Random mode constrains the local AI and both authenticated online seats; all remains unrestricted.");
             }
             finally{UnityEngine.Object.DestroyImmediate(root);}
             Debug.Log("ORDER_RANDOM_HAND_OK");
