@@ -123,9 +123,24 @@ namespace SpellDuel
             Require((baseline.BrokenVials&2)!=0&&(protectedTrace.BrokenVials&2)==0,"Real shield protects amber vial from representative aimed attack.");
             var combined=ArenaSimulation.Evaluate(opening,new[]{attack}.Concat(SimpleOpponent.Plan(1,live)).ToArray());
             Debug.Log($"ORDER_AI_COMBINED verd={combined.BrokenVials}");
-            Require((combined.BrokenVials&2)==0,"AI can attack and protect its vial in one composition.");
+            Require(SimpleOpponent.Protected(combined,1),"AI can attack and protect its vial in one composition.");
+            Require(!SimpleOpponent.Protected(baseline,1),"Enemy-only losing trajectory cannot authorize AI handoff.");
+            var draw=ArenaSimulation.Evaluate(opening,Array.Empty<Lane>());
+            Require(SimpleOpponent.Protected(draw,1)&&!SimpleOpponent.Wins(draw,1),
+                "Both vials intact requires offensive search, not early victory handoff.");
+            using(var incomplete=ArenaSimulation.Begin(opening,new[]{attack,shield}))
+                Require(!SimpleOpponent.Protected(incomplete.Trace,1),"An incomplete combined trace cannot authorize AI handoff.");
+            var stock=new int[Enum.GetValues(typeof(CardKind)).Length];
+            stock[(int)CardKind.CreateCube]=2;stock[(int)CardKind.Push]=1;
+            var dealtPlan=SimpleOpponent.FitTemplateToStock(defend,stock);
+            Require(SimpleOpponent.CandidateFitsStock(dealtPlan,stock)&&
+                dealtPlan.SelectMany(l=>l.Whites).Count(c=>c.Kind==CardKind.CreateCube)==2&&
+                !dealtPlan.SelectMany(l=>l.Whites).Any(c=>c.Kind==CardKind.Reflect),
+                "Random-hand AI adapts tactics to owned cards before simulation.");
             var root=new GameObject("Built-in opponent check");
-            try{var arena=root.AddComponent<DuelPrototype>();arena.InitializeArena();Require(arena.VerifyBuiltinAi(),"Built-in bot completes a turn without external files.");}
+            try{var arena=root.AddComponent<DuelPrototype>();arena.InitializeArena();
+                Require(arena.VerifyBuiltinAi(),"Built-in bot reevaluates changed boards and never claims a losing defense is safe.");
+                Require(arena.VerifyBuiltinAiSearchesOnDraw(),"A completed safe draw with legal alternatives continues attacking.");}
             finally{UnityEngine.Object.DestroyImmediate(root);}
             Debug.Log("ORDER_SIMPLE_OPPONENT_OK");
         }
