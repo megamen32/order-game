@@ -16,7 +16,7 @@ namespace SpellDuel
         {
             if(!CanEditLane(target)||target2>=0&&!CanEditLane(target2))return false;
             int total=0;
-            var hand=new int[2,Shelf.Length];
+            var proposed=randomHandMode?new List<Lane>(cards.Count):null;
             for(int row=0;row<cards.Count;row++)
             {
                 var list=row==target?replacement:row==target2?replacement2:cards[row];
@@ -32,15 +32,14 @@ namespace SpellDuel
                     {rejectedMessage="Точка волны должна быть на своей половине";rejectedUntil=Time.unscaledTime+2;return false;}
                     if(item.Kind==CardKind.Link&&item.LinkSlot==laneSlots[row])
                     {rejectedMessage="Нельзя связать объект с собой";rejectedUntil=Time.unscaledTime+2;return false;}
-                    int index=(int)item.Kind;
-                    if(randomHandMode&&index>=0&&index<Shelf.Length)
-                        hand[laneSides[row],index]++;
                 }
+                proposed?.Add(new Lane(laneSides[row]==0?-1:1,laneSlots[row],list));
             }
-            if(randomHandMode)
-                for(int side=0;side<2;side++)
-                    for(int kind=0;kind<Shelf.Length;kind++)
-                        if(hand[side,kind]>dealtHands[side][kind]){RejectHandDrop();return false;}
+            // Only our authenticated hand is known or editable during online
+            // planning. Local games still validate both complete inventories.
+            if(randomHandMode&&(onlineMode?!CanUseScenarioCards(OnlineLocalSide,proposed):
+                !CanUseScenarioCards(0,proposed)||!CanUseScenarioCards(1,proposed)))
+            {RejectHandDrop();return false;}
             return true;
         }
 
