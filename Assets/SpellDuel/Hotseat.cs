@@ -312,7 +312,7 @@ namespace SpellDuel
                 {
                     StartHotseat();
                     onlineMode=true;onlineSide=seat;onlineRandomRequested=true;
-                    var hand=new[]{"CreateCube","CreateSphere","Push","Pause","Grow","Shrink","Spin"};
+                    var hand=new[]{"CreateCube","CreateSphere","Push","Pause","Grow","Shrink","CreateIce"};
                     var state=new OnlineRoomState{code="ABC123DEF0",status="planning",revision=2,cardMode="random",hand=hand,deadlineUnixMs=60000};
                     ApplyOnlineState(state);
                     int side=seat<0?0:1, own=sideLanes[side][0];
@@ -320,11 +320,19 @@ namespace SpellDuel
                         HandRemaining(1-side)!=0||!InsertAt(own,0,new Card(CardKind.CreateCube))||
                         !InsertAt(own,1,new Card(CardKind.Push))||
                         InsertAt(own,2,new Card(CardKind.Push))||HandRemaining(side)!=5)return false;
+                    // Repeating a composite must not spend an undealt leaf, and
+                    // the final enum kind (ice) is not outside the hand budget.
+                    if(!CollapseFunction(own,1,1,"Толчок")||EditFunction("Толчок",2)||
+                        HandRemaining(side)!=5)return false;
+                    int iceLane=AddLane(side);
+                    if(!InsertAt(iceLane,0,new Card(CardKind.CreateIce))||HandRemaining(side)!=4)return false;
+                    int extra=AddLane(side);
+                    if(ValidateProposedRows(extra,new[]{new Card(CardKind.CreateIce)}))return false;
                     ApplyOnlineState(new OnlineRoomState{code=state.code,status="planning",revision=3,cardMode="random",hand=hand,deadlineUnixMs=60000});
-                    if(onlineLost||HandRemaining(side)!=5)return false;
+                    if(onlineLost||HandRemaining(side)!=4)return false;
                     var changed=(string[])hand.Clone();changed[6]="Freeze";
                     ApplyOnlineState(new OnlineRoomState{code=state.code,status="planning",revision=4,cardMode="random",hand=changed});
-                    if(!onlineLost||HandRemaining(side)!=5)return false;
+                    if(!onlineLost||HandRemaining(side)!=4)return false;
                     ReturnToSandbox();
                 }
                 return SameLanes(original,Lanes());

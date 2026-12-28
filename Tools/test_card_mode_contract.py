@@ -17,6 +17,13 @@ class CardModeContract(unittest.TestCase):
         self.assertIn("TryDecodeOnlineHand",source("OnlineMultiplayer.cs"))
         self.assertIn("CanUseScenarioCards",source("Hotseat.cs"))
         self.assertIn("cardMode",source("OnlineMultiplayer.cs"))
+    def test_all_edit_paths_use_viewer_stock(self):
+        edit=source("FunctionEditor.cs").split("private bool ReplaceFunctionRange",1)[0]
+        self.assertIn("CanUseScenarioCards(OnlineLocalSide,proposed)",edit)
+        self.assertIn("CanUseScenarioCards(0,proposed)",edit)
+        self.assertIn("CanUseScenarioCards(1,proposed)",edit)
+        self.assertNotIn("dealtHands[",edit)
+        self.assertNotIn("Shelf.Length",edit)
     def test_root_menu_and_startup(self):
         menu=source("PauseMenu.cs")
         self.assertIn('"Одиночная игра"',menu)
