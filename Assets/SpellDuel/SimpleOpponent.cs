@@ -137,10 +137,27 @@ namespace SpellDuel
                 // An actual built-in turn with no external response file.
                 for(int i=0;i<5000&&localTurn.Side==1;i++)
                 {builtinReadyAt=0;PollBuiltinAi();}
-                return localTurn.Side==0&&localTurn.Number==3&&
-                    Lanes().Any(l=>l.Side==1&&l.Whites.Any(c=>c.Kind==CardKind.Push&&c.Black==Modifier.AimAtVial))&&
-                    Lanes().Any(l=>l.Side==1&&l.Whites.Any(c=>c.Kind==CardKind.Reflect))&&
-                    Lanes().Any(l=>l.Side==-1&&l.Whites.SequenceEqual(attack.Whites));
+                if(localTurn.Side!=0||localTurn.Number!=3||
+                    !Lanes().Any(l=>l.Side==1&&l.Whites.Any(c=>c.Kind==CardKind.Push&&c.Black==Modifier.AimAtVial))||
+                    !Lanes().Any(l=>l.Side==1&&l.Whites.Any(c=>c.Kind==CardKind.Reflect))||
+                    !Lanes().Any(l=>l.Side==-1&&l.Whites.SequenceEqual(attack.Whites)))return false;
+
+                // Change the human board after a successful defense. A missing
+                // enemy creator used to skip all simulation and hand off on
+                // the very first poll, even though the bot changes its spells.
+                var changed=new[]{new Lane(-1,0,Array.Empty<Card>())}
+                    .Concat(Lanes().Where(l=>l.Side==1)).ToArray();
+                loadingPreset=true;
+                try{ApplySavedRows(changed);Refresh();}
+                finally{loadingPreset=false;}
+                EndLocalTurn();
+                builtinReadyAt=0;
+                if(PollBuiltinAi()||localTurn.Side!=1||localTurn.Number!=4)return false;
+                for(int i=0;i<5000&&localTurn.Side==1;i++)
+                {builtinReadyAt=0;PollBuiltinAi();}
+                if(localTurn.Side!=0||localTurn.Number!=5)return false;
+                var verified=ArenaSimulation.Evaluate(ArenaSimulation.OpeningSnapshot(),Lanes());
+                return verified.Complete&&(verified.BrokenVials&2)==0;
             }
             finally{if(hotseatMode)ReturnToSandbox();}
         }
