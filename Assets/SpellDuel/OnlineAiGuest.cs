@@ -8,7 +8,7 @@ namespace SpellDuel
         private bool onlineAiInviteOpen;
         private string onlineAiChallenge="",onlineAiGrantShare="",onlineAiNotice="";
         private double onlineAiGrantDeadline;
-        private bool OnlineAiCanInvite=>onlineMode&&!onlineLost&&OnlineAiGrantContract.ProofValid(onlineToken)&&
+        private bool OnlineAiCanInvite=>onlineMode&&!onlineLost&&!randomHandMode&&!onlineRandomRequested&&OnlineAiGrantContract.ProofValid(onlineToken)&&
             OnlineAiGrantContract.CanInvite(onlineState?.status,onlineSide,onlineState?.code);
         private bool OnlineAiGrantActive=>OnlineAiCanInvite&&OnlineAiGrantContract.ShareValid(onlineAiGrantShare)&&
             Time.realtimeSinceStartupAsDouble<onlineAiGrantDeadline;

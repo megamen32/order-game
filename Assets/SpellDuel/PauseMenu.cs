@@ -5,7 +5,7 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, LocalSetup, OnlineSetup }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
@@ -19,9 +19,25 @@ namespace SpellDuel
         {
             MenuPage.Closed => MenuPage.Pause,
             MenuPage.Pause => MenuPage.Closed,
-            MenuPage.ConfirmNew or MenuPage.LocalSetup or MenuPage.OnlineSetup => MenuPage.Main,
+            MenuPage.SingleSetup or MenuPage.MultiplayerSetup => MenuPage.Main,
+            MenuPage.ConfirmNew or MenuPage.AiSetup => MenuPage.SingleSetup,
+            MenuPage.LocalSetup or MenuPage.OnlineCardSetup => MenuPage.MultiplayerSetup,
+            MenuPage.OnlineSetup => MenuPage.OnlineCardSetup,
             _ => MenuPage.Pause
         };
+
+        private void ShowStartupMainMenu()
+        {
+            // Keep the existing arena/scenario alive underneath the menu. Opt-in
+            // worker and capture fixtures still start with an unobscured arena.
+            if(!Application.isPlaying||workerProfileMode||
+                !string.IsNullOrWhiteSpace(System.Environment.GetEnvironmentVariable("ORDER_HUD_CAPTURE")))return;
+#if UNITY_STANDALONE
+            if(Array.IndexOf(System.Environment.GetCommandLineArgs(),"--order-render-smoke")>=0)return;
+#endif
+            OpenPauseMenu();
+            SwitchMenuPage(MenuPage.Main);
+        }
 
         private void OpenPauseMenu()
         {
@@ -118,12 +134,13 @@ namespace SpellDuel
                 clearMenuFocus = false;
             }
             Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
-            #if UNITY_WEBGL && !UNITY_EDITOR
-            const float mainMenuHeight=372;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            const float singleMenuHeight=328;
 #else
-            const float mainMenuHeight=410;
+            const float singleMenuHeight=372;
 #endif
-            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:menuPage==MenuPage.Main&&!hotseatMode?mainMenuHeight:328;
+            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:
+                menuPage==MenuPage.SingleSetup?singleMenuHeight:328;
             float panelWidth=menuPage==MenuPage.OnlineSetup?420:338;
             var panel = new Rect(width*.5f-panelWidth*.5f, height*.5f-panelHeight*.5f, panelWidth, panelHeight);
             Panel(panel, new Color(.105f,.075f,.05f,.98f), new Color(.53f,.37f,.19f));
@@ -139,19 +156,48 @@ namespace SpellDuel
                 Label(new Rect(panel.x+10,panel.y+76,panel.width-20,28), "Заменить текущую раскладку?", 14, Parchment, TextAnchor.MiddleCenter);
                 Label(new Rect(panel.x+10,panel.y+112,panel.width-20,26), "Именованные копии останутся.", 12, Muted, TextAnchor.MiddleCenter);
                 if (MenuButton(panel, 0, "Да, начать с пустого поля", 168)) NewEmptySandbox();
-                if (MenuButton(panel, 1, "Отмена", 168)) SwitchMenuPage(MenuPage.Main);
+                if (MenuButton(panel, 1, "Отмена", 168)) SwitchMenuPage(MenuPage.SingleSetup);
                 return;
             }
             if(menuPage==MenuPage.OnlineSetup){DrawOnlineSetup(panel);return;}
-            if (menuPage == MenuPage.LocalSetup)
+            if (menuPage == MenuPage.AiSetup || menuPage == MenuPage.LocalSetup || menuPage == MenuPage.OnlineCardSetup)
             {
-                Label(new Rect(panel.x+10,panel.y+20,panel.width-20,34), "ДВА ИГРОКА", 22, Parchment, TextAnchor.MiddleCenter, true);
+                bool ai=menuPage==MenuPage.AiSetup, online=menuPage==MenuPage.OnlineCardSetup;
+                Label(new Rect(panel.x+10,panel.y+20,panel.width-20,34), ai?"ПРОТИВ ИИ":online?"СЕТЕВАЯ ИГРА":"ДВА ИГРОКА", 22, Parchment, TextAnchor.MiddleCenter, true);
                 Label(new Rect(panel.x+10,panel.y+62,panel.width-20,25), "Выберите режим карт", 14, Muted, TextAnchor.MiddleCenter);
-                if (MenuButton(panel,0,"Все карты",101)) StartHotseat();
+                void Begin(bool random)
+                {
+                    if(online)SelectOnlineCardMode(random);
+                    else StartHotseat(artificial:ai,randomHand:random);
+                }
+                if (MenuButton(panel,0,"Все карты",101)) Begin(false);
                 Label(new Rect(panel.x+10,panel.y+141,panel.width-20,20),"Свободная сборка без ограничений",11,Muted,TextAnchor.MiddleCenter);
-                if (MenuButton(panel,0,"Случайная рука",174)) StartHotseat(randomHand:true);
-                Label(new Rect(panel.x+10,panel.y+213,panel.width-20,22),"7 карт, +1 каждый следующий свой ход",11,Muted,TextAnchor.MiddleCenter);
-                if (MenuButton(panel,0,"Назад",258)) SwitchMenuPage(MenuPage.Main);
+                if (MenuButton(panel,0,"Случайные",174)) Begin(true);
+                Label(new Rect(panel.x+10,panel.y+213,panel.width-20,22),online?"7 карт на сторону в этом раунде":"7 карт, +1 каждый следующий свой ход",11,Muted,TextAnchor.MiddleCenter);
+                if (MenuButton(panel,0,"Назад",258)) SwitchMenuPage(ai?MenuPage.SingleSetup:MenuPage.MultiplayerSetup);
+                return;
+            }
+            if(menuPage==MenuPage.SingleSetup)
+            {
+                Label(new Rect(panel.x+10,panel.y+14,panel.width-20,43),"ОДИНОЧНАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
+                if(MenuButton(panel,0,"Продолжить песочницу",60,43))ClosePauseMenu();
+                if(MenuButton(panel,1,"Новая песочница",60,43))SwitchMenuPage(MenuPage.ConfirmNew);
+                if(MenuButton(panel,2,"Против ИИ",60,43))SwitchMenuPage(MenuPage.AiSetup);
+                if(MenuButton(panel,3,"Открыть сценарий",60,43))SwitchMenuPage(MenuPage.Load);
+#if !UNITY_WEBGL || UNITY_EDITOR
+                if(MenuButton(panel,4,"Внешний агент",60,43))StartHotseat(artificial:true,externalAi:true);
+                if(MenuButton(panel,5,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
+#else
+                if(MenuButton(panel,4,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
+#endif
+                return;
+            }
+            if(menuPage==MenuPage.MultiplayerSetup)
+            {
+                Label(new Rect(panel.x+10,panel.y+14,panel.width-20,43),"МУЛЬТИПЛЕЕР",25,Parchment,TextAnchor.MiddleCenter,true);
+                if(MenuButton(panel,0,"По сети",101))SwitchMenuPage(MenuPage.OnlineCardSetup);
+                if(MenuButton(panel,1,"На одном устройстве",101))SwitchMenuPage(MenuPage.LocalSetup);
+                if(MenuButton(panel,2,"Назад",101))SwitchMenuPage(MenuPage.Main);
                 return;
             }
             if (menuPage == MenuPage.Main)
@@ -160,24 +206,16 @@ namespace SpellDuel
                 Label(new Rect(panel.x+10,panel.y+56,panel.width-20,23), "ПЕСОЧНИЦА ЗАКЛИНАНИЙ", 11, Muted, TextAnchor.MiddleCenter);
                 if (hotseatMode)
                 {
+                    // A running match is not replaced when opening the menu.
                     if (MenuButton(panel,0,"Продолжить игру",112)) ClosePauseMenu();
                     if (MenuButton(panel,1,"Вернуться в песочницу",112)) ReturnToSandbox();
                     if (MenuButton(panel,2,"Настройки",112)) SwitchMenuPage(MenuPage.Settings);
                 }
                 else
                 {
-                    if (MenuButton(panel,0,"Продолжить песочницу",84,39,34)) ClosePauseMenu();
-                    if (MenuButton(panel,1,"Новая песочница",84,39,34)) SwitchMenuPage(MenuPage.ConfirmNew);
-                    if (MenuButton(panel,2,"Открыть сценарий",84,39,34)) SwitchMenuPage(MenuPage.Load);
-                    if (MenuButton(panel,3,"Два игрока",84,39,34)) SwitchMenuPage(MenuPage.LocalSetup);
-                    if (MenuButton(panel,4,"Сетевая игра",84,39,34)) SwitchMenuPage(MenuPage.OnlineSetup);
-                    if (MenuButton(panel,5,"Против ИИ (локально)",84,39,34)) StartHotseat(artificial:true);
-                    #if !UNITY_WEBGL || UNITY_EDITOR
-                    if (MenuButton(panel,6,"Внешний агент",84,39,34)) StartHotseat(artificial:true,externalAi:true);
-                    if (MenuButton(panel,7,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
-#else
-                    if (MenuButton(panel,6,"Настройки",84,39,34)) SwitchMenuPage(MenuPage.Settings);
-#endif
+                    if (MenuButton(panel,0,"Одиночная игра",112)) SwitchMenuPage(MenuPage.SingleSetup);
+                    if (MenuButton(panel,1,"Мультиплеер",112)) SwitchMenuPage(MenuPage.MultiplayerSetup);
+                    if (MenuButton(panel,2,"Настройки",112)) SwitchMenuPage(MenuPage.Settings);
                 }
                 return;
             }
@@ -215,9 +253,18 @@ namespace SpellDuel
             SwitchMenuPage(EscapeMenuDestination(menuPage));
             valid &= menuPage == MenuPage.Pause;
             SwitchMenuPage(MenuPage.Main);
+            SwitchMenuPage(MenuPage.SingleSetup);
             SwitchMenuPage(MenuPage.ConfirmNew);
             SwitchMenuPage(EscapeMenuDestination(menuPage));
-            valid &= menuPage == MenuPage.Main && SameLanes(prior,Lanes());
+            valid &= menuPage == MenuPage.SingleSetup && SameLanes(prior,Lanes());
+            SwitchMenuPage(MenuPage.AiSetup);
+            SwitchMenuPage(EscapeMenuDestination(menuPage));
+            valid &= menuPage == MenuPage.SingleSetup;
+            SwitchMenuPage(MenuPage.MultiplayerSetup);
+            SwitchMenuPage(MenuPage.OnlineCardSetup);
+            SwitchMenuPage(MenuPage.OnlineSetup);
+            SwitchMenuPage(EscapeMenuDestination(menuPage));
+            valid &= menuPage == MenuPage.OnlineCardSetup&&SameLanes(prior,Lanes());
             SwitchMenuPage(MenuPage.Pause);
             ClosePauseMenu();
             valid &= !MenuIsOpen && replayPlaying && ReferenceEquals(trace,CurrentReplay) && SameLanes(prior,Lanes());

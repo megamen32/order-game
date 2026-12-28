@@ -4,6 +4,7 @@ from hashlib import sha256
 from hmac import compare_digest
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 import json
+from collections import Counter
 import math
 import re
 import secrets
@@ -25,6 +26,10 @@ TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 ROOM_RE = re.compile(r"^[A-F0-9]{10}$")
 VERS_RE = re.compile(r"^[A-Za-z0-9.\-]{1,32}$")
 KINDS = frozenset("CreateCube Push Shrink Spin CreateSphere Grow Compress Heavier Lighter Split Pause Attract Freeze Link RepulseArea Anchor Reflect Repel Function Fire Chill CreateWater CreateIce".split())
+# Keep the draw pool exactly in the client's canonical Shelf order.
+SHELF = tuple("CreateCube CreateSphere Push Split Compress Grow Shrink Heavier Lighter Spin Pause Attract Freeze Link RepulseArea Anchor Reflect Repel Fire Chill CreateWater CreateIce".split())
+STARTING_HAND_SIZE = 7
+CARD_MODES = ("all", "random")
 MODIFIERS = frozenset("None AimAtVial AxisX AxisY AxisZ".split())
 CREATORS = frozenset(("CreateCube","CreateSphere","CreateWater","CreateIce"))
 
@@ -106,6 +111,53 @@ def validate_scenario(text, side, engine, physics):
     except (TypeError,ValueError,RecursionError):
         raise RequestError(422,"invalid scenario")
 
+def card_mode(data):
+    mode=data.get("cardMode","all")
+    if mode not in CARD_MODES:
+        raise RequestError(422,"unsupported card mode")
+    return mode
+
+def deal_starting_hand():
+    # Two creators permit offence and defence, plus one push and pause;
+    # the remaining three come from the same shelf pool as local play.
+    return tuple([secrets.choice(SHELF[:2]) for _ in range(2)]+
+                 ["Push","Pause"]+[secrets.choice(SHELF[2:]) for _ in range(STARTING_HAND_SIZE-4)])
+
+def expanded_card_counts(card):
+    # The wire format flattens nested function bodies into parent-indexed nodes.
+    # Work in counts instead of materializing potentially repeated trees.
+    nodes=card.get("functionNodes") or []
+    children={i:[] for i in range(-1,len(nodes))}
+    for i,node in enumerate(nodes):
+        p=node["parent"]
+        if p>=0 and nodes[p]["kind"]!="Function":
+            raise RequestError(422,"invalid function parent")
+        children[p].append(i)
+    def expand(c,index,depth):
+        body=children.get(index,[])
+        if c["kind"]!="Function":
+            if body or c.get("repeat",0)!=0:
+                raise RequestError(422,"invalid function body")
+            return Counter({c["kind"]:1})
+        repeat=c.get("repeat")
+        if type(repeat) is not int or not 0<=repeat<=8 or depth>=3 or not body:
+            raise RequestError(422,"invalid function repeat or depth")
+        one=Counter()
+        for i in body:
+            one.update(expand(nodes[i],i,depth+1))
+        if sum(one.values())*repeat>128:
+            raise RequestError(422,"expanded row too large")
+        return Counter({k:v*repeat for k,v in one.items()})
+    return expand(card,-1,0)
+
+def validate_hand(scenario,hand):
+    stock=Counter(hand); used=Counter()
+    for row in json.loads(scenario)["rows"]:
+        for card in row["cards"]:
+            used.update(expanded_card_counts(card))
+    if any(n>stock[k] for k,n in used.items()):
+        raise RequestError(422,"card not in hand")
+
 def empty_scenario(side,engine,physics):
     return canonical(dict(version=1,title="Online",engineVersion=engine,physicsVersion=physics,tick=0,
                           hasLoopRegion=False,loopInTick=-1,loopOutTick=-1,rows=[dict(identity=[side,0],cards=[])]))
@@ -132,19 +184,24 @@ class Room:
     listed: bool = False
     name: str = ""
     mcp_grant: McpGrant | None = None
+    mode: str = "all"
+    hands: tuple = ((),())
 
-def public(room):
+def public(room,viewer=None):
     finished=room.status=="finished"
     transcript=sha256((room.turns[0]+"\n"+room.turns[1]).encode("utf-8")).hexdigest() if room.status=="finished" else ""
     agreement=""
     if all(room.outcomes):
         agreement="agreed" if room.outcomes[0]==room.outcomes[1] else "different"
-    return dict(code=room.code,status=room.status,revision=room.revision,activeSide=0,
+    state=dict(code=room.code,status=room.status,revision=room.revision,activeSide=0,
                 blueReady=bool(room.turns[0]),amberReady=bool(room.turns[1]),
                 deadlineUnixMs=room.deadline,serverTimeUnixMs=wall_ms(),
                 blue=room.turns[0] if finished else "",amber=room.turns[1] if finished else "",
                 transcriptHash=transcript,resultState=agreement,
-                result=room.outcomes[0] if agreement=="agreed" else "")
+                result=room.outcomes[0] if agreement=="agreed" else "",cardMode=room.mode)
+    if viewer in (0,1) and room.mode=="random":
+        state["hand"]=list(room.hands[viewer])
+    return state
 
 def finish_turn(room,index,scenario,now):
     turns=list(room.turns);turns[index]=scenario
@@ -208,14 +265,14 @@ class Rooms:
                 return i
         raise RequestError(403,"not a room player")
     def list_open(self,data):
-        versions=self._versions(data)
+        versions=self._versions(data); mode=card_mode(data)
         with self.lock:
             now=self.clock();self._cleanup(now)
-            # This public directory intentionally carries no seat secret, turn, or result.
-            entries=(r for r in self.rooms.values() if r.listed and r.status=="waiting" and (r.engine,r.physics)==versions)
+            # This public directory intentionally carries no seat secret, hand, turn, or result.
+            entries=(r for r in self.rooms.values() if r.listed and r.status=="waiting" and (r.engine,r.physics)==versions and r.mode==mode)
             return [dict(code=r.code,name=r.name,players=1,capacity=2) for r in sorted(entries,key=lambda r:(-r.touched,r.code))]
     def create(self,data):
-        engine,physics=self._versions(data)
+        engine,physics=self._versions(data); mode=card_mode(data)
         listed=data.get("isPublic",True)
         name=data.get("roomName","")
         if type(listed) is not bool or not isinstance(name,str) or len(name)>40 or any(unicodedata.category(c).startswith("C") for c in name):
@@ -231,25 +288,26 @@ class Rooms:
             while code in self.rooms:
                 code=secrets.token_hex(5).upper()
             token=secrets.token_urlsafe(32)
-            room=Room(code,engine,physics,(digest(token),b""),("",""),("",""),"waiting",1,0,now,listed,name if listed else "")
+            hands=(deal_starting_hand(),deal_starting_hand()) if mode=="random" else ((),())
+            room=Room(code,engine,physics,(digest(token),b""),("",""),("",""),"waiting",1,0,now,listed,name if listed else "",mode=mode,hands=hands)
             self.rooms[code]=room
-            return dict(token=token,side=-1,state=public(room))
-    def _join_waiting(self,room,versions,now):
+            return dict(token=token,side=-1,state=public(room,0))
+    def _join_waiting(self,room,versions,now,mode):
         # Called only under self.lock. Both human and MCP guests occupy exactly
         # the same second seat and invalidate any outstanding guest grant.
-        if versions!=(room.engine,room.physics) or room.status!="waiting":
-            raise RequestError(409,"room full or physics mismatch")
+        if versions!=(room.engine,room.physics) or room.status!="waiting" or mode!=room.mode:
+            raise RequestError(409,"room full, physics or card mode mismatch")
         token=secrets.token_urlsafe(32)
         room=replace(room,seats=(room.seats[0],digest(token)),status="planning",
                      revision=room.revision+1,deadline=now+TURN_SECONDS*1000,
                      touched=now,mcp_grant=None)
         self.rooms[room.code]=room
-        return dict(token=token,side=1,state=public(room))
+        return dict(token=token,side=1,state=public(room,1))
     def join(self,code,data):
-        versions=self._versions(data)
+        versions=self._versions(data); mode=card_mode(data)
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
-            return self._join_waiting(room,versions,now)
+            return self._join_waiting(room,versions,now,mode)
     def _mcp_owner(self,room,token):
         if self._auth(room,token)!=0:
             raise RequestError(403,"only the room host may grant the guest seat")
@@ -265,6 +323,8 @@ class Rooms:
                 raise RequestError(422,"explicit host consent, guest side and session challenge required")
             if room.status!="waiting":
                 raise RequestError(409,"room is not waiting for a guest")
+            if room.mode!="all":
+                raise RequestError(409,"MCP guest does not support random cards")
             grant=secrets.token_urlsafe(32)
             expiry=now+MCP_GRANT_TTL_SECONDS*1000
             self.rooms[code]=replace(room,mcp_grant=McpGrant(digest(grant),digest(challenge),1,expiry),touched=now)
@@ -290,22 +350,25 @@ class Rooms:
                 raise RequestError(403,"valid room-bound MCP grant required")
             # Version validation and seat allocation remain atomic with grant
             # consumption. A mere failed validation never grants a seat.
-            return self._join_waiting(room,self._versions(data),now)
+            if room.mode!="all" or card_mode(data)!="all":
+                raise RequestError(409,"MCP guest does not support random cards")
+            return self._join_waiting(room,self._versions(data),now,"all")
     def get(self,code,token):
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
-            self._auth(room,token)
+            index=self._auth(room,token)
             room=replace(room,touched=now);self.rooms[code]=room
-            return public(room)
+            return public(room,index)
     def submit(self,code,token,data):
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
             index=self._auth(room,token)
             scenario=validate_scenario(data.get("scenario"),(-1,1)[index],room.engine,room.physics)
+            if room.mode=="random":validate_hand(scenario,room.hands[index])
             # Retrying a committed turn is idempotent, including after the other turn.
             if room.turns[index]:
                 if room.turns[index]==scenario:
-                    return public(room)
+                    return public(room,index)
                 raise RequestError(409,"turn already committed")
             # Both seats act against the same planning revision. A commit by
             # the other seat must not invalidate a concurrent request.
@@ -315,7 +378,7 @@ class Rooms:
                 not planning_revision<=revision<=room.revision):
                 raise RequestError(409,"not current round")
             room=finish_turn(room,index,scenario,now);self.rooms[code]=room
-            return public(room)
+            return public(room,index)
     def result(self,code,token,data):
         with self.lock:
             now=self.clock();self._cleanup(now);room=self._load(code,now)
@@ -326,7 +389,7 @@ class Rooms:
                 raise RequestError(409,"result already committed")
             outcomes=list(room.outcomes);outcomes[index]=data["verdict"]
             room=replace(room,outcomes=tuple(outcomes),touched=now);self.rooms[code]=room
-            return public(room)
+            return public(room,index)
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.0"
@@ -392,8 +455,9 @@ class Handler(BaseHTTPRequestHandler):
             parts=parsed.path.strip("/").split("/")
             if method=="GET" and parts==["v1","rooms"]:
                 if len(parsed.query)>256:raise RequestError(422,"invalid room query")
-                values=parse_qs(parsed.query,strict_parsing=True,max_num_fields=3)
-                if set(values)!={"protocol","engineVersion","physicsVersion"} or any(len(v)!=1 for v in values.values()):raise RequestError(422,"invalid room query")
+                values=parse_qs(parsed.query,strict_parsing=True,max_num_fields=4)
+                keys={"protocol","engineVersion","physicsVersion"}
+                if set(values) not in (keys,keys|{"cardMode"}) or any(len(v)!=1 for v in values.values()):raise RequestError(422,"invalid room query")
                 version={k:v[0] for k,v in values.items()}
                 version["protocol"]=int(version["protocol"])
                 return self.send_json(200,dict(rooms=self.server.rooms.list_open(version)))

@@ -14,7 +14,7 @@ namespace SpellDuel
             public int protocol=2;
             public string engineVersion=SandboxPresets.EngineVersion, physicsVersion=SandboxPresets.PhysicsVersion;
             public bool isPublic;
-            public string roomName="";
+            public string roomName="",cardMode="all";
         }
         [Serializable] internal sealed class DirectoryRoom
         {
@@ -46,7 +46,8 @@ namespace SpellDuel
         }
         [Serializable] internal sealed class OnlineRoomState
         {
-            public string code,status,blue,amber,transcriptHash,resultState,result;
+            public string code,status,blue,amber,transcriptHash,resultState,result,cardMode;
+            public string[] hand;
             public int revision,activeSide;
             public bool blueReady,amberReady;
             public long deadlineUnixMs,serverTimeUnixMs;
@@ -60,6 +61,8 @@ namespace SpellDuel
         [Serializable] private sealed class OnlineError { public string error; }
         private bool onlineMode,onlineBusy,onlineSubmitting,onlineLost,onlineResultSent,onlineFinalStarted;
         private int onlineSide,onlineGeneration;
+        private bool onlineRandomRequested;
+        private string OnlineRequestedCardMode=>onlineRandomRequested?"random":"all";
         private OnlineRoomState onlineState;
         private string onlineToken,onlineBaseUrl,onlineCodeInput="",onlineNotice="";
         private string onlineEndpointInput;
@@ -132,6 +135,33 @@ namespace SpellDuel
             return string.IsNullOrWhiteSpace(saved)?"https://order.bezrabotnyi.com":saved;
         }
 
+        internal static bool TryDecodeOnlineHand(OnlineRoomState state,bool random,out int[] stock)
+        {
+            stock=null;
+            if(state==null)return false;
+            if(!random)return (string.IsNullOrEmpty(state.cardMode)||state.cardMode=="all")&&
+                (state.hand==null||state.hand.Length==0);
+            if(state.cardMode!="random"||state.hand==null||state.hand.Length!=StartingHandSize)return false;
+            var decoded=new int[Enum.GetValues(typeof(CardKind)).Length];
+            foreach(string name in state.hand)
+            {
+                if(!Enum.TryParse<CardKind>(name,out var kind)||kind.ToString()!=name||
+                    !Shelf.Contains(kind))return false;
+                decoded[(int)kind]++;
+            }
+            if(decoded[(int)CardKind.CreateCube]+decoded[(int)CardKind.CreateSphere]!=2||
+                decoded[(int)CardKind.Push]<1||decoded[(int)CardKind.Pause]<1)return false;
+            stock=decoded;return true;
+        }
+
+        private void SelectOnlineCardMode(bool random)
+        {
+            onlineRandomRequested=random;
+            directoryRequested=false;directoryRooms=Array.Empty<DirectoryRoom>();directoryScroll=Vector2.zero;
+            onlineNotice="";
+            SwitchMenuPage(MenuPage.OnlineSetup);
+        }
+
         private void DrawOnlineSetup(Rect panel)
         {
 #if UNITY_WEBGL
@@ -140,7 +170,7 @@ namespace SpellDuel
             onlineEndpointInput??=DefaultOnlineEndpoint(null,PlayerPrefs.GetString("Order.Online.Endpoint", ""));
 #endif
             if(!directoryRequested&&!onlineBusy)RefreshRoomDirectory();
-            Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),"СЕТЕВАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
+            Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),onlineRandomRequested?"СЕТЕВАЯ ИГРА · СЛУЧАЙНЫЕ":"СЕТЕВАЯ ИГРА · ВСЕ КАРТЫ",20,Parchment,TextAnchor.MiddleCenter,true);
             Label(new Rect(panel.x+14,panel.y+50,panel.width-28,16),"Сервер комнат",12,Muted);
             GUI.SetNextControlName("onlineEndpoint");
             onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+70,panel.width-28,30),onlineEndpointInput,200);
@@ -175,7 +205,7 @@ namespace SpellDuel
                 GUI.EndScrollView();
             }
             Label(new Rect(panel.x+14,panel.y+483,panel.width-28,24),onlineBusy?"Связь с сервером…":onlineNotice,11,Parchment,TextAnchor.MiddleCenter);
-            if(MenuButton(panel,0,"Назад",515,40,32)){StopOnlineSession();SwitchMenuPage(MenuPage.Main);}
+            if(MenuButton(panel,0,"Назад",515,40,32))SwitchMenuPage(MenuPage.OnlineCardSetup);
         }
 
         private void RefreshRoomDirectory()
@@ -185,6 +215,7 @@ namespace SpellDuel
             if(!TryOnlineBase(onlineEndpointInput,out var url)){onlineNotice="Нужен HTTPS-адрес сервера";return;}
             onlineBaseUrl=url;
             var query="/v1/rooms?protocol=2&engineVersion="+Uri.EscapeDataString(SandboxPresets.EngineVersion)+"&physicsVersion="+Uri.EscapeDataString(SandboxPresets.PhysicsVersion);
+            if(onlineRandomRequested)query+="&cardMode=random";
             StartCoroutine(OnlineRequest("GET",query,null,false,text=>{directoryRooms=ParseRoomDirectory(text);directoryScroll=Vector2.zero;onlineNotice="";}));
         }
 
@@ -196,11 +227,12 @@ namespace SpellDuel
             if(join&&!OnlineCodeValid(code)){onlineNotice="Код состоит из 10 символов";return;}
             onlineBaseUrl=url;PlayerPrefs.SetString("Order.Online.Endpoint",url);onlineNotice="";
             string path=join?"/v1/rooms/"+code+"/join":"/v1/rooms";
-            StartCoroutine(OnlineRequest("POST",path,JsonUtility.ToJson(new OnlineVersion{isPublic=!join&&roomPublic,roomName=!join?roomName:""}),false,
+            StartCoroutine(OnlineRequest("POST",path,JsonUtility.ToJson(new OnlineVersion{isPublic=!join&&roomPublic,roomName=!join?roomName:"",cardMode=OnlineRequestedCardMode}),false,
                 text=>{
                     var joined=JsonUtility.FromJson<OnlineJoin>(text);
                     if(joined==null||string.IsNullOrEmpty(joined.token)||joined.token.Length!=43||
-                        (joined.side!=-1&&joined.side!=1)||joined.state==null||!OnlineCodeValid(joined.state.code))
+                        (joined.side!=-1&&joined.side!=1)||joined.state==null||!OnlineCodeValid(joined.state.code)||
+                        !TryDecodeOnlineHand(joined.state,onlineRandomRequested,out _))
                     {onlineNotice="Сервер вернул неверный ответ";return;}
                     StartHotseat();
                     ResetOnlineAiInvite();
@@ -241,7 +273,7 @@ namespace SpellDuel
                     onlineNotice=request.responseCode switch{
                         401 or 403=>"Сеанс недействителен",
                         404=>"Комната не найдена",
-                        409=>"Ход изменился или комната полна",
+                        409=>authenticated?"Ход изменился":"Комната полна или другой режим карт",
                         422=>"Карты или версия не приняты",
                         _=>"Нет связи с сервером"};
                     if(authenticated&&(request.responseCode==401||request.responseCode==403||roomLossOn404&&request.responseCode==404))
@@ -279,6 +311,8 @@ namespace SpellDuel
             if(!OnlineOwnTurn||onlineBusy)return;
             var own=Lanes().Where(l=>l.Side==onlineSide).ToArray();
             var scenario=SandboxPresets.Encode(new SandboxPresets.Scenario("Online",own,0));
+            if(!CanUseScenarioCards(OnlineLocalSide,own))
+            {onlineNotice="Нет таких карт в руке";return;}
             if(Encoding.UTF8.GetByteCount(scenario)>120000||!TryOnlineSide(scenario,onlineSide,out _))
             {onlineNotice="Слишком большая или неверная цепочка";onlineNextPoll=Time.realtimeSinceStartupAsDouble+1;return;}
             onlineSubmitting=true;
@@ -300,6 +334,18 @@ namespace SpellDuel
                 !string.IsNullOrEmpty(next.amber)&&!TryOnlineSide(next.amber,1,out amber)||
                 next.status=="finished"&&(blue==null||amber==null||!next.blueReady||!next.amberReady||string.IsNullOrEmpty(next.transcriptHash)))
             {onlineNotice="Несовместимые заклинания";onlineLost=true;ResetOnlineAiInvite();return;}
+            // The server hands us only our authenticated inventory. Freeze that
+            // stock for this simultaneous round; reject a changing/unknown hand.
+            if(!TryDecodeOnlineHand(next,onlineRandomRequested,out var ownStock)||
+                onlineState!=null&&onlineRandomRequested&&
+                (dealtHands==null||dealtHands[OnlineLocalSide]==null||
+                 !dealtHands[OnlineLocalSide].SequenceEqual(ownStock)))
+            {onlineNotice="Неверный режим или рука комнаты";onlineLost=true;ResetOnlineAiInvite();return;}
+            if(onlineState==null&&onlineRandomRequested)
+            {
+                randomHandMode=true;handRandom=null;
+                dealtHands=new int[2][];dealtHands[OnlineLocalSide]=ownStock;
+            }
             var previousStatus=onlineState?.status;
             bool changed=onlineState==null||next.revision!=onlineState.revision;
             onlineState=next;onlineNotice="";
@@ -388,6 +434,7 @@ namespace SpellDuel
             ++onlineGeneration;
             onlineMode=onlineBusy=onlineSubmitting=onlineLost=onlineResultSent=onlineFinalStarted=false;
             onlineState=null;onlineToken=null;onlineNotice="";ResetOnlineAiInvite();
+            onlineRandomRequested=false;
             directoryRequested=false;directoryRooms=Array.Empty<DirectoryRoom>();directoryScroll=Vector2.zero;
         }
     }

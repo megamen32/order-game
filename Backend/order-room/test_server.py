@@ -102,6 +102,73 @@ class RoomsTests(unittest.TestCase):
         self.now+=31*60*1000
         self.assertEqual(self.rooms.list_open(VERSION),[])
 
+    def test_random_room_private_hands_and_mode_negotiation(self):
+        random_version={**VERSION,"cardMode":"random"}
+        random_host=self.rooms.create({**random_version,"roomName":"Случайные"})
+        code=random_host["state"]["code"]; a=random_host["token"]
+        self.assertEqual(random_host["state"]["cardMode"],"random")
+        hand=random_host["state"]["hand"]
+        self.assertEqual(len(hand),7)
+        self.assertGreaterEqual(hand.count("CreateCube")+hand.count("CreateSphere"),2)
+        self.assertIn("Push",hand);self.assertIn("Pause",hand)
+        self.assertEqual(self.rooms.list_open(VERSION),[])
+        self.assertEqual([r["code"] for r in self.rooms.list_open(random_version)],[code])
+        self.error(409,self.rooms.join,code,VERSION)
+        joined=self.rooms.join(code,random_version); b=joined["token"]
+        for token,expected in ((a,hand),(b,joined["state"]["hand"])):
+            state=self.rooms.get(code,token)
+            self.assertEqual(state["hand"],expected)
+            self.assertEqual(len(expected),7)
+            self.assertNotIn("opponentHand",state)
+            self.assertNotIn("hands",state)
+        self.error(422,self.rooms.create,{**VERSION,"cardMode":"invented"})
+        self.error(409,self.rooms.join,self.code,random_version)
+
+    def test_random_inventory_server_authoritative_and_function_count(self):
+        random_version={**VERSION,"cardMode":"random"}
+        host=self.rooms.create(random_version);code=host["state"]["code"];a=host["token"]
+        b=self.rooms.join(code,random_version)["token"]
+        hand=host["state"]["hand"]
+        creator=next(c for c in hand if c in ("CreateCube","CreateSphere"))
+        card=lambda kind:dict(kind=kind,modifier="None")
+        def proposed(cards):
+            value=json.loads(scene(-1));value["rows"][0]["cards"]=cards
+            return dict(revision=2,scenario=json.dumps(value))
+        too_many=hand.count("Push")+1
+        self.error(422,self.rooms.submit,code,a,proposed([card(creator)]+[card("Push")]*too_many))
+        # Function wrapping must not launder a repeated card past the budget.
+        wrapped=dict(kind="Function",modifier="None",functionName="X",repeat=too_many,
+                     functionNodes=[dict(parent=-1,kind="Push",modifier="None",repeat=0)])
+        self.error(422,self.rooms.submit,code,a,proposed([card(creator),wrapped]))
+        result=self.rooms.submit(code,a,proposed([card(creator),card("Push")]))
+        self.assertTrue(result["blueReady"])
+        self.assertEqual(result["hand"],hand)
+        after=self.rooms.submit(code,b,dict(revision=2,scenario=scene(1)))
+        self.assertEqual(after["status"],"finished")
+        self.assertEqual(len(after["hand"]),7)
+        # Legacy all-cards clients still use the same unrestricted protocol.
+        self.rooms.join(self.code,VERSION)
+        self.assertTrue(self.rooms.submit(self.code,self.a,proposed([card("CreateCube")]+[card("Push")]*10))["blueReady"])
+
+    def test_random_room_http_directory_and_own_hand(self):
+        import urllib.parse
+        srv=BoundedServer(("127.0.0.1",0),self.rooms)
+        t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
+        self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
+        base=f"http://127.0.0.1:{srv.server_port}"
+        version={**VERSION,"cardMode":"random"}
+        random_host=self.rooms.create({**version,"roomName":"Случайные"})
+        code=random_host["state"]["code"]
+        def get(path,params=None,token=None):
+            if params:path+="?"+urllib.parse.urlencode(params)
+            headers={"Authorization":"Bearer "+token} if token else {}
+            with urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=5) as r:
+                return json.load(r)
+        self.assertEqual(get("/v1/rooms",VERSION)["rooms"],[])
+        entries=get("/v1/rooms",version)["rooms"]
+        self.assertEqual(entries,[dict(code=code,name="Случайные",players=1,capacity=2)])
+        self.assertEqual(get("/v1/rooms/"+code,token=random_host["token"])["hand"],random_host["state"]["hand"])
+
     def test_room_browser_http(self):
         import urllib.parse
         srv=BoundedServer(("127.0.0.1",0),self.rooms)
@@ -181,6 +248,20 @@ class McpGrantsTests(unittest.TestCase):
 
     def join(self, grant, challenge=None, *, code=None, version=None):
         return self.rooms.join_mcp(code or self.code, version or VERSION, grant, challenge or self.challenge)
+
+    def test_random_room_rejects_mcp_guest_without_exposing_hands(self):
+        random_version={**VERSION,"cardMode":"random"}
+        random_host=self.rooms.create(random_version); code=random_host["state"]["code"]
+        request=dict(confirm=True,side=1,sessionChallenge=self.challenge)
+        self.reject(409,self.rooms.issue_mcp_grant,code,random_host["token"],request)
+        # A non-owner still sees only authorization failure, not the room mode.
+        self.reject(403,self.rooms.issue_mcp_grant,code,self.other["token"],request)
+        grant=self.issue()["grant"]
+        self.reject(403,self.rooms.join_mcp,code,random_version,grant,self.challenge)
+        self.reject(409,self.rooms.join_mcp,self.code,random_version,grant,self.challenge)
+        self.assertEqual(self.join(grant)["side"],1)
+        self.assertNotIn("hands",self.rooms.get(code,random_host["token"]))
+        self.assertEqual(self.rooms.join(code,random_version)["state"]["cardMode"],"random")
 
     def test_grant_requires_owner_confirmation_and_exact_scope(self):
         self.reject(403, self.rooms.issue_mcp_grant, self.code, self.other['token'],
