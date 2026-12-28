@@ -123,6 +123,7 @@ namespace SpellDuel
         {
             workerProfileMode=System.Environment.GetEnvironmentVariable("ORDER_WORKER_PROFILE")=="1"||System.Environment.GetEnvironmentVariable("ORDER_WORKER_ACTIVE_PROFILE")=="1";
             InitializeArena();
+            ShowStartupMainMenu();
             if(workerProfileMode)StartCoroutine(ProfileWorkerFrames());
         }
 

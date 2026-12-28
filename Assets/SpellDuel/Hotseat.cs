@@ -43,7 +43,7 @@ namespace SpellDuel
         private int AvailableCardCount(int side, CardKind kind)
         {
             if(!randomHandMode) return int.MaxValue;
-            if(kind==CardKind.Function)return 0;
+            if(kind==CardKind.Function||dealtHands==null||side<0||side>=dealtHands.Length||dealtHands[side]==null)return 0;
             int remaining=dealtHands[side][(int)kind];
             foreach(int target in sideLanes[side])
                 foreach(var card in SpellFunctions.Expand(cards[target]))
@@ -62,6 +62,25 @@ namespace SpellDuel
             {
                 int count=0;foreach(var leaf in leaves)if(leaf.Kind==kind)count++;
                 if(!CanSpendCard(side,kind,count))return false;
+            }
+            return true;
+        }
+
+        // Candidate replacement (AI or submitted online rows) is checked against
+        // the TOTAL stock, not against the stock left after the existing layout.
+        private bool CanUseScenarioCards(int side,IEnumerable<Lane> lanes)
+        {
+            if(!randomHandMode)return true;
+            if(dealtHands==null||side<0||side>=dealtHands.Length||dealtHands[side]==null)return false;
+            var remaining=(int[])dealtHands[side].Clone();
+            foreach(var lane in lanes)
+            {
+                if(lane.Side!=(side==0?-1:1))continue;
+                if(!SpellFunctions.TryExpand(lane.Whites,out var leaves))return false;
+                foreach(var leaf in leaves)
+                {
+                    if(leaf.Kind==CardKind.Function||--remaining[(int)leaf.Kind]<0)return false;
+                }
             }
             return true;
         }
@@ -149,7 +168,7 @@ namespace SpellDuel
             hotseatMode=true;
             aiMode=artificial;
             builtinAi=artificial&&!externalAi;
-            randomHandMode=randomHand&&!artificial;
+            randomHandMode=randomHand;
             handRandom=randomHandMode?new System.Random():null;
             dealtHands=randomHandMode?new[]{DealStartingHand(handRandom),DealStartingHand(handRandom)}:null;
             localTurn=LocalTurn.Start;
@@ -259,6 +278,45 @@ namespace SpellDuel
             valid &= HandRemaining(0)==8-pushStock&&HandRemaining(1)==6;
             ReturnToSandbox();
             return valid&&!randomHandMode&&SameLanes(original,Lanes());
+        }
+
+        internal bool VerifyUnifiedCardModes()
+        {
+            var original=Lanes();
+            try
+            {
+                StartHotseat(artificial:true,randomHand:true);
+                if(!randomHandMode||!aiMode||HandRemaining(0)!=StartingHandSize||
+                    HandRemaining(1)!=StartingHandSize)return false;
+                int push=dealtHands[1][(int)CardKind.Push];
+                var over=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(new Card(CardKind.Push),push+1));
+                if(CanUseScenarioCards(1,new[]{new Lane(1,0,over)}))return false;
+                ReturnToSandbox();
+                StartHotseat(artificial:true);
+                if(randomHandMode||!CanUseScenarioCards(1,new[]{new Lane(1,0,over)}))return false;
+                ReturnToSandbox();
+                foreach(int seat in new[]{-1,1})
+                {
+                    StartHotseat();
+                    onlineMode=true;onlineSide=seat;onlineRandomRequested=true;
+                    var hand=new[]{"CreateCube","CreateSphere","Push","Pause","Grow","Shrink","Spin"};
+                    var state=new OnlineRoomState{code="ABC123DEF0",status="planning",revision=2,cardMode="random",hand=hand,deadlineUnixMs=60000};
+                    ApplyOnlineState(state);
+                    int side=seat<0?0:1, own=sideLanes[side][0];
+                    if(onlineLost||!randomHandMode||HandRemaining(side)!=StartingHandSize||
+                        HandRemaining(1-side)!=0||!InsertAt(own,0,new Card(CardKind.CreateCube))||
+                        !InsertAt(own,1,new Card(CardKind.Push))||
+                        InsertAt(own,2,new Card(CardKind.Push))||HandRemaining(side)!=5)return false;
+                    ApplyOnlineState(new OnlineRoomState{code=state.code,status="planning",revision=3,cardMode="random",hand=hand,deadlineUnixMs=60000});
+                    if(onlineLost||HandRemaining(side)!=5)return false;
+                    var changed=(string[])hand.Clone();changed[6]="Freeze";
+                    ApplyOnlineState(new OnlineRoomState{code=state.code,status="planning",revision=4,cardMode="random",hand=changed});
+                    if(!onlineLost||HandRemaining(side)!=5)return false;
+                    ReturnToSandbox();
+                }
+                return SameLanes(original,Lanes());
+            }
+            finally{if(hotseatMode)ReturnToSandbox();}
         }
 
         internal bool VerifyHotseatOwnership()

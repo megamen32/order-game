@@ -1229,7 +1229,11 @@ namespace SpellDuel
             Require(DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.Closed)==DuelPrototype.MenuPage.Pause &&
                 DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.Pause)==DuelPrototype.MenuPage.Closed &&
                 DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.Settings)==DuelPrototype.MenuPage.Pause &&
-                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.ConfirmNew)==DuelPrototype.MenuPage.Main &&
+                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.ConfirmNew)==DuelPrototype.MenuPage.SingleSetup &&
+                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.SingleSetup)==DuelPrototype.MenuPage.Main &&
+                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.AiSetup)==DuelPrototype.MenuPage.SingleSetup &&
+                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.OnlineSetup)==DuelPrototype.MenuPage.OnlineCardSetup &&
+                DuelPrototype.EscapeMenuDestination(DuelPrototype.MenuPage.OnlineCardSetup)==DuelPrototype.MenuPage.MultiplayerSetup &&
                 DuelPrototype.SupportsResolution(new Vector2Int(1440,900),new Vector2Int(1920,1200)) &&
                 !DuelPrototype.SupportsResolution(new Vector2Int(1920,1200),new Vector2Int(1440,900)),
                 "Escape navigates back, explicit new-game confirmation stays separate, and resolution choices are bounded.");

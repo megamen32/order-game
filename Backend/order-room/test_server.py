@@ -150,6 +150,25 @@ class RoomsTests(unittest.TestCase):
         self.rooms.join(self.code,VERSION)
         self.assertTrue(self.rooms.submit(self.code,self.a,proposed([card("CreateCube")]+[card("Push")]*10))["blueReady"])
 
+    def test_random_room_http_directory_and_own_hand(self):
+        import urllib.parse
+        srv=BoundedServer(("127.0.0.1",0),self.rooms)
+        t=threading.Thread(target=srv.serve_forever,daemon=True);t.start()
+        self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
+        base=f"http://127.0.0.1:{srv.server_port}"
+        version={**VERSION,"cardMode":"random"}
+        random_host=self.rooms.create({**version,"roomName":"Случайные"})
+        code=random_host["state"]["code"]
+        def get(path,params=None,token=None):
+            if params:path+="?"+urllib.parse.urlencode(params)
+            headers={"Authorization":"Bearer "+token} if token else {}
+            with urllib.request.urlopen(urllib.request.Request(base+path,headers=headers),timeout=5) as r:
+                return json.load(r)
+        self.assertEqual(get("/v1/rooms",VERSION)["rooms"],[])
+        entries=get("/v1/rooms",version)["rooms"]
+        self.assertEqual(entries,[dict(code=code,name="Случайные",players=1,capacity=2)])
+        self.assertEqual(get("/v1/rooms/"+code,token=random_host["token"])["hand"],random_host["state"]["hand"])
+
     def test_room_browser_http(self):
         import urllib.parse
         srv=BoundedServer(("127.0.0.1",0),self.rooms)
