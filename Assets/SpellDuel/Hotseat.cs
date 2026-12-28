@@ -170,7 +170,8 @@ namespace SpellDuel
             aiMode=artificial;
             builtinAi=artificial&&!externalAi;
             randomHandMode=randomHand;
-            handRandom=randomHandMode?new System.Random():null;
+            matchArchiveSeed=randomHandMode?Guid.NewGuid().GetHashCode():0;
+            handRandom=randomHandMode?new System.Random(matchArchiveSeed):null;
             dealtHands=randomHandMode?new[]{DealStartingHand(handRandom),DealStartingHand(handRandom)}:null;
             localTurn=LocalTurn.Start;
             AnnounceLocalTurn();
@@ -184,6 +185,7 @@ namespace SpellDuel
                 UpdateReplayFrame();
             }
             finally{loadingPreset=false;}
+            BeginMatchArchive();
             resumeAfterMenu=false;
             ClosePauseMenu();
             PublishAiTurn();
@@ -238,6 +240,7 @@ namespace SpellDuel
             bodyClickPending=false;
             clearMenuFocus=true;
             functionClipboard=null;CancelFunctionRange();
+            CaptureMatchArchiveTurn();
             localTurn=next;
             editHistory.Reset(Lanes());
             AnnounceLocalTurn();

@@ -339,6 +339,7 @@ namespace SpellDuel
             CardNamesSmoke();
             ScrollRowsSmoke();
             SandboxPresetsSmoke();
+            MatchArchiveSmoke.Run();
             LiveGizmoPreviewSmoke();
             CardTimingSmoke();
             TrajectorySmoke();

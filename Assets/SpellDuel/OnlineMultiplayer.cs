@@ -355,13 +355,15 @@ namespace SpellDuel
             localTurn=new LocalTurn(OnlineLocalSide,1,(float)Math.Max(0,onlineDeadline-Time.realtimeSinceStartupAsDouble));
             // A peer's ready flag is not a new turn. Preserve the player's
             // current cards, selection and undo history until both are committed.
-            if(!changed || previousStatus=="planning"&&next.status=="planning")return;
+            if(!changed)return;
+            if(previousStatus=="planning"&&next.status=="planning"){CaptureMatchArchiveOnline();return;}
             var local=Lanes();
             var merged=(blue??local.Where(l=>l.Side==-1).ToArray()).Concat(amber??local.Where(l=>l.Side==1).ToArray()).ToArray();
             loadingPreset=true;
             try{ApplySavedRows(merged);Refresh();PreservePreviewTick(0);UpdateReplayFrame();}
             finally{loadingPreset=false;}
             SelectLane(sideLanes[onlineSide<0?0:1][0]);editHistory.Reset(Lanes());
+            CaptureMatchArchiveOnline();
             if(next.status=="planning")AnnounceLocalTurn();
             if(next.status=="finished"&&!onlineFinalStarted&&shadow!=null)
             {onlineFinalStarted=true;cast=shadow;StartReplay();}

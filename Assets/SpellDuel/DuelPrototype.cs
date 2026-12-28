@@ -319,6 +319,7 @@ namespace SpellDuel
             UpdateWorkerBatchPreference();
             DrainRetiredCalculations();
             TickOnline();
+            PollMatchArchiveImport();
             if(Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
                 ToggleDiagnostics();
             if (HandlePauseMenuInput() || MenuIsOpen)

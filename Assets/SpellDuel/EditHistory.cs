@@ -96,7 +96,7 @@ namespace SpellDuel
         }
         internal static Rect PauseMenuButtonRect(float left)=>new(left,29,32,27);
         private static Rect HistoryControlsRect(float left)=>new(left+36,29,68,27);
-        private static bool OverHistoryControls(Vector2 point,float left)=>PauseMenuButtonRect(left).Contains(point)||HistoryControlsRect(left).Contains(point);
+        private static bool OverHistoryControls(Vector2 point,float left)=>PauseMenuButtonRect(left).Contains(point)||HistoryControlsRect(left).Contains(point)||MatchArchiveExportRect(left).Contains(point);
         private void DrawHistoryControls(float left)
         {
             var menu=PauseMenuButtonRect(left);
@@ -108,6 +108,7 @@ namespace SpellDuel
             if(Button(forward,"↷",Tile,editHistory.CanRedo?Parchment:Muted,HistoryInputAllowed&&editHistory.CanRedo))RestoreEditHistory(true);
             RequestHudTooltip(back,"Отменить · Cmd/Ctrl+Z");
             RequestHudTooltip(forward,"Повторить · Cmd/Ctrl+Shift+Z");
+            DrawMatchArchiveExport(left);
         }
         internal static bool VerifyEditHistory()
         {
