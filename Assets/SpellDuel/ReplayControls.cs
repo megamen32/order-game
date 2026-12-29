@@ -93,8 +93,8 @@ namespace SpellDuel
 
         private AdaptiveReplayClock.Sample SampleAdaptiveReplay(float dt,float pace,float end,bool complete)
         {
-            var sample=AdaptiveReplayClock.Step(adaptiveReplayState,dt*pace,replaySpeed,
-                end-replaySeconds,complete,smoothPlaybackRecovery);
+            var sample=AdaptiveReplayClock.Step(adaptiveReplayState,dt,replaySpeed,
+                end-replaySeconds,complete,smoothPlaybackRecovery,pace);
             adaptiveReplayState=sample.State;replayBuffering=sample.Buffering;
             // Interpolate actual display motion, not the requested multiplier.
             // ReplayPoseSample still consumes only two already-recorded frames.

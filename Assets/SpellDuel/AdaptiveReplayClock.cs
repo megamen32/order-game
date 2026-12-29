@@ -24,14 +24,18 @@ namespace SpellDuel
         // Speed is the requested replay multiplier. Rate is an additional
         // [0,1] display multiplier. The setting controls upward recovery only;
         // starvation always slows playback and discards any wall-time debt.
-        internal static Sample Step(State current,float deltaSeconds,float speed,float leadSeconds,
-            bool complete,bool smoothRecovery)
+        internal static Sample Step(State current,float wallDeltaSeconds,float speed,float leadSeconds,
+            bool complete,bool smoothRecovery,float pace=1f)
         {
-            float dt=float.IsFinite(deltaSeconds)?Mathf.Max(0,deltaSeconds):0;
-            float requested=float.IsFinite(speed)?Mathf.Clamp(speed,DuelPrototype.MinReplaySpeed,DuelPrototype.MaxReplaySpeed):1;
+            float dt=float.IsFinite(wallDeltaSeconds)?Mathf.Max(0,wallDeltaSeconds):0;
+            float selected=float.IsFinite(speed)?Mathf.Clamp(speed,DuelPrototype.MinReplaySpeed,DuelPrototype.MaxReplaySpeed):1;
+            float cuePace=float.IsFinite(pace)?Mathf.Clamp01(pace):1;
+            float requested=selected*cuePace;
             float lead=float.IsFinite(leadSeconds)?Mathf.Max(0,leadSeconds):0;
-            // Roughly .2 wall seconds of future frames at the requested speed.
-            float target=TargetBufferSeconds*Mathf.Clamp(requested,.25f,4f);
+            // Roughly .2 wall seconds at the actual requested cinematic pace.
+            // One real future tick is the minimum useful interpolation horizon;
+            // very slow selections do not need a large simulation-time preload.
+            float target=Mathf.Max(1f/ArenaSimulation.TickRate,TargetBufferSeconds*requested);
             if(!complete&&!current.Started&&lead<target)return new Sample(0,default,true);
             float desired=complete?1:Mathf.Clamp01(lead/target);
             float rate=current.Started&&float.IsFinite(current.Rate)?Mathf.Clamp01(current.Rate):desired;
@@ -41,6 +45,8 @@ namespace SpellDuel
             // prior advance. Never use a smoothed rate above the safe demand.
             // Recovery may be immediate or ramped, per the display setting.
             rate=desired<=rate||!smoothRecovery?desired:Mathf.MoveTowards(rate,desired,limitedDt/RecoverySeconds);
+            // The hitch cap and recovery use wall time, before the cinematic
+            // multiplier. Fully recorded playback retains its ordinary clock.
             float advance=Mathf.Min(lead,(complete?dt:limitedDt)*requested*rate);
             return new Sample(advance,new State(rate,true),!complete&&rate<.999f);
         }
@@ -83,7 +89,18 @@ namespace SpellDuel
             var terminal=Step(state,dt,1,.003f,true,true);
             if(terminal.Advance!=.003f)return false;
             var fast=Step(default,dt,2,.41f,false,true);
-            return Mathf.Abs(fast.Advance-2*dt)<1e-6f&&fast.State.Rate==1;
+            if(Mathf.Abs(fast.Advance-2*dt)>1e-6f||fast.State.Rate!=1)return false;
+            // A 200ms render hitch while cinematic pace is .25 consumes only
+            // 50ms of wall time times .25, not 50ms of simulation time.
+            var pacedHitch=Step(state,.2f,1,.3f,false,true,.25f);
+            if(Mathf.Abs(pacedHitch.Advance-.0125f)>1e-6f)return false;
+            var pacedRecovery=Step(empty.State,.05f,1,.3f,false,true,.25f);
+            var unpacedRecovery=Step(empty.State,.05f,1,.3f,false,true,1f);
+            if(pacedRecovery.State.Rate!=unpacedRecovery.State.Rate||pacedRecovery.State.Rate<=0)return false;
+            var lowestSpeed=Step(default,dt,.01f,1f/ArenaSimulation.TickRate,false,true);
+            if(!lowestSpeed.State.Started||Mathf.Abs(lowestSpeed.Advance-.01f*dt)>1e-6f)return false;
+            var recordedHitch=Step(default,.2f,1,.3f,true,true,.25f);
+            return Mathf.Abs(recordedHitch.Advance-.05f)<1e-6f;
         }
     }
 }

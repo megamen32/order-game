@@ -9,6 +9,10 @@ class AdaptiveReplayContract(unittest.TestCase):
         self.assertIn('AdaptiveReplayClock.Step',replay)
         self.assertNotIn('NeedsReplayBuffer',replay)
         self.assertIn('smoothPlaybackRecovery',replay)
+    def test_wall_delta_is_not_scaled_before_the_live_cap(self):
+        replay=(ROOT/'ReplayControls.cs').read_text()
+        self.assertIn('Step(adaptiveReplayState,dt,replaySpeed,',replay)
+        self.assertNotIn('Step(adaptiveReplayState,dt*pace',replay)
     def test_interpolation_uses_actual_display_rate(self):
         replay=(ROOT/'ReplayControls.cs').read_text()
         self.assertIn('ReplayPoseSample(replaySeconds,trace.Frames.Count,replayPlaying,effectiveReplaySpeed',replay)
