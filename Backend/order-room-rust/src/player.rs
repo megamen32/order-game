@@ -32,7 +32,7 @@ impl From<Failure> for PlayerError{fn from(f:Failure)->Self{Self::Registry(f.0,f
 /// All bearer tokens are private to the authenticated session; no Debug.
 struct SeatCapability{room_code:String,token:String}
 struct Session{
-    created:u64,touched:u64,requests:VecDeque<u64>,challenge:String,seat:Option<SeatCapability>
+    created:u64,touched:u64,requests:VecDeque<u64>,challenge:String,seat:Option<SeatCapability>,expired:bool
 }
 struct Sessions{sessions:BTreeMap<SessionKey,Session>}
 impl Sessions{
@@ -42,16 +42,17 @@ impl Sessions{
         if self.sessions.len()>=MAX_SESSIONS{return Err(PlayerError::Capacity);}
         let challenge=URL_SAFE_NO_PAD.encode(entropy);
         if self.sessions.values().any(|s|s.challenge==challenge){return Err(PlayerError::DuplicateChallenge);}
-        self.sessions.insert(key.clone(),Session{created:now,touched:now,requests:VecDeque::new(),challenge,seat:None});
+        self.sessions.insert(key.clone(),Session{created:now,touched:now,requests:VecDeque::new(),challenge,seat:None,expired:false});
         Ok(())
     }
     fn close(&mut self,key:&SessionKey){self.sessions.remove(key);}
     fn touch(&mut self,key:&SessionKey,now:u64)->Result<&mut Session,PlayerError>{
         let s=self.sessions.get_mut(key).ok_or(PlayerError::InvalidSession)?;
+        if s.expired{return Err(PlayerError::Expired);}
         if now<s.touched||now<s.created{return Err(PlayerError::InvalidSession);}
         if now-s.created>=SESSION_MAX_AGE_MS||now-s.touched>=SESSION_IDLE_MS{
             // Preserve expired identity as unusable until actual SDK close.
-            s.seat=None;return Err(PlayerError::Expired);
+            s.seat=None;s.expired=true;return Err(PlayerError::Expired);
         }
         while s.requests.front().is_some_and(|t|now-*t>=REQUEST_WINDOW_MS){s.requests.pop_front();}
         if s.requests.len()>=MAX_REQUESTS{return Err(PlayerError::RateLimited);}
