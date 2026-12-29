@@ -1,5 +1,5 @@
 use crate::legacy::{Registry,Failure,MAX_BODY};
-use axum::{Router,body::{Body,to_bytes},extract::State,http::{Request,Response,StatusCode,header},response::IntoResponse,routing::any};
+use axum::{Router,body::{Body,to_bytes},extract::State,http::{Request,Response,StatusCode,header},response::IntoResponse};
 use serde_json::{json,Value,Map};
 use std::sync::{Arc,Mutex};
 use std::time::{SystemTime,UNIX_EPOCH};
@@ -10,7 +10,7 @@ const HOST:&str="order.bezrabotnyi.com";
 #[derive(Clone)]
 struct App{registry:Arc<Mutex<Registry>>,slots:Arc<Semaphore>,pod_host:bool}
 pub fn router(pod_host:bool)->Router{
-    Router::new().fallback(any(dispatch)).with_state(App{registry:Arc::new(Mutex::new(Registry::default())),slots:Arc::new(Semaphore::new(32)),pod_host})
+    Router::new().fallback(dispatch).with_state(App{registry:Arc::new(Mutex::new(Registry::default())),slots:Arc::new(Semaphore::new(32)),pod_host})
 }
 fn now()->u64{SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64}
 fn reply(status:u16,value:Value,approved:bool)->Response<Body>{
