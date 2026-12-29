@@ -82,7 +82,7 @@ impl Rules {
     }
     fn accepts_starting_hand(&self, hand:&[&str])->bool {
         if self.mode==DeckMode::All { return hand.is_empty(); }
-        if hand.len()!=HAND_SIZE || !hand.iter().all(|c|self.allowed.contains(c)){return false;}
+        if hand.len()!=HAND_SIZE || !hand.iter().all(|c|self.allowed.contains(*c)){return false;}
         if self.legacy_cards() {
             return hand[..2].iter().all(|c|SHELF[..2].contains(c))
                 && hand[2]=="Push" && hand[3]=="Pause"
