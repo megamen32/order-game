@@ -53,7 +53,7 @@ impl Entry{
         let touched=value["touched"].as_u64().ok_or_else(bad)?;
         let listed=value["listed"].as_bool().ok_or_else(bad)?;
         let name=value["name"].as_str().ok_or_else(bad)?.to_owned();
-        if name.chars().count()>40||(!listed&&!name.is_empty())||name.chars().any(|c|matches!(get_general_category(c),GeneralCategory::Control|GeneralCategory::Format|GeneralCategory::PrivateUse|GeneralCategory::Surrogate|GeneralCategory::Unassigned)){return Err(bad());}
+        if name.chars().count()>40||(listed&&(name.is_empty()||name.trim()!=name))||(!listed&&!name.is_empty())||name.chars().any(|c|matches!(get_general_category(c),GeneralCategory::Control|GeneralCategory::Format|GeneralCategory::PrivateUse|GeneralCategory::Surrogate|GeneralCategory::Unassigned)){return Err(bad());}
         let grant=if value["grant"].is_null(){None}else{
             if mode!=DeckMode::All||seats[1].is_some(){return Err(bad());}
             let g=&value["grant"];Some(Grant{token:digest_decode(&g["token"])?.ok_or_else(bad)?,challenge:digest_decode(&g["challenge"])?.ok_or_else(bad)?,expires:g["expires"].as_u64().ok_or_else(bad)?})
@@ -106,11 +106,14 @@ impl Registry{
         if d.blocked{return Err(unavailable());}
         let keys=d.store.keys(RETAINED_LIMIT).map_err(|_|{d.blocked=true;unavailable()})?;
         if keys.iter().ne(d.known.keys()){d.blocked=true;return Err(unavailable());}
-        if let Some(code)=target{if let Some(entry)=self.rooms.get(code){
+        // The directory/create entry point verifies all currently visible
+        // records, and targeted operations verify their exact active record.
+        for (code,entry) in &self.rooms{
+            if target.is_some_and(|target|target!=code){continue;}
             let generation=*d.known.get(code).ok_or_else(unavailable)?;
             let expected=entry.durable_record(generation).map_err(|_|unavailable())?;
             if !matches!(d.store.get(code),Ok(Some(actual)) if actual==expected){d.blocked=true;return Err(unavailable());}
-        }}
+        }
         let mut candidate=Self{rooms:self.rooms.clone(),draining:self.draining,occupied:self.occupied.clone(),durable:None};
         let response=op(&mut candidate);
         let mut change=None;
@@ -130,9 +133,19 @@ impl Registry{
                 // old/missing record. It cannot prove failed directory fsync
                 // durable; refuse success and block further access until a
                 // fresh operator recovery performs fsync and validates all records.
-                let visible=matches!(d.store.get(&code),Ok(Some(actual)) if actual==next);
+                let previous=match expected{
+                    Some(g)=>self.rooms.get(&code).and_then(|entry|entry.durable_record(g).ok()),
+                    None=>None,
+                };
+                let result=d.store.get(&code);
+                let message=match result{
+                    Ok(Some(actual)) if actual==next=>"durable outcome unknown; recovery required",
+                    Ok(Some(actual)) if previous.as_ref()==Some(&actual)=>"durable commit refused; prior record visible; recovery required",
+                    Ok(None) if expected.is_none()=>"durable creation refused; no record visible; recovery required",
+                    _=>"durable room store unavailable; recovery required",
+                };
                 d.blocked=true;
-                return Err(fail(503,if visible{"durable outcome unknown; recovery required"}else{"durable room store unavailable; recovery required"}));
+                return Err(fail(503,message));
             }
             d.known.insert(code.clone(),next.generation);candidate.occupied.insert(code);
         }

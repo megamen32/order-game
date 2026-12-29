@@ -473,6 +473,7 @@ impl Registry {
         self.draining = enabled;
     }
     pub fn maintenance_status(&mut self, now: u64) -> Value {
+        if self.durable.as_ref().is_some_and(|d|d.blocked){return json!({"draining":self.draining,"retained":self.rooms.len(),"storageUnavailable":true,"ready_for_restart":false});}
         self.cleanup(now);
         let mut waiting = 0;
         let mut planning = 0;
