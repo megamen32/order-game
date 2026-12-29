@@ -88,10 +88,12 @@ impl Entry{
 impl Registry{
     pub fn recover(store:Arc<FileRoomStore>,now:u64)->Result<Self,StoreError>{
         let keys=store.keys(RETAINED_LIMIT)?;
+        store.advance_time(now,!keys.is_empty())?;
         let mut registry=Self::default();let mut known=BTreeMap::new();
         for code in keys{
             let record=store.get(&code)?.ok_or_else(bad)?;
             let entry=Entry::recover_record(&code,&record)?;
+            if entry.touched>now{return Err(bad());}
             known.insert(code.clone(),record.generation);
             if now.saturating_sub(entry.touched)<TTL{registry.rooms.insert(code,entry);}
         }
@@ -100,16 +102,17 @@ impl Registry{
         registry.durable=Some(DurableState{store,known,blocked:false});
         Ok(registry)
     }
-    pub(super) fn transaction(&mut self,target:Option<&str>,op:impl FnOnce(&mut Registry)->Res<Value>)->Res<Value>{
+    pub(super) fn transaction(&mut self,target:Option<&str>,now:u64,op:impl FnOnce(&mut Registry)->Res<Value>)->Res<Value>{
         let Some(d)=self.durable.as_mut() else {return op(self);};
         let unavailable=||fail(503,"durable room store unavailable; recovery required");
         if d.blocked{return Err(unavailable());}
+        if d.store.advance_time(now,true).is_err(){d.blocked=true;return Err(unavailable());}
         let keys=d.store.keys(RETAINED_LIMIT).map_err(|_|{d.blocked=true;unavailable()})?;
         if keys.iter().ne(d.known.keys()){d.blocked=true;return Err(unavailable());}
         // The directory/create entry point verifies all currently visible
         // records, and targeted operations verify their exact active record.
         for (code,entry) in &self.rooms{
-            if target.is_some_and(|target|target!=code){continue;}
+            if target.is_some_and(|target|target!=code.as_str()){continue;}
             let generation=*d.known.get(code).ok_or_else(unavailable)?;
             let expected=entry.durable_record(generation).map_err(|_|unavailable())?;
             if !matches!(d.store.get(code),Ok(Some(actual)) if actual==expected){d.blocked=true;return Err(unavailable());}
