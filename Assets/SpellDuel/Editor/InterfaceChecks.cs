@@ -19,6 +19,7 @@ namespace SpellDuel
             LessonsSmoke();
             LessonAimAndRestoreSmoke();
             PushPlanningSmoke();
+            CameraAndGizmoProjectionSmoke();
             CardNotesSmoke();
             RoundStorySmoke();
             CombatVisualsSmoke();
@@ -100,6 +101,21 @@ namespace SpellDuel
             }
             finally { UnityEngine.Object.DestroyImmediate(room); }
             Debug.Log("ORDER_PUSH_PLANNING_INTERACTION_OK");
+        }
+
+        public static void CameraAndGizmoProjectionSmoke()
+        {
+            Require(ArenaGizmoSizing.VerifyProjectionSamples(), "Projected gizmo geometry and bounds must agree in both camera projections.");
+            Debug.Log("ORDER_GIZMO_PROJECTION_MINIMUM_OK");
+            var room = new GameObject("Compact camera menu interaction check");
+            try
+            {
+                var arena = room.AddComponent<DuelPrototype>();
+                var camera = arena.InitializeArena();
+                Require(arena.VerifyCameraMenu(camera), "Camera menu reset, explicit perspective/orthographic, and pointer ownership must agree.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(room); }
+            Debug.Log("ORDER_CAMERA_MENU_INTERACTION_OK");
         }
 
         public static void CardNotesSmoke()
