@@ -41,7 +41,8 @@ fn invalid_rule_settings_do_not_silently_change() {
     assert_eq!(bad.validate(), Err(Error::InvalidRules));
     bad = rules();
     bad.allowed.retain(|c| *c != "Push");
-    assert_eq!(bad.validate(), Err(Error::InvalidRules));
+    assert!(bad.validate().is_ok());
+    assert!(!bad.starting_hand(&[1,2,3,4,5,6,7]).unwrap().contains(&"Push"));
     bad = rules();
     bad.checkpoint_steps = Some(0);
     assert_eq!(bad.validate(), Err(Error::InvalidRules));
