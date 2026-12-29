@@ -25,7 +25,14 @@ fn shared_registry_explicit_grant_and_private_seat(){
     assert!(hub.get_join_challenge(&a,1000).is_err());
     assert!(hub.join_room(&a,1000,1000,code,g,2,"7.0","7.0").is_err());
     assert!(hub.get_match(&b,1000,1000).is_err());
+    let scenario=|side|json!({"version":1,"title":"Online","engineVersion":"7.0","physicsVersion":"7.0","tick":0,"hasLoopRegion":false,"rows":[{"identity":[side,0],"cards":[]}]}).to_string();
+    let turn=hub.submit_turn(&a,1000,1000,2,&scenario(1)).unwrap();
+    assert_eq!(turn["state"]["amberReady"],true);assert_eq!(turn["state"]["blue"],"");
+    assert_eq!(turn["state"]["amber"],"");assert!(turn.get("token").is_none());
+    let host_state=shared.lock().unwrap().submit(code,token,&json!({"revision":2,"scenario":scenario(-1)}),1000).unwrap();
+    assert_eq!(host_state["status"],"finished");
     let result=hub.get_result(&a,1000,1000).unwrap();
+    assert_eq!(result["transcriptHash"],host_state["transcriptHash"]);
     assert_eq!(result["serverAuthoritative"],false);
     assert!(result.get("token").is_none());
 }
@@ -37,6 +44,7 @@ fn session_rate_idle_lifetime_and_capacity_are_bounded(){
     assert!(matches!(hub.get_rules(&a,1),Err(PlayerError::RateLimited)));
     assert!(hub.get_rules(&a,REQUEST_WINDOW_MS).is_ok());
     assert!(matches!(hub.get_rules(&a,REQUEST_WINDOW_MS+SESSION_IDLE_MS),Err(PlayerError::Expired)));
+    assert!(matches!(hub.get_rules(&a,REQUEST_WINDOW_MS+1),Err(PlayerError::Expired)));
     assert!(hub.open(&a,REQUEST_WINDOW_MS+SESSION_IDLE_MS,[2;32]).is_err());
     hub.close(&a);
     for i in 0..MAX_SESSIONS{hub.open(&key(&format!("session-{i}")),0,[i as u8;32]).unwrap();}
