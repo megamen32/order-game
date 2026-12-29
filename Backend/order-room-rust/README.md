@@ -101,16 +101,74 @@ may still durably commit independent wall-clock metadata or the normal timeout
 transition (auto-committing an empty turn). This never acknowledges or partially
 publishes the rejected client mutation.
 The persisted wall-clock high-water prevents old expired records reviving
-after a backward clock adjustment/restart. This initial candidate intentionally
-keeps expired records for operator archival: 128 simultaneous active rooms,
-512 total retained room identities, and explicit refusal of new creation at
-the retention cap. No deletion/production archival policy is installed.
-Production release needs an approved bounded offline archive/retention policy
-and fsync/lock/latency measurements: this conservative candidate may persist
-clock/touch state for every poll. Do not mount live data into its tests.
+after a backward clock adjustment/restart. The default store keeps expired records for operator archival: 128
+simultaneous active rooms, 512 retained active/recent identities, and explicit
+refusal of new creation at the retention cap. No deletion/production archival
+policy is installed. A separate opt-in library archive is described below;
+the binary does not enable it. Production release still needs an approved
+archive budget and operator policy plus fsync/lock/latency measurements: this
+conservative candidate may persist clock/touch state for every poll. Do not
+mount live data into its tests.
 
 The isolated MCP player contract shares the exact Registry Arc with HTTP,
 preserves one seat per real SDK session, idle/lifetime/rate limits, private
 tokens, and ordinary explicit one-use consent grants. The actual SDK transport
 and atomic dual listener binding remain unimplemented; no extra public join
 route or MCP activation exists in this candidate.
+
+### Opt-in non-destructive cold archive (library only)
+
+A trusted operator may explicitly construct `FileRoomStore::open_with_archive`
+with `ArchiveConfig { max_records, max_bytes }` and a pre-created private 0700
+`cold-archive/` subdirectory of the active store, on the same local Unix
+filesystem and under the same exclusive owner. There are no automatic
+production defaults, no retention duration invented beyond the existing
+protocol-2 TTL, and no CLI, HTTP or environment switch enabling this policy
+in the room binary. Both count and total encoded room-record bytes must fit
+the configured archive allowance. The independent durable reservation index
+is also hard-bounded at 100,000 identities and 16 MiB canonical encoded
+metadata, not part of the room-record byte budget. Metadata markers are
+excluded from that record-byte count. These are source safety bounds, not
+chosen production retention or budget values.
+
+The paired checksummed archive identity markers bind the active store to
+its archive. A checksummed exact reservation index in the active store binds
+each archived room key to its canonical record SHA-256 and length. Once
+present, default store open refuses; opt-in reopen must match both markers
+and validate the bounded index and archive inventory. A missing, corrupt,
+mismatched or incomplete marker/index fails closed, not repaired
+automatically. Never remove these identities to reset admission. If initial
+creation of identity/index metadata is interrupted, operator reconciliation
+is required before use. If the archive has any records, recovery requires
+the existing checksummed wall-clock high-water even with zero active files. As with the active store, exclusive trusted directories and one
+live store instance are required.
+
+Trusted maintenance can call `Registry::archive_expired(now, max_rooms)`
+to move only already-expired records, oldest first, up to the explicit
+batch limit. It first validates the selected batch against the archive
+count and byte budget. Insufficient budget refuses the batch without moving
+any room. Each move atomically renames the exact canonical room record on
+the same filesystem, fsyncs both directories and verifies exact readback.
+No existing archived path may be overwritten. The exact key reservation
+is fsynced in the independent root index before rename. Any uncertain move
+blocks further registry access until restart/recovery validates both
+directories. Recovery finishes only an already-reserved move whose exact
+source hash/length still match and destination is absent; missing both
+records, duplicate paths or a changed record refuse without guessing or
+discard. Previously acknowledged moves remain archived even if a later
+record fails. An accidentally missing archived record cannot silently
+release its key: the independent reservation is still present. There is
+never automatic deletion, overwrite or ID reuse within the exclusive
+trusted-directory contract; active CAS checks the reserved identities, and
+active/recent inventory entries are released only after durable move
+acknowledgement. A budget-exhausted archive
+requires an explicitly larger approved budget or an independently reviewed
+operator archival policy; it cannot silently discard history.
+
+Expired rooms remain inaccessible by the protocol-2 public room route, and
+archive contents cannot restore a live seat. Trusted internal readback can
+return completed replay bytes and a separate peer-result projection; neither
+exposes private active scenario, seat/grant digests or opponent hand, and
+peer agreement is still non-authoritative. The full exact private record
+remains preserved in the archive including incomplete historical state.
+No production directory has been created or accessed by this implementation.

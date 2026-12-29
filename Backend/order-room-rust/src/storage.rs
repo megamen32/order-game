@@ -2,6 +2,8 @@
 //! Storage revisions are independent from client-facing planning revisions:
 //! peer reports, touch and grant metadata may change without advancing a turn.
 use crate::Room;
+mod archive;
+pub use archive::{ArchiveConfig, ArchiveSummary};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredRoom {
     pub generation: u64,
@@ -200,9 +202,17 @@ fn decode_record(key: &str, bytes: &[u8]) -> Result<OpaqueRoomRecord, StoreError
 pub struct FileRoomStore {
     directory: PathBuf,
     serial: Mutex<()>,
+    archive: Option<archive::ArchiveState>,
 }
 impl FileRoomStore {
     pub fn open(directory: impl AsRef<Path>) -> Result<Self, StoreError> {
+        let store = Self::open_private(directory)?;
+        if Self::archive_markers_present(&store.directory)? {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(store)
+    }
+    fn open_private(directory: impl AsRef<Path>) -> Result<Self, StoreError> {
         let directory = directory.as_ref();
         let meta = fs::symlink_metadata(directory).map_err(|_| StoreError::Unavailable)?;
         if !meta.file_type().is_dir() {
@@ -223,6 +233,7 @@ impl FileRoomStore {
         Ok(Self {
             directory,
             serial: Mutex::new(()),
+            archive: None,
         })
     }
     fn destination(&self, key: &str) -> Result<PathBuf, StoreError> {
@@ -252,6 +263,9 @@ impl FileRoomStore {
     /// from a crash are ignored, never treated as rooms or silently deleted.
     pub fn keys(&self, limit: usize) -> Result<Vec<String>, StoreError> {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        if let Some(archive) = &self.archive {
+            archive.verify_index()?;
+        }
         let mut keys = Vec::new();
         let mut scanned = 0usize;
         for ent in fs::read_dir(&self.directory).map_err(|_| StoreError::Unavailable)? {
@@ -262,6 +276,9 @@ impl FileRoomStore {
             let ent = ent.map_err(|_| StoreError::Unavailable)?;
             let name = ent.file_name();
             let name = name.to_str().ok_or(StoreError::Corrupt)?;
+            if self.is_archive_metadata(name) {
+                continue;
+            }
             if name == "clock.json" {
                 if !ent
                     .file_type()
@@ -280,6 +297,11 @@ impl FileRoomStore {
                         .is_file()
                 {
                     return Err(StoreError::Corrupt);
+                }
+                if let Some(archive) = &self.archive {
+                    if archive.contains(key)? {
+                        return Err(StoreError::Corrupt);
+                    }
                 }
                 keys.push(key.to_owned());
                 if keys.len() > limit {
@@ -385,6 +407,12 @@ impl FileRoomStore {
     ) -> Result<(), StoreError> {
         let destination = self.destination(key)?;
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        if let Some(archive) = &self.archive {
+            archive.verify_index()?;
+            if archive.contains(key)? {
+                return Err(StoreError::Conflict);
+            }
+        }
         let current = self.read_record(key, &destination)?;
         validate_opaque_transition(current.as_ref(), expected, next)?;
         let bytes = encode_record(key, next)?;
