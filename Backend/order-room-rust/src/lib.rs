@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap,BTreeSet};
 pub mod scenario;
 pub mod legacy;
+pub mod http;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube", "CreateSphere", "Push", "Split", "Compress", "Grow",
