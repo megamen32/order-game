@@ -78,8 +78,8 @@ namespace SpellDuel
             try
             {
                 var arena = room.AddComponent<DuelPrototype>();
-                arena.InitializeArena();
-                Require(arena.VerifyLessonAimAndRestore(scratch), "Lesson must accept the real explicit-vector target action and restore sandbox rows/tick.");
+                var camera = arena.InitializeArena();
+                Require(arena.VerifyLessonAimAndRestore(scratch, camera), "Lesson must accept the real explicit-vector target action and restore sandbox rows/tick.");
             }
             finally
             {

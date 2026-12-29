@@ -297,8 +297,9 @@ namespace SpellDuel
 
 #if UNITY_EDITOR
         // The real lesson editor interaction, confined to a disposable preset directory.
-        internal bool VerifyLessonAimAndRestore(string testFolder)
+        internal bool VerifyLessonAimAndRestore(string testFolder, Camera camera)
         {
+            if (orbitCamera == null) PrepareArenaCamera(camera);
             presetTestFolder = testFolder;
             try
             {
