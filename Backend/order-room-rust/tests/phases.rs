@@ -108,3 +108,15 @@ fn card_budget_respects_custom_pool_and_consumes_only_when_phase_freezes() {
     assert_eq!(next.view(Seat::Amber).own_hand,hand);
     assert_eq!(next.submit(Seat::Blue,1,next.revision(),b"push".to_vec(),&Validator),Err(Error::CardUnavailable));
 }
+
+#[test]
+fn terminal_phase_is_included_in_complete_archive(){
+    let r=start();
+    let a=r.submit(Seat::Blue,0,r.revision(),b"win".to_vec(),&Validator).unwrap();
+    let b=a.submit(Seat::Amber,0,r.revision(),b"b".to_vec(),&Validator).unwrap();
+    let done=b.resolve(&Engine).unwrap();
+    let archive=done.completed_archive();
+    assert_eq!(archive.len(),1);
+    assert_eq!(archive[0].phase(),0);
+    assert_eq!(archive[0].turns(),[b"win".as_slice(),b"b".as_slice()]);
+}
