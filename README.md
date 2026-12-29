@@ -1,8 +1,8 @@
 # Дуэль заклинаний · первый 3D-срез
 
-Открыть папку проекта в Unity 6000.7.1f1. Меню **Spell Duel → Open Arena** создаёт
+Открыть папку проекта в версии Unity из `ProjectSettings/ProjectVersion.txt` (сейчас 7000.0.0b2). Меню **Spell Duel → Open Arena** создаёт
 пустую стартовую сцену и открывает её; затем Play. Карты и правила хранятся в C#.
-Используется только Unity Physics 1.4.7 (DOTS), напрямую через локальный PhysicsWorld.
+Используется только Unity Physics 7.0.0 (DOTS), напрямую через локальный PhysicsWorld.
 Обычные GameObject нужны для камеры, интерфейса и отображения кадров; PhysX не участвует.
 
 - Белая «Создать куб» создаёт обычное тело на дорожке. Куб без толчка заслоняет склянку.
@@ -37,7 +37,7 @@
 ## Графика
 
 Universal Render Pipeline 17.7.0 с Render Graph, штатные наборы настроек
-Universal 3D из Unity 6.7.1. Отдельные URP-шейдеры арены, стекла, плоскости
+Universal 3D. Отдельные URP-шейдеры арены, стекла, плоскости
 маны. Переключение рендера не меняет правила, снимки или физический расчёт.
 
 Первый набор различает куб и шар, равномерный размер и сжатие вдоль локальных
@@ -61,9 +61,10 @@ X/Y/Z, массу и осевой разрез. «Разрезать» дели�
 Use the editor's same fixed-step physics without opening the game or touching its saved session. Pass a **named scenario JSON** (created via the pause menu) and a new output file. The inspector refuses an existing output or invalid scenario.
 
 ```bash
+UNITY_VERSION=$(awk '$1 == "m_EditorVersion:" {print $2}' ProjectSettings/ProjectVersion.txt)
 ORDER_SCENARIO_INPUT="/path/to/scenario-example.json" \
 ORDER_TRACE_OUTPUT="/tmp/order-example-trace.jsonl" \
-/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity \
+"/Applications/Unity/Hub/Editor/$UNITY_VERSION/Unity.app/Contents/MacOS/Unity" \
   -batchmode -nographics -projectPath "$PWD" \
   -executeMethod SpellDuel.ScenarioRunner.Run -quit -logFile /tmp/order-example.log
 ```

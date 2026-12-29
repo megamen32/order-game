@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -19,7 +20,6 @@ import uuid
 MAX_BYTES = 2 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_EXCHANGE = Path.home() / "Library/Application Support/DefaultCompany/SpellDuel/OrderSandbox/AITurn"
-DEFAULT_UNITY = Path("/Applications/Unity/Hub/Editor/6000.7.1f1/Unity.app/Contents/MacOS/Unity")
 VERSION = 1
 
 CARD = {
@@ -468,16 +468,32 @@ def rpc(message, folder, unity):
         return {"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": "Invalid params"}}
 
 
+def project_unity(root: Path) -> Path:
+    versions = [
+        line.split(":", 1)[1].strip()
+        for line in (root / "ProjectSettings/ProjectVersion.txt").read_text().splitlines()
+        if line.startswith("m_EditorVersion:")
+    ]
+    if len(versions) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+[abfp][0-9]+", versions[0]):
+        raise ValueError("Invalid project's Unity editor version.")
+    return Path("/Applications/Unity/Hub/Editor") / versions[0] / "Unity.app/Contents/MacOS/Unity"
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--exchange-dir", type=Path, default=DEFAULT_EXCHANGE,
                         help="Owner-configured local exchange folder; never passed through tool arguments.")
-    parser.add_argument("--unity", type=Path, default=DEFAULT_UNITY,
-                        help="Owner-configured Unity executable; never passed through tool arguments.")
+    parser.add_argument("--unity", type=Path,
+                        help="Owner-configured Unity executable (default from ProjectVersion.txt); never passed through tool arguments.")
     parser.add_argument("--call", choices=[tool["name"] for tool in TOOLS],
                         help="Optional one-shot CLI instead of stdio MCP. JSON arguments read from stdin.")
     args = parser.parse_args()
-    folder, unity = args.exchange_dir.resolve(), args.unity.resolve()
+    try:
+        unity = (args.unity if args.unity is not None else project_unity(ROOT)).resolve()
+    except (ValueError, OSError) as ex:
+        parser.error(f"Cannot select the project Unity editor: {ex}")
+    folder = args.exchange_dir.resolve()
     if args.call:
         try:
             data = sys.stdin.read(MAX_BYTES + 1)

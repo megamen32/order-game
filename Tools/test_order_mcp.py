@@ -10,6 +10,30 @@ import unittest
 SCRIPT = Path(__file__).with_name("order_mcp.py")
 
 class LocalProtocolTest(unittest.TestCase):
+    def test_default_editor_follows_project_and_explicit_override_wins(self):
+        import io
+        from unittest.mock import patch
+        import order_mcp
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "ProjectSettings").mkdir()
+            version = root / "ProjectSettings/ProjectVersion.txt"
+            version.write_text("m_EditorVersion: 7000.0.0b2\nm_EditorVersionWithRevision: 7000.0.0b2 (abc)\n")
+            def chosen(*extra):
+                with (patch.object(order_mcp, "ROOT", root),
+                      patch.object(sys, "argv", [str(SCRIPT), "--call", "get_turn", *extra]),
+                      patch.object(sys, "stdin", io.StringIO("{}")),
+                      patch.object(sys, "stdout", io.StringIO()),
+                      patch.object(order_mcp, "dispatch_tool", return_value={}) as dispatch):
+                    self.assertEqual(order_mcp.main(), 0)
+                    return dispatch.call_args.args[-1]
+            self.assertEqual(chosen(), Path("/Applications/Unity/Hub/Editor/7000.0.0b2/Unity.app/Contents/MacOS/Unity").resolve())
+            version.write_text("m_EditorVersion: 7001.2.3f1\n")
+            self.assertEqual(chosen(), Path("/Applications/Unity/Hub/Editor/7001.2.3f1/Unity.app/Contents/MacOS/Unity").resolve())
+            version.unlink()
+            override = root / "custom-unity"
+            self.assertEqual(chosen("--unity", str(override)), override.resolve())
+
     def test_named_functions_validate_expansion(self):
         from order_mcp import validate_rows
         def rule(kind,lo=1,hi=1):
