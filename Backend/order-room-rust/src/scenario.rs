@@ -210,6 +210,9 @@ impl ScenarioValidator for LegacyValidator {
         _: &[u8],
         scenario: &[u8],
     ) -> Result<ValidatedScenario, Error> {
+        if versions.protocol() != 2 {
+            return Err(Error::UnsupportedRules);
+        }
         if scenario.is_empty() || scenario.len() > MAX_SCENARIO {
             return Err(bad());
         }

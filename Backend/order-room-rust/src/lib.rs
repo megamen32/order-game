@@ -330,7 +330,7 @@ pub struct View {
     pub opponent_turn: Option<Vec<u8>>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct Room {
     versions: Versions,
     rules: Rules,
@@ -343,6 +343,16 @@ pub struct Room {
     history: Vec<SealedPhase>,
     status: Status,
     verdicts: [Option<Winner>; 2],
+}
+impl std::fmt::Debug for Room {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Room")
+            .field("phase", &self.phase)
+            .field("revision", &self.revision)
+            .field("status", &self.status)
+            .field("completed", &self.history.len())
+            .finish_non_exhaustive()
+    }
 }
 impl Room {
     pub fn start(
