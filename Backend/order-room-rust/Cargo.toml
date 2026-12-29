@@ -20,3 +20,5 @@ unicode-general-category = "1"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+futures-core = "0.3"
