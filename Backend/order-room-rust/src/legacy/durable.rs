@@ -223,6 +223,9 @@ impl Entry {
 }
 impl Registry {
     pub fn recover(store: Arc<FileRoomStore>, now: u64) -> Result<Self, StoreError> {
+        if store.archive_enabled() {
+            store.archive_summary()?;
+        }
         let keys = store.keys(RETAINED_LIMIT)?;
         store.advance_time(now, !keys.is_empty())?;
         let mut registry = Self::default();
@@ -411,6 +414,13 @@ impl Registry {
                 d.blocked = true;
                 return Err(unavailable());
             }
+            if let Some(resident) = self.rooms.get(&code) {
+                if !matches!(resident.durable_record(record.generation),Ok(actual) if actual==record)
+                {
+                    d.blocked = true;
+                    return Err(unavailable());
+                }
+            }
             let entry = match Entry::recover_record(&code, &record) {
                 Ok(e) => e,
                 Err(_) => {
@@ -458,6 +468,13 @@ impl Registry {
                 d.blocked = true;
                 return Err(unavailable());
             }
+            if let Some(resident) = self.rooms.get(&code) {
+                if !matches!(resident.durable_record(record.generation),Ok(actual) if actual==record)
+                {
+                    d.blocked = true;
+                    return Err(unavailable());
+                }
+            }
             let entry = match Entry::recover_record(&code, &record) {
                 Ok(e) => e,
                 Err(_) => {
@@ -479,8 +496,16 @@ impl Registry {
                 // Post-rename failure may have moved the record. Do not retry
                 // or advertise success; reopen both durable directories.
                 Err(_) => {
+                    let visible = d.store.archived_record_visible(&code, &record);
                     d.blocked = true;
-                    return Err(unavailable());
+                    return Err(if visible {
+                        fail(
+                            503,
+                            "archive move visible; durability unconfirmed; recovery required",
+                        )
+                    } else {
+                        unavailable()
+                    });
                 }
             }
         }
@@ -491,5 +516,67 @@ impl Registry {
         Ok(
             json!({"archived":archived,"archiveRecords":summary.records,"archiveBytes":summary.bytes,"retained":d.known.len()}),
         )
+    }
+}
+
+impl Registry {
+    /// Internal operator projection only, never a public room rejoin or HTTP
+    /// endpoint. Legacy results remain peer agreement, not physics authority.
+    pub fn archived_result(&mut self, code: &str) -> Res<Value> {
+        if !valid_code(code) {
+            return Err(fail(404, "archived room not found"));
+        }
+        let d = self
+            .durable
+            .as_mut()
+            .ok_or_else(|| fail(409, "cold archive not enabled"))?;
+        if !d.store.archive_enabled() {
+            return Err(fail(409, "cold archive not enabled"));
+        }
+        if d.blocked {
+            return Err(fail(503, "durable archive unavailable; recovery required"));
+        }
+        let record = match d.store.archived_record(code) {
+            Ok(Some(record)) => record,
+            Ok(None) => return Err(fail(404, "archived room not found")),
+            Err(_) => {
+                d.blocked = true;
+                return Err(fail(503, "durable archive unavailable; recovery required"));
+            }
+        };
+        let entry = match Entry::recover_record(code, &record) {
+            Ok(e) => e,
+            Err(_) => {
+                d.blocked = true;
+                return Err(fail(503, "durable archive unavailable; recovery required"));
+            }
+        };
+        let mut state = json!({"code":code,"status":"waiting","transcriptHash":"","resultState":"","result":"","serverAuthoritative":false,"replayRecords":record.replay_prefix.len()});
+        if let Some(phase) = entry.phase {
+            let room = phase.room();
+            state["status"] = json!(if room.status() == Status::Planning {
+                "planning"
+            } else {
+                "finished"
+            });
+            if room.status() == Status::Committed {
+                let blue = room.turns[0]
+                    .as_ref()
+                    .ok_or_else(|| fail(503, "durable archive invalid"))?;
+                let amber = room.turns[1]
+                    .as_ref()
+                    .ok_or_else(|| fail(503, "durable archive invalid"))?;
+                state["transcriptHash"] = json!(transcript(&blue.canonical, &amber.canonical));
+                match room.peer_agreement() {
+                    PeerAgreement::Pending => (),
+                    PeerAgreement::Different => state["resultState"] = json!("different"),
+                    PeerAgreement::Agreed(w) => {
+                        state["resultState"] = json!("agreed");
+                        state["result"] = json!(winner(w));
+                    }
+                }
+            }
+        }
+        Ok(state)
     }
 }

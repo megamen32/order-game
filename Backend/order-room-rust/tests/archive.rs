@@ -70,9 +70,9 @@ fn expired_completed_room_moves_exact_record_preserving_replay_and_never_rejoins
     let finish = r
         .submit(code, b, &json!({"revision":2,"scenario":scene(1)}), 1002)
         .unwrap();
-    let report=json!({"transcriptHash":finish["transcriptHash"],"verdict":"LeftWins"});
-    r.result(code,a,&report,1002).unwrap();
-    r.result(code,b,&report,1002).unwrap();
+    let report = json!({"transcriptHash":finish["transcriptHash"],"verdict":"LeftWins"});
+    r.result(code, a, &report, 1002).unwrap();
+    r.result(code, b, &report, 1002).unwrap();
     let replay = store.get(code).unwrap().unwrap().replay_prefix;
     assert_eq!(r.archive_expired(1003, 8).unwrap()["archived"], 0);
     let original = fs::read(f.0.join(format!("{code}.json"))).unwrap();
@@ -110,14 +110,16 @@ fn expired_completed_room_moves_exact_record_preserving_replay_and_never_rejoins
     let mut r = Registry::recover(store.clone(), late).unwrap();
     assert_eq!(store.archive_summary().unwrap().records, 1);
     assert_eq!(store.archived_replay(code).unwrap().unwrap(), replay);
-    let archived=r.archived_result(code).unwrap();
-    assert_eq!(archived["transcriptHash"],finish["transcriptHash"]);
-    assert_eq!(archived["resultState"],"agreed");
-    assert_eq!(archived["result"],"LeftWins");
-    assert_eq!(archived["serverAuthoritative"],false);
-    for key in ["token","seats","hand","hands","grant","blue","amber"]{assert!(archived.get(key).is_none());}
+    let archived = r.archived_result(code).unwrap();
+    assert_eq!(archived["transcriptHash"], finish["transcriptHash"]);
+    assert_eq!(archived["resultState"], "agreed");
+    assert_eq!(archived["result"], "LeftWins");
+    assert_eq!(archived["serverAuthoritative"], false);
+    for key in ["token", "seats", "hand", "hands", "grant", "blue", "amber"] {
+        assert!(archived.get(key).is_none());
+    }
     assert_eq!(r.get(code, a, late).unwrap_err().0, 404);
-    assert!(r.create(&v(),late).is_ok());
+    assert!(r.create(&v(), late).is_ok());
     assert!(finish["transcriptHash"].as_str().unwrap().len() > 0);
 }
 #[test]
@@ -180,10 +182,11 @@ fn corrupt_archive_or_missing_identity_refuses_recovery() {
 }
 
 #[test]
-fn live_archive_identity_loss_blocks_new_room_admission(){
-    let f=Fixture::new();let store=f.store(4,16*1024*1024);
-    let mut r=Registry::recover(store.clone(),1000).unwrap();
+fn live_archive_identity_loss_blocks_new_room_admission() {
+    let f = Fixture::new();
+    let store = f.store(4, 16 * 1024 * 1024);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
     fs::remove_file(f.0.join("cold-archive").join("identity.json")).unwrap();
-    assert_eq!(r.create(&v(),1000).unwrap_err().0,503);
-    assert!(Registry::recover(store,1000).is_err());
+    assert_eq!(r.create(&v(), 1000).unwrap_err().0, 503);
+    assert!(Registry::recover(store, 1000).is_err());
 }

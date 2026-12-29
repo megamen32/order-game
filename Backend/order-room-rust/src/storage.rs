@@ -263,6 +263,9 @@ impl FileRoomStore {
     /// from a crash are ignored, never treated as rooms or silently deleted.
     pub fn keys(&self, limit: usize) -> Result<Vec<String>, StoreError> {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        if let Some(archive) = &self.archive {
+            archive.verify_identity()?;
+        }
         let mut keys = Vec::new();
         let mut scanned = 0usize;
         for ent in fs::read_dir(&self.directory).map_err(|_| StoreError::Unavailable)? {

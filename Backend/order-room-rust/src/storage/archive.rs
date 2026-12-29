@@ -21,6 +21,8 @@ pub struct ArchiveSummary {
 pub(super) struct ArchiveState {
     directory: PathBuf,
     config: ArchiveConfig,
+    root_marker: PathBuf,
+    identity: [u8; 32],
 }
 fn identity_bytes(id: &[u8; 32]) -> Result<Vec<u8>, StoreError> {
     let record = json!({"schema":1,"archiveId":STANDARD.encode(id)});
@@ -107,11 +109,11 @@ impl ArchiveState {
             .map_err(|_| StoreError::Unavailable)?;
         let root_marker = root.join(ROOT_MARKER);
         let archive_marker = directory.join(ID_MARKER);
-        match (
+        let identity = match (
             read_identity(&root_marker)?,
             read_identity(&archive_marker)?,
         ) {
-            (Some(a), Some(b)) if a == b => (),
+            (Some(a), Some(b)) if a == b => a,
             (None, None) => {
                 if fs::read_dir(&directory)
                     .map_err(|_| StoreError::Unavailable)?
@@ -128,12 +130,42 @@ impl ArchiveState {
                 // identity; never invent a replacement or reuse archive IDs.
                 write_identity(&archive_marker, &id)?;
                 write_identity(&root_marker, &id)?;
+                id
             }
             _ => return Err(StoreError::Corrupt),
-        }
-        let state = Self { directory, config };
+        };
+        let state = Self {
+            directory,
+            config,
+            root_marker,
+            identity,
+        };
         state.summary(true)?;
         Ok(state)
+    }
+    pub(super) fn verify_identity(&self) -> Result<(), StoreError> {
+        let meta = fs::symlink_metadata(&self.directory).map_err(|_| StoreError::Unavailable)?;
+        if !meta.file_type().is_dir() {
+            return Err(StoreError::Corrupt);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            let root = fs::metadata(self.root_marker.parent().ok_or(StoreError::Corrupt)?)
+                .map_err(|_| StoreError::Unavailable)?;
+            if meta.permissions().mode() & 0o077 != 0
+                || meta.dev() != root.dev()
+                || meta.uid() != root.uid()
+            {
+                return Err(StoreError::Unavailable);
+            }
+        }
+        if read_identity(&self.root_marker)? != Some(self.identity)
+            || read_identity(&self.directory.join(ID_MARKER))? != Some(self.identity)
+        {
+            return Err(StoreError::Corrupt);
+        }
+        Ok(())
     }
     pub(super) fn destination(&self, key: &str) -> Result<PathBuf, StoreError> {
         if !valid_key(key) {
@@ -142,6 +174,7 @@ impl ArchiveState {
         Ok(self.directory.join(format!("{key}.json")))
     }
     pub(super) fn contains(&self, key: &str) -> Result<bool, StoreError> {
+        self.verify_identity()?;
         let path = self.destination(key)?;
         match fs::symlink_metadata(path) {
             Ok(m) if m.file_type().is_file() && m.len() <= MAX_FILE_BYTES as u64 => Ok(true),
@@ -151,6 +184,7 @@ impl ArchiveState {
         }
     }
     fn summary(&self, verify: bool) -> Result<ArchiveSummary, StoreError> {
+        self.verify_identity()?;
         let mut summary = ArchiveSummary::default();
         let mut marker = false;
         for e in fs::read_dir(&self.directory).map_err(|_| StoreError::Unavailable)? {
@@ -237,10 +271,24 @@ impl FileRoomStore {
     /// have an empty replay prefix. This does not reactivate a room.
     pub fn archived_replay(&self, key: &str) -> Result<Option<Vec<Vec<u8>>>, StoreError> {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
-        let archive = self.archive.as_ref().ok_or(StoreError::Unavailable)?;
-        let path = archive.destination(key)?;
-        self.read_record(key, &path)
+        self.archived_record_locked(key)
             .map(|record| record.map(|r| r.replay_prefix))
+    }
+    fn archived_record_locked(&self, key: &str) -> Result<Option<OpaqueRoomRecord>, StoreError> {
+        let archive = self.archive.as_ref().ok_or(StoreError::Unavailable)?;
+        archive.verify_identity()?;
+        self.read_record(key, &archive.destination(key)?)
+    }
+    pub(crate) fn archived_record(
+        &self,
+        key: &str,
+    ) -> Result<Option<OpaqueRoomRecord>, StoreError> {
+        let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        self.archived_record_locked(key)
+    }
+    /// Readback visibility only, never durable success after a failed fsync.
+    pub(crate) fn archived_record_visible(&self, key: &str, expected: &OpaqueRoomRecord) -> bool {
+        matches!(self.archived_record(key),Ok(Some(actual)) if actual==*expected)
     }
     /// Validate the entire selected batch's count/byte allowance before any
     /// movement. The registry must first prove every room is expired.
