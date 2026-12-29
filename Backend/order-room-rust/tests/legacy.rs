@@ -36,3 +36,9 @@ fn legacy_peer_verdicts_are_not_authoritative_and_cannot_be_changed() {
     assert_eq!(b.status(),Status::Committed);
     assert_eq!(b.revision(),r.revision());
 }
+
+#[test]
+fn legacy_canonical_preserves_python_float_exponent_form(){
+    let value:serde_json::Value=serde_json::from_str(r#"{"z":1e-07,"a":-0.0,"b":1e16,"c":1.0,"d":0.0001,"e":1e-5}"#).unwrap();
+    assert_eq!(String::from_utf8(order_room_core::scenario::canonical(&value)).unwrap(),r#"{"a":-0.0,"b":1e+16,"c":1.0,"d":0.0001,"e":1e-05,"z":1e-07}"#);
+}
