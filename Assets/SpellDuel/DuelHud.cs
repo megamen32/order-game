@@ -220,14 +220,14 @@ namespace SpellDuel
                     var (upper, lower) = HudClearBands(width, height, orbitCamera.rect);
                     DrawTableEdges(upper, lower);
                 }
-                HandleCardViewer(width, height);
-                if (MenuIsOpen) DrawPauseMenu(width, height);
+                if (!CameraMenuCapturesInput) HandleCardViewer(width, height);
+                if (MenuIsOpen) { TryCloseCameraMenu(); ReleaseCameraMenuPointer(); DrawPauseMenu(width, height); }
                 else
                 {
                     DrawHud(width, height);
                     DrawDiagnostics(width,height);
                 }
-                DrawCardHint(width, height);
+                if (!CameraMenuCapturesInput) DrawCardHint(width, height);
                 DrawCardViewer(width, height);
             }
             finally
@@ -263,6 +263,9 @@ namespace SpellDuel
         private void DrawHud(float width, float height)
         {
             hudTooltip = null;
+            float left = HudHorizontalMargin(width);
+            float wide = width - 2 * left;
+            DrawCameraMenu(left, wide);
             bool editing = cast == null;
             Event e = Event.current;
             if (e.button == 0 && ((gizmoPointerOwned && (e.type == EventType.MouseDown ||
@@ -275,8 +278,6 @@ namespace SpellDuel
                 CancelCardDrag();
                 e.Use();
             }
-            float left = HudHorizontalMargin(width);
-            float wide = width - 2 * left;
             float top = height - 151;
             var sideColor = (hotseatMode ? localTurn.Side : laneSides[lane]) == 0 ? Blue : Gold;
             HandleInspectorGesture(left,width,height);
@@ -317,7 +318,7 @@ namespace SpellDuel
             string hintDetail = Time.unscaledTime < timingHintUntil ? timingHint : hint;
             float hintX=left+16+handWords+18;
             Label(new Rect(hintX,top+7,left+wide-(advancedHud?462:220)-hintX,30),
-                rejected?rejectedMessage:hintDetail,13, rejected ? DropDanger : Muted);
+                rejected?rejectedMessage:!string.IsNullOrEmpty(CurrentPushPlanningNotice)?CurrentPushPlanningNotice:hintDetail,13, rejected ? DropDanger : Muted);
             var main=MainButtonRect(left,wide,height);
             bool canPlay = !lessonOpen || !editing && !LessonGoalReached(CurrentLesson.Goal, cast) || editing && LessonReadyToPlay;
             var primary = onlineMode ? OnlineActionLabel() : hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Изменить ряды" : lessonOpen ? "Идёт розыгрыш" : "К итогу";
@@ -325,7 +326,7 @@ namespace SpellDuel
             bool canSkip = !onlineMode && !hotseatMode && !lessonOpen && !editing && !reveal;
             if (Button(main, hotseatMode ? Icon.Check : reveal ? Icon.Undo : canSkip ? Icon.Right : Icon.Sword, primary,
                     hotseatMode ? localTurn.Side==0?new Color(.13f,.33f,.50f):new Color(.52f,.31f,.11f) : Lively,
-                    Letter, onlineMode ? OnlineActionEnabled : (editing || reveal || canSkip && !seekToFinish) && canPlay, 18))
+                    Letter, onlineMode ? OnlineActionEnabled && PushManualSubmissionAllowed : (editing || reveal || canSkip && !seekToFinish) && canPlay && PushManualSubmissionAllowed, 18))
             {
                 if (onlineMode) OnlineAction();
                 else if (hotseatMode) EndLocalTurn();

@@ -241,6 +241,7 @@ namespace SpellDuel
 
         private void HandoffTurn(LocalTurn next)
         {
+            ReleasePushPlanningForSubmission();
             CancelCardDrag();
             CancelFlatScroll();
             CancelParameterDrag();

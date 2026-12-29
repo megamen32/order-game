@@ -18,6 +18,9 @@ namespace SpellDuel
         private bool cameraMultiTouch;
         private bool mouseOrbit, touchWasActive;
         private Vector2 lastMouse;
+        private bool cameraMenuOpen, cameraMenuDismissPointer;
+        private bool CameraMenuCapturesInput => cameraMenuOpen || cameraMenuDismissPointer;
+        private enum CameraMenuAction { Reset, Perspective, Orthographic }
 
         private void PrepareArenaCamera(Camera camera)
         {
@@ -31,7 +34,7 @@ namespace SpellDuel
 
         private void UpdateArenaCamera()
         {
-            if (orbitCamera == null) return;
+            if (orbitCamera == null || CameraMenuCapturesInput) return;
             if (Input.touchCount > 0)
             {
                 mouseOrbit = false;
@@ -137,7 +140,7 @@ namespace SpellDuel
 
         private bool CanStartCameraGesture(Vector2 point)
         {
-            if (DraggingCard || gizmoDragging || gizmoPointerOwned || parameterTextFocused || TryGizmoHit(point, out _, out _) ||
+            if (CameraMenuCapturesInput || DraggingCard || gizmoDragging || gizmoPointerOwned || parameterTextFocused || TryGizmoHit(point, out _, out _) ||
                 !orbitCamera.pixelRect.Contains(point)) return false;
             float scale = Mathf.Min(Screen.width / 1120f, Screen.height / 730f);
             if (scale <= 0) return false;
@@ -248,11 +251,36 @@ namespace SpellDuel
         internal static float PerspectiveDistance(float size) =>
             size / Mathf.Tan(PerspectiveFov * .5f * Mathf.Deg2Rad);
 
+        private void SetProjection(bool perspective)
+        {
+            if (orbitCamera == null || orbitCamera.orthographic == !perspective) return;
+            orbitCamera.orthographic = !perspective;
+            ApplyOrbit();
+        }
+
         private void ToggleProjection()
         {
-            if (orbitCamera == null) return;
-            orbitCamera.orthographic = !orbitCamera.orthographic;
-            ApplyOrbit();
+            if (orbitCamera != null) SetProjection(orbitCamera.orthographic);
+        }
+
+        private bool TryCloseCameraMenu()
+        {
+            if (!cameraMenuOpen) return false;
+            cameraMenuOpen = false;
+            mouseOrbit = false;
+            orbitFinger = pinchFinger = -1;
+            cameraMultiTouch = false;
+            return true;
+        }
+
+        private void ChooseCameraMenuAction(CameraMenuAction action)
+        {
+            if (orbitCamera != null)
+            {
+                if (action == CameraMenuAction.Reset) ResetOrbit();
+                else SetProjection(action == CameraMenuAction.Perspective);
+            }
+            TryCloseCameraMenu();
         }
 
         // Projection does not alter the recorded match; only camera-space size and rays.
@@ -296,25 +324,173 @@ namespace SpellDuel
             {
                 case 0: return new Rect(r.x, r.y, 32, r.height);
                 case 1: return new Rect(r.x + 36, r.y, 32, r.height);
-                case 2: return new Rect(r.x + 72, r.y, 32, r.height);
-                case 3: return new Rect(r.x + 108, r.y, 54, r.height);
+                case 2: return new Rect(r.x + 72, r.y, 54, r.height);
+                case 3: return new Rect(r.x + 130, r.y, 32, r.height);
                 default: return new Rect(r.xMax - 32, r.y, 32, r.height);
             }
         }
+
+        internal static Rect CameraMenuRect(float left, float wide)
+        {
+            var strip = CameraControlsRect(left, wide);
+            float width = Mathf.Min(244f, wide);
+            return new Rect(strip.xMax - width, strip.yMax + 4f, width, 134f);
+        }
+
+        internal static Rect CameraMenuRow(Rect popup, int i) =>
+            new(popup.x + 6f, popup.y + 32f + i * 32f, popup.width - 12f, 30f);
+
+        internal static bool CameraMenuOutside(Rect button, Rect popup, Vector2 pointer) =>
+            !button.Contains(pointer) && !popup.Contains(pointer);
+
+        private bool DismissCameraMenuOutside(Rect button, Rect popup, Vector2 pointer)
+        {
+            if (!cameraMenuOpen || !CameraMenuOutside(button, popup, pointer)) return false;
+            TryCloseCameraMenu();
+            cameraMenuDismissPointer = true;
+            return true;
+        }
+
+        private void ReleaseCameraMenuPointer() => cameraMenuDismissPointer = false;
+
+        private bool CanOpenCameraMenu => orbitCamera != null && !DraggingCard && !gizmoDragging &&
+            !scalarDragging && !gizmoPointerOwned && cardLayoutGesture == 0 && !inspectorDragging &&
+            !replayScrubbing && !pauseTimelineDragging && loopDragBound == 0 && !linkPickMode &&
+            !parameterTextFocused && !functionTextFocused && !presetTextFocused && !replaySpeedTextFocused &&
+            !onlineAiInviteOpen;
 
         private void DrawCameraControls(float left, float wide)
         {
             if (IconButton(CameraControlButton(left, wide, 0), Icon.Minus, "Отдалить · колесо мыши")) SetZoom(zoom * 1.17f);
             if (IconButton(CameraControlButton(left, wide, 1), Icon.Plus, "Приблизить · колесо мыши")) SetZoom(zoom / 1.17f);
-            if (IconButton(CameraControlButton(left, wide, 2), Icon.Camera, "Вернуть камеру на место")) ResetOrbit();
-            var middle = CameraControlButton(left, wide, 3);
-            if (advancedHud)
+            var menu = CameraControlButton(left, wide, 2);
+            RequestHudTooltip(menu, "Камера · вид и возврат на место");
+            if (Button(menu, "Камера", cameraMenuOpen ? Lively : Tile, Parchment, CanOpenCameraMenu || cameraMenuOpen))
             {
-                bool ortho = orbitCamera == null || orbitCamera.orthographic;
-                if (IconButton(middle, Icon.Cube, ortho ? "Включить перспективу" : "Выключить перспективу", true, !ortho)) ToggleProjection();
+                if (!TryCloseCameraMenu())
+                {
+                    cameraMenuOpen = true;
+                    mouseOrbit = false;
+                    orbitFinger = pinchFinger = -1;
+                    cameraMultiTouch = false;
+                    GUI.FocusControl("");
+                }
             }
-            else if (IconButton(middle, Icon.Book, "Справочник карт", !DraggingCard)) OpenCardGuide();
+            var guide = CameraControlButton(left, wide, 3);
+            if (!advancedHud && IconButton(guide, Icon.Book, "Справочник карт", !DraggingCard)) OpenCardGuide();
             if (IconButton(FlatToggleRect(left, wide), Icon.Eye, showFlatCards ? "Спрятать ряды карт" : "Показать ряды карт", !DraggingCard, showFlatCards)) showFlatCards = !showFlatCards;
+        }
+
+        // Draw before other IMGUI input handlers and at a foreground depth. A
+        // dismissed pointer remains owned until release, never becoming a card
+        // drag, gizmo manipulation or camera orbit on the same click.
+        private void DrawCameraMenu(float left, float wide)
+        {
+            var e = Event.current;
+            if (cameraMenuDismissPointer)
+            {
+                if (e.type == EventType.MouseUp) { ReleaseCameraMenuPointer(); e.Use(); }
+                else if (e.type == EventType.MouseDown || e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel) e.Use();
+                return;
+            }
+            if (!cameraMenuOpen) return;
+            var anchor = CameraControlButton(left, wide, 2);
+            var popup = CameraMenuRect(left, wide);
+            if (e.type == EventType.MouseDown && DismissCameraMenuOutside(anchor, popup, e.mousePosition))
+            {
+                e.Use();
+                return;
+            }
+            int depth = GUI.depth;
+            GUI.depth = -100;
+            try
+            {
+                Panel(popup, Tile, Bronze);
+                bool perspective = orbitCamera != null && !orbitCamera.orthographic;
+                Label(new Rect(popup.x + 6f, popup.y + 4f, popup.width - 12f, 26f),
+                    perspective ? "Вид: перспектива" : "Вид: ортографический", 13, Parchment, TextAnchor.MiddleCenter);
+                if (Button(CameraMenuRow(popup, 0), "Вернуть камеру", Tile, Parchment, true))
+                    ChooseCameraMenuAction(CameraMenuAction.Reset);
+                if (Button(CameraMenuRow(popup, 1), "Перспектива", perspective ? Lively : Tile, Parchment, true))
+                    ChooseCameraMenuAction(CameraMenuAction.Perspective);
+                if (Button(CameraMenuRow(popup, 2), "Ортографический вид", !perspective ? Lively : Tile, Parchment, true))
+                    ChooseCameraMenuAction(CameraMenuAction.Orthographic);
+            }
+            finally { GUI.depth = depth; }
+            if (!anchor.Contains(e.mousePosition) && (e.type == EventType.MouseDown || e.type == EventType.MouseUp ||
+                e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel)) e.Use();
+        }
+
+        internal bool VerifyCameraMenu(Camera camera)
+        {
+            if (orbitCamera == null) PrepareArenaCamera(camera);
+            float oldYaw = yaw, oldPitch = pitch, oldZoom = zoom;
+            var oldPivot = arenaPivot;
+            bool oldOrtho = camera.orthographic, oldMenu = cameraMenuOpen, oldDismiss = cameraMenuDismissPointer;
+            bool oldOrbit = mouseOrbit, oldMulti = cameraMultiTouch;
+            int oldFinger = orbitFinger, oldPinch = pinchFinger;
+            var originalShadow = shadow;
+            try
+            {
+                yaw = homeYaw + 23f; pitch = Mathf.Clamp(homePitch + 8f, MinPitch, MaxPitch);
+                zoom = Mathf.Clamp(homeZoom * .79f, MinZoom, MaxZoom);
+                arenaPivot = ArenaPivot + new Vector3(.3f, 0, -.2f);
+                ApplyOrbit();
+                float movedYaw = yaw, movedPitch = pitch, movedZoom = zoom;
+                var movedPivot = arenaPivot;
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Perspective);
+                bool valid = !camera.orthographic && !cameraMenuOpen && yaw == movedYaw && pitch == movedPitch &&
+                    zoom == movedZoom && arenaPivot == movedPivot;
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Orthographic);
+                valid &= camera.orthographic && !cameraMenuOpen && yaw == movedYaw && pitch == movedPitch &&
+                    zoom == movedZoom && arenaPivot == movedPivot;
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Reset);
+                valid &= camera.orthographic && !cameraMenuOpen && yaw == homeYaw && pitch == homePitch &&
+                    zoom == homeZoom && arenaPivot == ArenaPivot;
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Perspective);
+                yaw = movedYaw; pitch = movedPitch; zoom = movedZoom; arenaPivot = movedPivot; ApplyOrbit();
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Perspective);
+                valid &= !camera.orthographic && yaw == movedYaw && pitch == movedPitch && zoom == movedZoom && arenaPivot == movedPivot;
+                cameraMenuOpen = true;
+                ChooseCameraMenuAction(CameraMenuAction.Reset);
+                valid &= !camera.orthographic && !cameraMenuOpen && yaw == homeYaw && pitch == homePitch &&
+                    zoom == homeZoom && arenaPivot == ArenaPivot;
+                cameraMenuOpen = true;
+                valid &= CameraMenuCapturesInput && TryCloseCameraMenu() && !CameraMenuCapturesInput;
+                foreach(float width in new[] {1120f, 1440f, 2200f})
+                {
+                    float wide = Mathf.Min(1150f, width - 52f), left = (width - wide) * .5f;
+                    var button = CameraControlButton(left, wide, 2);
+                    var popup = CameraMenuRect(left, wide);
+                    valid &= popup.xMin >= left && popup.xMax <= left + wide && popup.yMin > button.yMax &&
+                        !CameraMenuOutside(button, popup, button.center) && !CameraMenuOutside(button, popup, popup.center) &&
+                        CameraMenuOutside(button, popup, new Vector2(left, 0f));
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var row = CameraMenuRow(popup, i);
+                        valid &= popup.Contains(row.min) && popup.Contains(row.max) && row.height >= 30f;
+                    }
+                    cameraMenuOpen = true;
+                    valid &= !DismissCameraMenuOutside(button, popup, popup.center) && cameraMenuOpen;
+                    valid &= DismissCameraMenuOutside(button, popup, new Vector2(left, 0f)) &&
+                        !cameraMenuOpen && CameraMenuCapturesInput;
+                    ReleaseCameraMenuPointer();
+                    valid &= !CameraMenuCapturesInput;
+                }
+                return valid && ReferenceEquals(originalShadow, shadow);
+            }
+            finally
+            {
+                yaw = oldYaw; pitch = oldPitch; zoom = oldZoom; arenaPivot = oldPivot;
+                camera.orthographic = oldOrtho; ApplyOrbit();
+                cameraMenuOpen = oldMenu; cameraMenuDismissPointer = oldDismiss;
+                mouseOrbit = oldOrbit; cameraMultiTouch = oldMulti; orbitFinger = oldFinger; pinchFinger = oldPinch;
+            }
         }
 
         private bool VerifyArenaCamera()

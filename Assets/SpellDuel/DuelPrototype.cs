@@ -278,6 +278,7 @@ namespace SpellDuel
 
         private void Refresh()
         {
+            DirtyPushPlanning();
             RecordEditHistory();
             bool editing = cast == null && shadow != null;
             int previousTick = editing ? CaptureParameterTick() : 0;
@@ -294,6 +295,7 @@ namespace SpellDuel
                 shadow = calculation.Trace;
             }
             else shadow = match.Evaluate(Lanes());
+            BindPushPlanningTrace();
             StartReplay(previousExtent);
             if (editing) PreservePreviewTick(previousTick, resume);
             UpdateReplayFrame();
@@ -302,7 +304,8 @@ namespace SpellDuel
 
         private void Cast()
         {
-            if (hotseatMode || cast != null || shadow == null) return;
+            if (hotseatMode || cast != null || shadow == null || !PushManualSubmissionAllowed) return;
+            ReleasePushPlanningForSubmission();
             cast = shadow;
             StartReplay();
         }
@@ -311,7 +314,7 @@ namespace SpellDuel
 
         private void OnApplicationFocus(bool focused)
         {
-            if (!focused) { CancelLoopDrag(true);linkPickMode=false; CancelPauseTimeline(); CancelReplayScrub(); CancelCardDrag(); CancelFlatScroll(); CancelCardLayout(true); CancelInspectorGesture(true); CancelParameterDrag(); ResetParameterEditor(); FinishReplaySpeedText(cancel:true); bodyClickPending = false; }
+            if (!focused) { TryCloseCameraMenu(); cameraMenuDismissPointer=false; CancelLoopDrag(true);linkPickMode=false; CancelPauseTimeline(); CancelReplayScrub(); CancelCardDrag(); CancelFlatScroll(); CancelCardLayout(true); CancelInspectorGesture(true); CancelParameterDrag(); ResetParameterEditor(); FinishReplaySpeedText(cancel:true); bodyClickPending = false; }
             if (Application.isPlaying) SetDisplayRate(focused);
         }
 
@@ -322,7 +325,7 @@ namespace SpellDuel
             DrainRetiredCalculations();
             TickOnline();
             PollMatchArchiveImport();
-            if(Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
+            if(!CameraMenuCapturesInput&&Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
                 ToggleDiagnostics();
             if (HandlePauseMenuInput() || MenuIsOpen)
             {
@@ -336,22 +339,27 @@ namespace SpellDuel
                 return;
             }
             TickLocalTurn(Time.unscaledDeltaTime);
-            UpdateHistoryKeys();
-            UpdateParameterGizmo();
-            UpdateTrajectoryPointer();
-            UpdateBodySelection();
-            if (!gizmoDragging&&!replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0) UpdateArenaCamera();
+            if (!CameraMenuCapturesInput)
+            {
+                UpdateHistoryKeys();
+                UpdateParameterGizmo();
+                UpdateTrajectoryPointer();
+                UpdateBodySelection();
+                if (!gizmoDragging&&!replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0) UpdateArenaCamera();
+            }
             DrawParameterGizmo();
             AnimateCandles(Time.unscaledTime);
             bool profile=FrameProfilingEnabled;
             long physicsStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             int generated=lateGenerated+(gizmoDragging?PumpGizmoDraft():PumpCalculation());
             lateGenerated=0;
+            UpdateLockedPush();
             double physicsMs=profile?ElapsedMilliseconds(physicsStart)+latePhysicsMs:0;
             latePhysicsMs=0;
             long replayStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             ApplyPendingPreviewSeek();
-            UpdateReplayKeys(Time.unscaledDeltaTime);
+            if (!CameraMenuCapturesInput) UpdateReplayKeys(Time.unscaledDeltaTime);
+            else { replayKeyDirection = 0; replayKeyCountdown = 0f; }
             AdvanceReplay(Time.unscaledDeltaTime * RoundPace());
             ShakeCamera();
             if(TryManualTransitionVisual(renderedTrace,renderedFrame,out int visualFrame,out float visualFraction))

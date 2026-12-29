@@ -315,6 +315,7 @@ namespace SpellDuel
             {onlineNotice="Нет таких карт в руке";return;}
             if(Encoding.UTF8.GetByteCount(scenario)>120000||!TryOnlineSide(scenario,onlineSide,out _))
             {onlineNotice="Слишком большая или неверная цепочка";onlineNextPoll=Time.realtimeSinceStartupAsDouble+1;return;}
+            ReleasePushPlanningForSubmission();
             onlineSubmitting=true;
             var request=new OnlineTurn{revision=onlineState.revision,scenario=scenario};
             StartCoroutine(OnlineRequest("POST",OnlinePath+"/turn",JsonUtility.ToJson(request),true,

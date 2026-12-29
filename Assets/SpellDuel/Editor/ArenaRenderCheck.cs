@@ -80,6 +80,8 @@ namespace SpellDuel
                 if (!string.IsNullOrEmpty(file))
                     File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(file), Path.GetFileNameWithoutExtension(file) + "-tilted.png"),
                         image.Pixels.EncodeToPNG());
+                if (!arena.VerifyCameraMenu(camera))
+                    throw new InvalidOperationException("Camera dropdown did not preserve projection, orbit or input ownership.");
                 if (!arena.VerifyProjectionSwitch(camera, leavePerspective: true))
                     throw new InvalidOperationException("Projection switch did not preserve pivot/scale/rays.");
                 if (!arena.VerifyManaVolumes()) throw new InvalidOperationException("Mana volume geometry validation failed.");

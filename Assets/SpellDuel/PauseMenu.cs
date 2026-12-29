@@ -88,6 +88,7 @@ namespace SpellDuel
         private bool HandlePauseMenuInput()
         {
             if (!Input.GetKeyDown(KeyCode.Escape)) return false;
+            if(CameraMenuCapturesInput){TryCloseCameraMenu();cameraMenuDismissPointer=false;return true;}
             if(CardViewerOpen){CloseCardViewer();return true;}
             if(menuPage==MenuPage.Guide){SwitchMenuPage(guideReturn);return true;}
             if(menuPage==MenuPage.Settings){SwitchMenuPage(settingsReturn);return true;}

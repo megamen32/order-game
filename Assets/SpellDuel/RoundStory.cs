@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Unity.Mathematics;
 using UnityEngine;
 
 namespace SpellDuel
@@ -66,6 +67,11 @@ namespace SpellDuel
             return Advice(trace, lanes, adviceSide);
         }
 
+        // An explicitly entered vector is straight only if it actually has the default direction.
+        internal static bool IsDefaultPushDirection(Card card, int side) =>
+            card.Kind == CardKind.Push && card.Black == Modifier.None &&
+            math.lengthsq(math.normalizesafe(card.DirectionForSide(side)) - new float3(-side, 0, 0)) < 1e-8f;
+
         /// <summary>The first thing that kept a side from winning, with the next step to try.</summary>
         internal static string Advice(RoundTrace trace, IReadOnlyList<Lane> lanes, int side)
         {
@@ -83,7 +89,7 @@ namespace SpellDuel
                     {
                         if (!here) { early = true; continue; }
                         mover = true;
-                        if (card.Black == Modifier.AimAtVial) aimed = true; else straight = true;
+                        if (IsDefaultPushDirection(card, side)) straight = true; else aimed = true;
                     }
                     else if (card.Kind is CardKind.Attract or CardKind.Repel or CardKind.RepulseArea) mover |= here;
                 }
