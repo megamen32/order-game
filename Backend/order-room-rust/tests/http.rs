@@ -198,3 +198,104 @@ fn legacy_grant_is_room_bound_single_use_and_deadline_is_shared() {
     assert_eq!(state["amber"], scene(1));
     assert_eq!(state["blue"], scene(-1));
 }
+
+#[test]
+fn legacy_random_inventory_checks_expanded_function_count() {
+    let mut r = Registry::default();
+    let host = r.create(&version("random"), 1000).unwrap();
+    let code = host["state"]["code"].as_str().unwrap();
+    let token = host["token"].as_str().unwrap();
+    let hand = host["state"]["hand"].as_array().unwrap();
+    let creator = hand
+        .iter()
+        .find(|c| matches!(c.as_str(), Some("CreateCube" | "CreateSphere")))
+        .unwrap();
+    let pushes = hand.iter().filter(|c| c.as_str() == Some("Push")).count();
+    r.join(code, &version("random"), 1000).unwrap();
+    let mut doc: Value = serde_json::from_str(&scene(-1)).unwrap();
+    doc["rows"][0]["cards"] = json!([{"kind":creator,"modifier":"None"},{"kind":"Function","modifier":"None","repeat":pushes+1,"functionNodes":[{"parent":-1,"kind":"Push","modifier":"None","repeat":0}]}]);
+    assert_eq!(
+        r.submit(
+            code,
+            token,
+            &json!({"revision":2,"scenario":doc.to_string()}),
+            1001
+        )
+        .unwrap_err()
+        .0,
+        422
+    );
+    doc["rows"][0]["cards"] =
+        json!([{"kind":creator,"modifier":"None"},{"kind":"Push","modifier":"None"}]);
+    assert_eq!(
+        r.submit(
+            code,
+            token,
+            &json!({"revision":2,"scenario":doc.to_string()}),
+            1001
+        )
+        .unwrap()["blueReady"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn pod_host_and_browser_cors_are_exact() {
+    let app = router(true);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/healthz")
+                .header("host", "unrelated.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("OPTIONS")
+                .uri("/v1/rooms")
+                .header("host", "order.bezrabotnyi.com")
+                .header("origin", "https://spellduel.bezrabotnyi.com")
+                .header("access-control-request-method", "POST")
+                .header(
+                    "access-control-request-headers",
+                    "authorization, content-type",
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 204);
+    assert_eq!(
+        response
+            .headers()
+            .get("access-control-allow-origin")
+            .unwrap(),
+        "https://spellduel.bezrabotnyi.com"
+    );
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/healthz")
+                .header("host", "order.bezrabotnyi.com")
+                .header("origin", "https://unrelated.example")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+}
