@@ -28,7 +28,7 @@ namespace SpellDuel
         internal static bool DraftStartAllowed(float now,float next,float changedAt,bool busy)=>
             !busy&&now>=next;
         private Card CurrentGizmoDraftCard()=>gizmoAxis>=RotationHandleFirst?gizmoOriginal.WithSpawnEuler(gizmoEuler):gizmoAxis==RadiusHandleAxis?gizmoOriginal.WithEffect(radius:gizmoRadius):
-            IsVectorPush(gizmoOriginal)?gizmoOriginal.WithDirection(gizmoOffset):
+            IsVectorPush(gizmoOriginal)?gizmoOriginal.WithModifier(Modifier.None).WithDirection(gizmoOffset):
             WaveIsEmitter(gizmoOriginal)?gizmoOriginal.WithWaveCenter(gizmoOffset):
             gizmoOriginal.WithAim(gizmoOffset,gizmoOriginal.Strength);
         private void ObserveGizmoDraft()
@@ -104,6 +104,7 @@ namespace SpellDuel
             ApplyGizmoBodyPreview(false);gizmoDragging=false;gizmoLane=gizmoIndex=-1;scalarDragging=false;
             RetireCalculation();calculation=promoted;shadow=promoted.Trace;
             cards[lane][selected]=replacement;editorCard=replacement;
+            DirtyPushPlanning();BindPushPlanningTrace();
             RecordEditHistory();
             reveal=false;verdict=RoundVerdict.Pending;StartReplay(previousExtent);PreservePreviewTick(tick);
             UpdateReplayFrame();SaveLastSession(committedEdit:true);ResetParameterEditor();

@@ -317,7 +317,7 @@ namespace SpellDuel
             string hintDetail = Time.unscaledTime < timingHintUntil ? timingHint : hint;
             float hintX=left+16+handWords+18;
             Label(new Rect(hintX,top+7,left+wide-(advancedHud?462:220)-hintX,30),
-                rejected?rejectedMessage:hintDetail,13, rejected ? DropDanger : Muted);
+                rejected?rejectedMessage:!string.IsNullOrEmpty(CurrentPushPlanningNotice)?CurrentPushPlanningNotice:hintDetail,13, rejected ? DropDanger : Muted);
             var main=MainButtonRect(left,wide,height);
             bool canPlay = !lessonOpen || !editing && !LessonGoalReached(CurrentLesson.Goal, cast) || editing && LessonReadyToPlay;
             var primary = onlineMode ? OnlineActionLabel() : hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Изменить ряды" : lessonOpen ? "Идёт розыгрыш" : "К итогу";
@@ -325,7 +325,7 @@ namespace SpellDuel
             bool canSkip = !onlineMode && !hotseatMode && !lessonOpen && !editing && !reveal;
             if (Button(main, hotseatMode ? Icon.Check : reveal ? Icon.Undo : canSkip ? Icon.Right : Icon.Sword, primary,
                     hotseatMode ? localTurn.Side==0?new Color(.13f,.33f,.50f):new Color(.52f,.31f,.11f) : Lively,
-                    Letter, onlineMode ? OnlineActionEnabled : (editing || reveal || canSkip && !seekToFinish) && canPlay, 18))
+                    Letter, onlineMode ? OnlineActionEnabled && PushManualSubmissionAllowed : (editing || reveal || canSkip && !seekToFinish) && canPlay && PushManualSubmissionAllowed, 18))
             {
                 if (onlineMode) OnlineAction();
                 else if (hotseatMode) EndLocalTurn();

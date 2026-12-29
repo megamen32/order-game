@@ -278,6 +278,7 @@ namespace SpellDuel
 
         private void Refresh()
         {
+            DirtyPushPlanning();
             RecordEditHistory();
             bool editing = cast == null && shadow != null;
             int previousTick = editing ? CaptureParameterTick() : 0;
@@ -294,6 +295,7 @@ namespace SpellDuel
                 shadow = calculation.Trace;
             }
             else shadow = match.Evaluate(Lanes());
+            BindPushPlanningTrace();
             StartReplay(previousExtent);
             if (editing) PreservePreviewTick(previousTick, resume);
             UpdateReplayFrame();
@@ -302,7 +304,8 @@ namespace SpellDuel
 
         private void Cast()
         {
-            if (hotseatMode || cast != null || shadow == null) return;
+            if (hotseatMode || cast != null || shadow == null || !PushManualSubmissionAllowed) return;
+            ReleasePushPlanningForSubmission();
             cast = shadow;
             StartReplay();
         }
@@ -347,6 +350,7 @@ namespace SpellDuel
             long physicsStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             int generated=lateGenerated+(gizmoDragging?PumpGizmoDraft():PumpCalculation());
             lateGenerated=0;
+            UpdateLockedPush();
             double physicsMs=profile?ElapsedMilliseconds(physicsStart)+latePhysicsMs:0;
             latePhysicsMs=0;
             long replayStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;

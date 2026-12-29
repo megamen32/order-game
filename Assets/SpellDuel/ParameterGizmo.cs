@@ -35,7 +35,7 @@ namespace SpellDuel
         internal static float InspectorHeight(Card card,bool waveEmitter=false)
         {
             if(card.Kind==CardKind.Function)return 178;
-            if(card.Kind==CardKind.Push)return 184;
+            if(card.Kind==CardKind.Push)return 206;
             if(Card.IsCreation(card.Kind))return 232;
             if(card.Kind==CardKind.Split)return 100;
             if(card.Kind==CardKind.Compress)return 137;
@@ -91,7 +91,7 @@ namespace SpellDuel
         private static string ParameterFormat(float value) => value.ToString("0.###", CultureInfo.InvariantCulture);
         private static string FieldName(int index) => "OrderParameter" + index;
         private SpellContext SelectedContext() => new(laneSides[lane]==0?-1:1,laneSlots[lane]);
-        private static bool IsVectorPush(Card card)=>card.Kind==CardKind.Push&&card.Black!=Modifier.AimAtVial;
+        private static bool IsVectorPush(Card card)=>card.Kind==CardKind.Push;
         private float3 EditablePosition(Card card)=>WaveIsEmitter(card)?SpellModel.WaveEmitterCenter(SelectedContext(),card):IsVectorPush(card)?card.DirectionForSide(SelectedContext().Side):card.AimOffset;
         private float3 DisplayPosition(Card card,float3 offset) => Card.IsCreation(card.Kind)?
             SpellModel.CreatorPoint(SelectedContext(),card,offset):offset;
@@ -99,7 +99,7 @@ namespace SpellDuel
         {
             var coordinates=DisplayPosition(card,EditablePosition(card));
             coordinates[axis]=value;
-            if(IsVectorPush(card))return card.WithDirection(coordinates);
+            if(IsVectorPush(card))return card.WithModifier(Modifier.None).WithDirection(coordinates);
             if(WaveIsEmitter(card))return card.WithWaveCenter(SpellModel.SpawnPoint(SelectedContext(),SpellModel.CreatorWorldOffset(SelectedContext(),coordinates)));
             return card.WithAim(Card.IsCreation(card.Kind)?
                 SpellModel.CreatorRotationWorldOffset(SelectedContext(),card,coordinates):coordinates,card.Strength);
@@ -131,6 +131,7 @@ namespace SpellDuel
         private void CommitParameterCard(Card replacement, int tick)
         {
             if (!SelectedCard || cards[lane][selected].Equals(replacement)) return;
+            TrackLockedPushEdit(replacement);
             cards[lane][selected] = replacement;
             editorCard = replacement;
             Refresh();
@@ -164,6 +165,7 @@ namespace SpellDuel
         {
             if (!SelectedCard || editorLane != lane || editorIndex != selected || index < 0 || index >= parameterText.Length) return;
             var card = cards[lane][selected];
+            if (index < 3 && SelectedPushLocked) return;
             float previous = index < 3 ? DisplayPosition(card,EditablePosition(card))[index] : index==4?card.Duration:index==5?card.Radius:index==6?card.LinkRestLength:index>=7?card.SpawnEuler[index-7]:card.Strength;
             var bounds = FieldBounds(card, index);
             if (!cancel && TryParameterNumber(parameterText[index], bounds.Min, bounds.Max, out float value))
@@ -213,7 +215,7 @@ namespace SpellDuel
         {
             if(!SelectedCard||gizmoDragging||scalarDragging)return;
             var current=cards[lane][selected];
-            if(index<3&&!HasPosition(current))return;
+            if(index<3&&(!HasPosition(current)||SelectedPushLocked))return;
             if(activeText>=0&&activeText<parameterText.Length)
             {
                 var oldBounds=FieldBounds(current,activeText);
@@ -363,39 +365,37 @@ namespace SpellDuel
 
         internal static Card PushModeCard(Card card,bool aimed)=>card.WithModifier(aimed?Modifier.AimAtVial:Modifier.None);
 
-        private void ChoosePushMode(bool aimed)
+        private static Rect PushAimButtonRect(Rect inspector, bool advanced) =>
+            new(inspector.x + 7, inspector.y + (advanced ? 29f : 40f), 94, advanced ? 23f : 34f);
+
+        private void DrawPushActions(Rect r, Card card, float y, float buttonHeight)
         {
-            if(!SelectedCard||cards[lane][selected].Kind!=CardKind.Push)return;
-            var current=cards[lane][selected];
-            var replacement=current;
-            // Keep a valid in-progress numeric edit and the mode in one immutable
-            // replacement, preserving hidden target offsets when switching to straight.
-            if(activeText>=0&&activeText<4)
-            {
-                var bounds=FieldBounds(current,activeText);
-                if(TryParameterNumber(parameterText[activeText],bounds.Min,bounds.Max,out float value))
-                {
-                    replacement=WithFieldValue(current,activeText,value);
-                }
-                else parameterErrorUntil=Time.unscaledTime+1.5f;
-            }
-            activeText=-1;parameterTextFocused=false;
-            GUI.FocusControl("");
-            CommitParameterCard(PushModeCard(replacement,aimed),CaptureParameterTick());
-            ResetParameterEditor();
+            bool locked = SelectedPushLocked;
+            bool free = !gizmoDragging && !scalarDragging;
+            var target = PushAimButtonRect(r, advancedHud);
+            var grip = new Rect(r.x + 104, y, 97, buttonHeight);
+            RequestHudTooltip(target, "Установить XYZ-вектор к цели с текущей силой");
+            RequestHudTooltip(grip, "Автоматически пересчитывать вектор до розыгрыша");
+            if (Button(target, "В цель", Tile, Gold, free && !locked)) AimSelectedPush();
+            if (Button(grip, locked ? "Снять замок" : "Привязать", locked ? Lively : Tile,
+                locked ? Letter : Muted, free && (!pushLockActive || locked))) ToggleSelectedPushLock();
+            string status = CurrentPushPlanningNotice;
+            if (status.Length == 0 && card.Black == Modifier.AimAtVial) status = "Старый режим: редактирование задаёт вектор";
+            Label(new Rect(r.x + 7, y + buttonHeight + 2, 194, 18), status, 10, Muted, TextAnchor.MiddleCenter);
         }
 
-        private void DrawPushModes(Rect r,Card card)
+        private void DrawPushCoordinateFields(Rect r, Card card, float y)
         {
-            bool aimed=card.Black==Modifier.AimAtVial;
-            var straight=new Rect(r.x+7,r.y+29,94,23);
-            var target=new Rect(r.x+104,r.y+29,97,23);
-            RequestHudTooltip(straight,"Толчок по мировому XYZ-вектору. Направление нормируется, сила задаётся отдельно.");
-            RequestHudTooltip(target,"Прицельный толчок с координатами цели");
-            if(Button(straight,"По вектору",aimed?Tile:new Color(.37f,.26f,.13f),aimed?Muted:Gold,!gizmoDragging&&!scalarDragging))
-                ChoosePushMode(false);
-            if(Button(target,"В цель",aimed?new Color(.37f,.26f,.13f):Tile,aimed?Gold:Muted,!gizmoDragging&&!scalarDragging))
-                ChoosePushMode(true);
+            var direction = gizmoDragging ? gizmoOffset : EditablePosition(card);
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float rowY = y + axis * 24f;
+                Label(new Rect(r.x + 6, rowY, 34, 22), "XYZ"[axis].ToString(), 13,
+                    AxisColors[axis], TextAnchor.MiddleCenter, true);
+                if (gizmoDragging) Label(new Rect(r.x + 49, rowY, 148, 22), ParameterFormat(direction[axis]),
+                    13, Parchment, TextAnchor.MiddleCenter);
+                else ParameterField(new Rect(r.x + 49, rowY, 148, 22), axis, direction[axis], !SelectedPushLocked);
+            }
         }
 
         private void DrawAimControls(float left)
@@ -405,12 +405,6 @@ namespace SpellDuel
             if(card.Kind==CardKind.Function){DrawFunctionInspector(AimControlsRect(left),card);return;}
             SyncParameterEditor(card);
             var r = AimControlsRect(left);
-            if (!advancedHud)
-            {
-                DrawSimpleInspector(r, card);
-                UpdateParameterFieldFocus();
-                return;
-            }
             bool position = HasPosition(card);
             bool push = card.Kind == CardKind.Push;
             bool xyz = position;
@@ -436,15 +430,22 @@ namespace SpellDuel
                 e.Use();
             }
 
+            if (!advancedHud)
+            {
+                DrawSimpleInspector(r, card);
+                UpdateParameterFieldFocus();
+                return;
+            }
             Panel(r, new Color(.13f,.094f,.063f,.93f), new Color(.41f,.29f,.16f));
             DrawInspectorHandle(r);
             Label(new Rect(r.x + 26, r.y + 3, 157, 24), (CardLabel(card.Kind) + (Card.IsCreation(card.Kind) ? " · старт" : "")).ToUpperInvariant(),
                 13, Parchment, TextAnchor.MiddleCenter, true);
             if (axisParameter) DrawParameterAxes(r, card);
-            if (push) DrawPushModes(r,card);
+            if (push) DrawPushActions(r, card, r.y + 29, 23);
             var displayCard=gizmoDragging&&Card.IsCreation(card.Kind)?CurrentGizmoDraftCard():card;
             var offset = DisplayPosition(displayCard,gizmoDragging?gizmoOffset:EditablePosition(card));
-            if (xyz)
+            if (push) DrawPushCoordinateFields(r, card, r.y + 76);
+            else if (xyz)
             {
                 for (int axis = 0; axis < 3; axis++)
                 {
@@ -490,7 +491,7 @@ namespace SpellDuel
             }
             if (Card.HasMagnitude(card.Kind))
             {
-                float y = r.y + (push?124:xyz?99:axisParameter?79:43);
+                float y = r.y + (push?146:xyz?99:axisParameter?79:43);
                 if (!xyz) Label(new Rect(r.x + 7, r.y + (axisParameter ? 59 : 24), 193, 18),
                     MagnitudeLabel(card.Kind), 12, Parchment, TextAnchor.MiddleCenter);
                 else Label(new Rect(r.x + 6, y, 31, 22), "×", 12, Parchment, TextAnchor.MiddleCenter);
@@ -508,10 +509,10 @@ namespace SpellDuel
 
             if (Button(new Rect(r.x + 7, r.yMax - 31, 193, 28),
                 Time.unscaledTime < parameterErrorUntil ? "Недопустимое число" : "Сбросить параметры",
-                Tile, Time.unscaledTime < parameterErrorUntil ? DropDanger : Muted, !gizmoDragging))
+                Tile, Time.unscaledTime < parameterErrorUntil ? DropDanger : Muted, !gizmoDragging && !SelectedPushLocked))
             {
                 CloseActiveParameterText(true);
-                var reset=IsVectorPush(card)?card.WithDirection(null).WithAim(card.AimOffset,Card.DefaultParameter(card.Kind)):
+                var reset=IsVectorPush(card)?card.WithModifier(Modifier.None).WithDirection(null).WithAim(card.AimOffset,Card.DefaultParameter(card.Kind)):
                     card.WithAim(default,Card.DefaultParameter(card.Kind)).WithSpawnEuler(float3.zero);
                 CommitParameterCard(reset,CaptureParameterTick());
                 ResetParameterEditor();
@@ -738,6 +739,7 @@ namespace SpellDuel
                 OverReplaySpeed(gui,left,wide,height)||OverHistoryControls(gui,left)||CameraControlsRect(left,wide).Contains(gui)||
                 FlatToggleRect(left,wide).Contains(gui))return false;
             var card = cards[lane][selected];
+            if(SelectedPushLocked)return false;
             if(card.Kind==CardKind.RepulseArea)
             {
                 var center=WaveIsEmitter(card)?Point(EditablePosition(card)):VectorPushAnchor();
@@ -1240,7 +1242,7 @@ namespace SpellDuel
             }
             for (int i = 0; i < gizmo.Length; i++)
             {
-                gizmo[i].SetActive(visible);
+                gizmo[i].SetActive(visible && !SelectedPushLocked);
                 if (!visible) continue;
                 gizmo[i].transform.position = target;
                 gizmo[i].transform.localScale = Vector3.one * GizmoLength();
