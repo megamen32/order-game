@@ -5,6 +5,7 @@
 //! validated canonical scenarios; the trusted rules engine supplies results.
 //! This is an intermediate source candidate, not an HTTP server.
 use std::collections::{BTreeMap,BTreeSet};
+pub mod scenario;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube", "CreateSphere", "Push", "Split", "Compress", "Grow",
@@ -23,7 +24,7 @@ pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     UnsupportedRules, VersionMismatch, InvalidRules, InsufficientEntropy,
-    InvalidHand, CardUnavailable, StalePhase, StaleRevision, AlreadyCommitted, NotPlanning,
+    InvalidHand, InvalidScenario, CardUnavailable, StalePhase, StaleRevision, AlreadyCommitted, NotPlanning,
     NotReady, UnsupportedEngine, OversizedScenario, OversizedSnapshot,
     HistoryLimit, RevisionOverflow, TranscriptMismatch,
 }
@@ -48,6 +49,8 @@ impl Versions {
         Ok(Self { protocol, engine:engine.into(), physics:physics.into(), rules_schema, snapshot_schema })
     }
     pub fn protocol(&self) -> u16 { self.protocol }
+    pub fn engine(&self)->&str{&self.engine}
+    pub fn physics(&self)->&str{&self.physics}
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
