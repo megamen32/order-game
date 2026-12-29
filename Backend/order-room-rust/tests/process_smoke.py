@@ -85,7 +85,7 @@ def wait_ready(proc, local_player):
                 # The exact child owns the expected endpoints before any request.
                 try:
                     health = client.get(ROOM + "/healthz")
-                    if health.status_code == 200 and isinstance(health.json(), dict):
+                    if health.status_code == 200 and health.json() == {"ok": True, "protocol": 2}:
                         return
                 except httpx.TransportError:
                     pass
@@ -96,12 +96,12 @@ def wait_ready(proc, local_player):
 @contextmanager
 def process(binary, store, local_player=False):
     require_free_ports()
-    env = os.environ.copy()
-    # Explicit fixture-only storage overrides any inherited location.
-    env["ORDER_ROOM_PRIVATE_LOCAL_STORE"] = str(store)
+    # Launch the absolute compiled binary with only fixture-owned storage
+    # and a deterministic locale. Do not inherit unrelated runner variables.
+    env = {"ORDER_ROOM_PRIVATE_LOCAL_STORE": str(store), "LANG": "C.UTF-8"}
     command = [str(binary)] + (["--local-player"] if local_player else [])
     with tempfile.TemporaryFile() as logs:
-        proc = subprocess.Popen(command, env=env, stdout=logs, stderr=logs)
+        proc = subprocess.Popen(command, env=env, cwd=store, stdout=logs, stderr=logs)
         try:
             wait_ready(proc, local_player)
             yield
