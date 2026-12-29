@@ -264,7 +264,7 @@ impl FileRoomStore {
     pub fn keys(&self, limit: usize) -> Result<Vec<String>, StoreError> {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
         if let Some(archive) = &self.archive {
-            archive.verify_identity()?;
+            archive.verify_index()?;
         }
         let mut keys = Vec::new();
         let mut scanned = 0usize;
@@ -408,6 +408,7 @@ impl FileRoomStore {
         let destination = self.destination(key)?;
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
         if let Some(archive) = &self.archive {
+            archive.verify_index()?;
             if archive.contains(key)? {
                 return Err(StoreError::Conflict);
             }

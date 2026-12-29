@@ -223,11 +223,13 @@ impl Entry {
 }
 impl Registry {
     pub fn recover(store: Arc<FileRoomStore>, now: u64) -> Result<Self, StoreError> {
-        if store.archive_enabled() {
-            store.archive_summary()?;
-        }
+        let archived = if store.archive_enabled() {
+            store.archive_summary()?.records
+        } else {
+            0
+        };
         let keys = store.keys(RETAINED_LIMIT)?;
-        store.advance_time(now, !keys.is_empty())?;
+        store.advance_time(now, !keys.is_empty() || archived > 0)?;
         let mut registry = Self::default();
         let mut known = BTreeMap::new();
         for code in keys {

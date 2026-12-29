@@ -221,39 +221,60 @@ fn default_store_does_not_enable_archive_or_change_retention() {
 
 #[test]
 fn archived_only_store_requires_existing_clock_watermark() {
-    let f=Fixture::new();let store=f.store(4,16*1024*1024);
-    let mut r=Registry::recover(store.clone(),1000).unwrap();
-    r.create(&v(),1000).unwrap();let late=1000+31*60*1000;
-    assert_eq!(r.archive_expired(late,4).unwrap()["archived"],1);
-    drop(r);drop(store);
+    let f = Fixture::new();
+    let store = f.store(4, 16 * 1024 * 1024);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
+    r.create(&v(), 1000).unwrap();
+    let late = 1000 + 31 * 60 * 1000;
+    assert_eq!(r.archive_expired(late, 4).unwrap()["archived"], 1);
+    drop(r);
+    drop(store);
     fs::remove_file(f.0.join("clock.json")).unwrap();
-    let store=f.store(4,16*1024*1024);
-    assert!(Registry::recover(store,late).is_err());
+    let store = f.store(4, 16 * 1024 * 1024);
+    assert!(Registry::recover(store, late).is_err());
 }
 #[test]
 fn missing_archived_record_cannot_release_reserved_identity() {
-    let f=Fixture::new();let store=f.store(4,16*1024*1024);
-    let mut r=Registry::recover(store.clone(),1000).unwrap();
-    let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();
-    let late=1000+31*60*1000;r.archive_expired(late,4).unwrap();drop(r);drop(store);
+    let f = Fixture::new();
+    let store = f.store(4, 16 * 1024 * 1024);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
+    let host = r.create(&v(), 1000).unwrap();
+    let code = host["state"]["code"].as_str().unwrap();
+    let late = 1000 + 31 * 60 * 1000;
+    r.archive_expired(late, 4).unwrap();
+    drop(r);
+    drop(store);
     fs::remove_file(f.0.join("cold-archive").join(format!("{code}.json"))).unwrap();
-    assert!(FileRoomStore::open_with_archive(&f.0,ArchiveConfig{max_records:4,max_bytes:16*1024*1024}).is_err());
+    assert!(FileRoomStore::open_with_archive(
+        &f.0,
+        ArchiveConfig {
+            max_records: 4,
+            max_bytes: 16 * 1024 * 1024
+        }
+    )
+    .is_err());
     assert!(FileRoomStore::open(&f.0).is_err());
 }
 #[test]
 fn restart_finishes_only_exact_pre_reserved_archive_move() {
-    let f=Fixture::new();let store=f.store(4,16*1024*1024);
-    let mut r=Registry::recover(store.clone(),1000).unwrap();
-    let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();
-    let late=1000+31*60*1000;r.archive_expired(late,4).unwrap();drop(r);drop(store);
-    let active=f.0.join(format!("{code}.json"));let cold=f.0.join("cold-archive").join(format!("{code}.json"));
-    let exact=fs::read(&cold).unwrap();
+    let f = Fixture::new();
+    let store = f.store(4, 16 * 1024 * 1024);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
+    let host = r.create(&v(), 1000).unwrap();
+    let code = host["state"]["code"].as_str().unwrap();
+    let late = 1000 + 31 * 60 * 1000;
+    r.archive_expired(late, 4).unwrap();
+    drop(r);
+    drop(store);
+    let active = f.0.join(format!("{code}.json"));
+    let cold = f.0.join("cold-archive").join(format!("{code}.json"));
+    let exact = fs::read(&cold).unwrap();
     // Synthetic crash shape: durable reservation exists, exact source still
     // present, destination absent. Recovery may finish that prior authorized move.
-    fs::rename(&cold,&active).unwrap();
-    let store=f.store(4,16*1024*1024);
-    assert_eq!(store.archive_summary().unwrap().records,1);
-    assert_eq!(fs::read(cold).unwrap(),exact);
+    fs::rename(&cold, &active).unwrap();
+    let store = f.store(4, 16 * 1024 * 1024);
+    assert_eq!(store.archive_summary().unwrap().records, 1);
+    assert_eq!(fs::read(cold).unwrap(), exact);
     assert!(!active.exists());
-    assert!(Registry::recover(store,late).is_ok());
+    assert!(Registry::recover(store, late).is_ok());
 }

@@ -3,6 +3,8 @@
 //! route consults archive bytes, and replay readback excludes active authority.
 use super::*;
 use rand::{rngs::OsRng, RngCore};
+mod index;
+use index::{Index, Indexed};
 const DIR: &str = "cold-archive";
 const ROOT_MARKER: &str = "archive-enabled.json";
 const ID_MARKER: &str = "identity.json";
@@ -23,6 +25,7 @@ pub(super) struct ArchiveState {
     config: ArchiveConfig,
     root_marker: PathBuf,
     identity: [u8; 32],
+    index: Mutex<Index>,
 }
 fn identity_bytes(id: &[u8; 32]) -> Result<Vec<u8>, StoreError> {
     let record = json!({"schema":1,"archiveId":STANDARD.encode(id)});
@@ -81,7 +84,10 @@ fn exists(path: &Path) -> Result<bool, StoreError> {
 }
 impl ArchiveState {
     fn open(root: &Path, config: ArchiveConfig) -> Result<Self, StoreError> {
-        if config.max_records == 0 || config.max_bytes == 0 {
+        if config.max_records == 0
+            || config.max_records > index::MAX_INDEX_RECORDS
+            || config.max_bytes == 0
+        {
             return Err(StoreError::Capacity);
         }
         let directory = root.join(DIR);
@@ -109,12 +115,15 @@ impl ArchiveState {
             .map_err(|_| StoreError::Unavailable)?;
         let root_marker = root.join(ROOT_MARKER);
         let archive_marker = directory.join(ID_MARKER);
-        let identity = match (
+        let (identity, fresh) = match (
             read_identity(&root_marker)?,
             read_identity(&archive_marker)?,
         ) {
-            (Some(a), Some(b)) if a == b => a,
+            (Some(a), Some(b)) if a == b => (a, false),
             (None, None) => {
+                if exists(&root.join(index::INDEX_NAME))? {
+                    return Err(StoreError::Corrupt);
+                }
                 if fs::read_dir(&directory)
                     .map_err(|_| StoreError::Unavailable)?
                     .next()
@@ -130,7 +139,16 @@ impl ArchiveState {
                 // identity; never invent a replacement or reuse archive IDs.
                 write_identity(&archive_marker, &id)?;
                 write_identity(&root_marker, &id)?;
-                id
+                (id, true)
+            }
+            _ => return Err(StoreError::Corrupt),
+        };
+        let stored_index = match index::read(root, &identity, config)? {
+            Some(index) if !fresh => index,
+            None if fresh => {
+                let empty = Index::new();
+                index::write(root, &identity, &empty)?;
+                empty
             }
             _ => return Err(StoreError::Corrupt),
         };
@@ -139,7 +157,9 @@ impl ArchiveState {
             config,
             root_marker,
             identity,
+            index: Mutex::new(stored_index),
         };
+        state.finish_reserved_moves(root)?;
         state.summary(true)?;
         Ok(state)
     }
@@ -167,6 +187,60 @@ impl ArchiveState {
         }
         Ok(())
     }
+    pub(super) fn verify_index(&self) -> Result<(), StoreError> {
+        self.verify_identity()?;
+        let root = self.root_marker.parent().ok_or(StoreError::Corrupt)?;
+        let stored = index::read(root, &self.identity, self.config)?.ok_or(StoreError::Corrupt)?;
+        if stored != *self.index.lock().map_err(|_| StoreError::Unavailable)? {
+            return Err(StoreError::Corrupt);
+        }
+        Ok(())
+    }
+    fn exact_record(path: &Path, key: &str, want: &Indexed) -> Result<bool, StoreError> {
+        match fs::symlink_metadata(path) {
+            Ok(m) if m.file_type().is_file() && m.len() == want.bytes => (),
+            Ok(_) => return Err(StoreError::Corrupt),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(_) => return Err(StoreError::Unavailable),
+        }
+        let bytes = fs::read(path).map_err(|_| StoreError::Unavailable)?;
+        if Indexed::from_bytes(&bytes) != *want {
+            return Err(StoreError::Corrupt);
+        }
+        decode_record(key, &bytes)?;
+        Ok(true)
+    }
+    /// The durable index is written before moving a validated expired record.
+    /// On reopen, finish only that exact prior reservation if the source is
+    /// unchanged and destination is absent. Never overwrite, delete duplicates,
+    /// guess state, or release a lost key identity.
+    fn finish_reserved_moves(&self, root: &Path) -> Result<(), StoreError> {
+        self.verify_index()?;
+        let index = self.index.lock().map_err(|_| StoreError::Unavailable)?;
+        for (key, want) in index.iter() {
+            let source = root.join(format!("{key}.json"));
+            let dest = self.destination(key)?;
+            let has_source = Self::exact_record(&source, key, want)?;
+            let has_dest = Self::exact_record(&dest, key, want)?;
+            match (has_source, has_dest) {
+                (false, true) => (),
+                (true, false) => {
+                    fs::rename(&source, &dest).map_err(|_| StoreError::Unavailable)?;
+                    File::open(&self.directory)
+                        .and_then(|f| f.sync_all())
+                        .map_err(|_| StoreError::Unavailable)?;
+                    File::open(root)
+                        .and_then(|f| f.sync_all())
+                        .map_err(|_| StoreError::Unavailable)?;
+                    if exists(&source)? || !Self::exact_record(&dest, key, want)? {
+                        return Err(StoreError::Corrupt);
+                    }
+                }
+                _ => return Err(StoreError::Corrupt),
+            }
+        }
+        Ok(())
+    }
     pub(super) fn destination(&self, key: &str) -> Result<PathBuf, StoreError> {
         if !valid_key(key) {
             return Err(StoreError::Corrupt);
@@ -176,15 +250,18 @@ impl ArchiveState {
     pub(super) fn contains(&self, key: &str) -> Result<bool, StoreError> {
         self.verify_identity()?;
         let path = self.destination(key)?;
-        match fs::symlink_metadata(path) {
-            Ok(m) if m.file_type().is_file() && m.len() <= MAX_FILE_BYTES as u64 => Ok(true),
-            Ok(_) => Err(StoreError::Corrupt),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(_) => Err(StoreError::Unavailable),
+        let index = self.index.lock().map_err(|_| StoreError::Unavailable)?;
+        let reserved = index.get(key);
+        match (reserved, fs::symlink_metadata(path)) {
+            (Some(want), Ok(m)) if m.file_type().is_file() && m.len() == want.bytes => Ok(true),
+            (None, Err(e)) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            (_, Err(e)) if e.kind() != io::ErrorKind::NotFound => Err(StoreError::Unavailable),
+            _ => Err(StoreError::Corrupt),
         }
     }
     fn summary(&self, verify: bool) -> Result<ArchiveSummary, StoreError> {
-        self.verify_identity()?;
+        self.verify_index()?;
+        let index = self.index.lock().map_err(|_| StoreError::Unavailable)?;
         let mut summary = ArchiveSummary::default();
         let mut marker = false;
         for e in fs::read_dir(&self.directory).map_err(|_| StoreError::Unavailable)? {
@@ -203,7 +280,11 @@ impl ArchiveState {
                 .filter(|k| valid_key(k))
                 .ok_or(StoreError::Corrupt)?;
             let meta = fs::symlink_metadata(e.path()).map_err(|_| StoreError::Unavailable)?;
-            if !meta.file_type().is_file() || meta.len() > MAX_FILE_BYTES as u64 {
+            let want = index.get(key).ok_or(StoreError::Corrupt)?;
+            if !meta.file_type().is_file()
+                || meta.len() != want.bytes
+                || meta.len() > MAX_FILE_BYTES as u64
+            {
                 return Err(StoreError::Corrupt);
             }
             summary.records = summary.records.checked_add(1).ok_or(StoreError::Capacity)?;
@@ -216,10 +297,13 @@ impl ArchiveState {
             }
             if verify {
                 let bytes = fs::read(e.path()).map_err(|_| StoreError::Unavailable)?;
+                if Indexed::from_bytes(&bytes) != *want {
+                    return Err(StoreError::Corrupt);
+                }
                 decode_record(key, &bytes)?;
             }
         }
-        if !marker {
+        if !marker || summary.records != index.len() {
             return Err(StoreError::Corrupt);
         }
         Ok(summary)
@@ -243,7 +327,9 @@ impl ArchiveState {
 }
 impl FileRoomStore {
     pub(super) fn archive_markers_present(directory: &Path) -> Result<bool, StoreError> {
-        Ok(exists(&directory.join(DIR))? || exists(&directory.join(ROOT_MARKER))?)
+        Ok(exists(&directory.join(DIR))?
+            || exists(&directory.join(ROOT_MARKER))?
+            || exists(&directory.join(index::INDEX_NAME))?)
     }
     /// Explicit operator opt-in, never selected by the default binary. A fixed
     /// private subdirectory must already exist and reside on the same filesystem.
@@ -259,7 +345,7 @@ impl FileRoomStore {
         self.archive.is_some()
     }
     pub(super) fn is_archive_metadata(&self, name: &str) -> bool {
-        self.archive.is_some() && (name == DIR || name == ROOT_MARKER)
+        self.archive.is_some() && (name == DIR || name == ROOT_MARKER || name == index::INDEX_NAME)
     }
     pub fn archive_summary(&self) -> Result<ArchiveSummary, StoreError> {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
@@ -276,8 +362,23 @@ impl FileRoomStore {
     }
     fn archived_record_locked(&self, key: &str) -> Result<Option<OpaqueRoomRecord>, StoreError> {
         let archive = self.archive.as_ref().ok_or(StoreError::Unavailable)?;
-        archive.verify_identity()?;
-        self.read_record(key, &archive.destination(key)?)
+        archive.verify_index()?;
+        let index = archive.index.lock().map_err(|_| StoreError::Unavailable)?;
+        let path = archive.destination(key)?;
+        match index.get(key) {
+            Some(want) => {
+                if !ArchiveState::exact_record(&path, key, want)? {
+                    return Err(StoreError::Corrupt);
+                }
+                self.read_record(key, &path)
+            }
+            None => {
+                if exists(&path)? {
+                    return Err(StoreError::Corrupt);
+                }
+                Ok(None)
+            }
+        }
     }
     pub(crate) fn archived_record(
         &self,
@@ -337,6 +438,20 @@ impl FileRoomStore {
             .map_err(|_| StoreError::Unavailable)?
             .len();
         archive.fits(archive.summary(false)?, 1, size)?;
+        let bytes = fs::read(&source).map_err(|_| StoreError::Unavailable)?;
+        let indexed = Indexed::from_bytes(&bytes);
+        if indexed.bytes != size || decode_record(key, &bytes)? != *expected {
+            return Err(StoreError::Corrupt);
+        }
+        {
+            let mut index = archive.index.lock().map_err(|_| StoreError::Unavailable)?;
+            let mut next = index.clone();
+            if next.insert(key.into(), indexed).is_some() {
+                return Err(StoreError::Conflict);
+            }
+            index::write(&self.directory, &archive.identity, &next)?;
+            *index = next;
+        }
         fs::rename(&source, &destination).map_err(|_| StoreError::Unavailable)?;
         File::open(&archive.directory)
             .and_then(|f| f.sync_all())
