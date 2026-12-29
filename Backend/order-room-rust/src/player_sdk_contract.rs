@@ -490,3 +490,35 @@ async fn sdk_capacity_and_player_expiry_release_only_closed_sdk_slots() {
     assert!(!manager.inner.has_session(&replacement.0).await.unwrap());
     assert!(manager.create_session().await.is_ok());
 }
+
+#[tokio::test]
+async fn local_sdk_refuses_ambiguous_host_and_over_limit_body() {
+    use axum::{
+        body::Body,
+        http::{header, HeaderValue, Request, StatusCode},
+    };
+    use tower::ServiceExt;
+    let router = local_player_router(Arc::new(Mutex::new(Registry::default())));
+    let request = |body: Body| {
+        Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header("Host", "127.0.0.1")
+            .header("Accept", "application/json, text/event-stream")
+            .header("Content-Type", "application/json")
+            .body(body)
+            .unwrap()
+    };
+    // Even two identical allowed host values are ambiguous.
+    let mut ambiguous = request(Body::from("{}"));
+    ambiguous
+        .headers_mut()
+        .append(header::HOST, HeaderValue::from_static("127.0.0.1"));
+    let refused = router.clone().oneshot(ambiguous).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+
+    // One byte beyond the existing Python/Rust room body bound, no network.
+    let over = request(Body::from(vec![b' '; MAX_BODY + 1]));
+    let refused = router.oneshot(over).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::PAYLOAD_TOO_LARGE);
+}

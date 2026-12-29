@@ -417,6 +417,25 @@ impl ServerHandler for PlayerSdkServer {
     }
 }
 
+// SDK host validation remains authoritative for allowed values. Refuse an
+// ambiguous raw singleton first, before a framework accessor can collapse it.
+async fn reject_ambiguous_host(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if request
+        .headers()
+        .get_all(axum::http::header::HOST)
+        .iter()
+        .count()
+        > 1
+    {
+        return axum::http::StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
 fn local_player_router(registry: Arc<Mutex<Registry>>) -> axum::Router {
     let sessions = Arc::new(SdkSessions::new(registry));
     let handler = sessions.clone();
@@ -432,6 +451,7 @@ fn local_player_router(registry: Arc<Mutex<Registry>>) -> axum::Router {
     axum::Router::new()
         .nest_service("/mcp", service)
         .layer(tower::limit::ConcurrencyLimitLayer::new(64))
+        .layer(axum::middleware::from_fn(reject_ambiguous_host))
 }
 
 /// Explicit local-only entrypoint. The default room server does not call it.
