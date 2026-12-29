@@ -25,7 +25,7 @@ pub enum Error {
     UnsupportedRules, VersionMismatch, InvalidRules, InsufficientEntropy,
     InvalidHand, CardUnavailable, StalePhase, StaleRevision, AlreadyCommitted, NotPlanning,
     NotReady, UnsupportedEngine, OversizedScenario, OversizedSnapshot,
-    HistoryLimit, RevisionOverflow,
+    HistoryLimit, RevisionOverflow, TranscriptMismatch,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -118,6 +118,8 @@ impl Seat { fn index(self) -> usize { match self { Self::Blue=>0, Self::Amber=>1
 pub enum Winner { Blue, Amber, Draw }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Status { Planning, Committed, Finished(Winner) }
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PeerAgreement { Pending, Agreed(Winner), Different }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Resolution { Won(Winner), Checkpoint(Vec<u8>) }
 /// Only implemented by a server-trusted, version-pinned deterministic engine.
@@ -170,6 +172,7 @@ pub struct Room {
     turns: [Option<ValidatedScenario>; 2],
     history: Vec<SealedPhase>,
     status: Status,
+    verdicts: [Option<Winner>; 2],
 }
 impl Room {
     pub fn start(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2]) -> Result<Self,Error> {
@@ -193,7 +196,7 @@ impl Room {
             }
         }
         Ok(Self { versions,rules,phase:0,revision:2,planning_revision:2,base,hands,
-            turns:[None,None],history:vec![],status:Status::Planning })
+            turns:[None,None],history:vec![],status:Status::Planning,verdicts:[None,None] })
     }
     pub fn revision(&self)->u64 { self.revision }
     pub fn phase(&self)->u32 { self.phase }
@@ -236,6 +239,27 @@ impl Room {
         if next.turns.iter().all(Option::is_some) {next.status=Status::Committed;}
         Ok(next)
     }
+    /// Protocol 2 agreement is based on immutable peer reports, not a winner
+    /// calculated by the server. Digest must be the legacy canonical
+    /// SHA-256(blue + newline + amber), supplied by the pure wire adapter.
+    pub fn report_legacy_result(&self,seat:Seat,reported_hash:&str,verdict:Winner,digest:impl FnOnce(&[u8],&[u8])->String)->Result<Self,Error> {
+        if self.versions.protocol!=2 || self.status!=Status::Committed {return Err(Error::NotReady);}
+        let blue=&self.turns[0].as_ref().ok_or(Error::NotReady)?.canonical;
+        let amber=&self.turns[1].as_ref().ok_or(Error::NotReady)?.canonical;
+        if digest(blue,amber)!=reported_hash {return Err(Error::TranscriptMismatch);}
+        let index=seat.index();
+        if self.verdicts[index].is_some_and(|existing|existing!=verdict) {return Err(Error::AlreadyCommitted);}
+        let mut next=self.clone();
+        next.verdicts[index]=Some(verdict);
+        Ok(next)
+    }
+    pub fn peer_agreement(&self)->PeerAgreement {
+        match self.verdicts {
+            [Some(a),Some(b)] if a==b => PeerAgreement::Agreed(a),
+            [Some(_),Some(_)]=>PeerAgreement::Different,
+            _=>PeerAgreement::Pending,
+        }
+    }
     /// Freeze only after both scenarios have committed and the trusted engine
     /// has simulated the configured horizon with the *pinned* rule/physics
     /// version. The immutable prefix and next zero-frame snapshot are atomic.
@@ -275,6 +299,45 @@ impl Room {
         }
         next.revision=next.revision.checked_add(1).ok_or(Error::RevisionOverflow)?;
         next.planning_revision=next.revision;
+        Ok(next)
+    }
+}
+
+/// Shared clock boundary; an adapter supplies a monotonic wall-time sample.
+/// Deadline expiry is a deterministic transition, not a separate worker
+/// writing a room behind the caller. The adapter commits advance before
+/// reporting a refused late submission to preserve the legacy semantics.
+pub const TURN_MILLIS:u64=60_000;
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TimedPhase {
+    room:Room,
+    deadline:Option<u64>,
+}
+impl TimedPhase {
+    pub fn open(room:Room,now:u64)->Result<Self,Error>{
+        if room.status()!=Status::Planning {return Err(Error::NotPlanning);}
+        Ok(Self{room,deadline:Some(now.checked_add(TURN_MILLIS).ok_or(Error::RevisionOverflow)?)})
+    }
+    pub fn room(&self)->&Room {&self.room}
+    pub fn deadline(&self)->Option<u64>{self.deadline}
+    pub fn advance(&self,now:u64,validator:&impl ScenarioValidator,empty:impl Fn(Seat)->Vec<u8>)->Result<Self,Error>{
+        let mut next=self.clone();
+        if self.deadline.is_some_and(|deadline|now>=deadline) {
+            for seat in [Seat::Blue,Seat::Amber] {
+                if next.room.turns[seat.index()].is_none() {
+                    let phase=next.room.phase();
+                    let revision=next.room.revision();
+                    next.room=next.room.submit(seat,phase,revision,empty(seat),validator)?;
+                }
+            }
+            next.deadline=None;
+        }
+        Ok(next)
+    }
+    pub fn submit(&self,seat:Seat,phase:u32,revision:u64,scenario:Vec<u8>,now:u64,validator:&impl ScenarioValidator,empty:impl Fn(Seat)->Vec<u8>)->Result<Self,Error>{
+        let mut next=self.advance(now,validator,empty)?;
+        next.room=next.room.submit(seat,phase,revision,scenario,validator)?;
+        if next.room.status()!=Status::Planning {next.deadline=None;}
         Ok(next)
     }
 }
