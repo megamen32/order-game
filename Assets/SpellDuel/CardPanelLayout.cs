@@ -120,7 +120,7 @@ namespace SpellDuel
             return false;
         }
         private bool OverCardUI(Vector2 point,float width,float left,float wide,float height)=>
-            OverOnlineAiInvite(point,width)||OverFlatControl(point)||storyRect.Contains(point)||lessonRect.Contains(point)||OverRowHandles(point,left,wide,height)||OverHandControl(point,width,left,wide,height)||
+            CameraMenuCapturesInput||OverOnlineAiInvite(point,width)||OverFlatControl(point)||storyRect.Contains(point)||lessonRect.Contains(point)||OverRowHandles(point,left,wide,height)||OverHandControl(point,width,left,wide,height)||
             ReplayBarRect(left,wide,height).Contains(point)||OverLoopFlags(point,left,wide,height);
         private void CancelCardLayout(bool restore)
         {

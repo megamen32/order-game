@@ -338,3 +338,39 @@ fn legacy_room_names_reject_unicode_other_categories() {
         "Дуэль На Луне 月"
     );
 }
+
+#[tokio::test]
+async fn non_text_authority_headers_remain_refused() {
+    let bad = axum::http::HeaderValue::from_bytes(&[0x80]).unwrap();
+    let app = router(true);
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/healthz")
+                .header("host", "order.bezrabotnyi.com")
+                .header("origin", bad.clone())
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+    assert!(response
+        .headers()
+        .get("access-control-allow-origin")
+        .is_none());
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("GET")
+                .uri("/healthz")
+                .header("host", bad)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status().as_u16(), 403);
+}

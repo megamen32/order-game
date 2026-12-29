@@ -49,7 +49,13 @@ namespace SpellDuel
         private static int ItemAt(IReadOnlyList<Card> row) => IndexOf(row, c => Card.IsCreation(c.Kind));
         private static int KindAt(IReadOnlyList<Card> row, CardKind kind) => IndexOf(row, c => c.Kind == kind);
         private static bool After(IReadOnlyList<Card> row, CardKind kind) => ItemAt(row) >= 0 && KindAt(row, kind) > ItemAt(row);
-        private static bool Aimed(IReadOnlyList<Card> row) => IndexOf(row, c => c.Kind == CardKind.Push && c.Black == Modifier.AimAtVial) >= 0;
+        // Historical answers keep their original modifier. New suggestions are ordinary explicit vectors.
+        private static bool Aimed(IReadOnlyList<Card> row) => IndexOf(row, c => c.Kind == CardKind.Push &&
+            (c.Black == Modifier.AimAtVial || c.HasDirection && math.lengthsq(c.Direction) > 1e-8f &&
+                !RoundStory.IsDefaultPushDirection(c, -1))) >= 0;
+
+        internal static bool LessonAimComplete(IReadOnlyList<Card> row, RoundTrace trace) =>
+            Aimed(row) && RoundStory.Known(trace) && LessonGoalReached(LessonGoal.BreakAmber, trace);
 
         private static Lane[] LessonRows(Card[] blue, params Card[][] amber)
         {
@@ -111,11 +117,11 @@ namespace SpellDuel
                 {
                     new LessonStep("Нажми на «Толкнуть» в ряду", "У карт в ряду есть настройки. Нажми на «Толкнуть» в своём ряду, и они откроются слева вверху.",
                         LessonHint.SelectPush, null),
-                    new LessonStep("Выбери «В цель»", "Теперь нажми «В цель». Толчок сам рассчитает бросок до чужой склянки.",
+                    new LessonStep("Нажми «В цель»", "Теперь нажми «В цель»: карта подберёт вектор толчка к чужой склянке, не меняя силу. Его координаты видны в настройках и на стрелке.",
                         LessonHint.AimButton, Aimed),
-                    new LessonStep("Нажми «Разыграть»", "Прицел готов, на карте появился значок мишени. Проверь выстрел.", LessonHint.PlayButton, null)
+                    new LessonStep("Нажми «Разыграть»", "Вектор подобран, пробный расчёт попадает в склянку. Проверь выстрел.", LessonHint.PlayButton, null)
                 },
-                Success = "Точное попадание! Так собирается простая атака: «Шар», потом «Толкнуть» в режиме «В цель»."
+                Success = "Точное попадание! Так собирается простая атака: «Шар», затем «Толкнуть» с рассчитанным вектором."
             },
             new Lesson
             {
@@ -276,15 +282,52 @@ namespace SpellDuel
             var row = LessonBlueRow;
             for (int i = 0; i < steps.Length - 1; i++)
             {
-                bool done = steps[i].Hint == LessonHint.SelectPush
-                    ? Aimed(row) || SelectedCard && laneSides[lane] == 0 && cards[lane][selected].Kind == CardKind.Push
-                    : steps[i].Done(row);
+                bool done = steps[i].Hint switch
+                {
+                    LessonHint.SelectPush => LessonAimComplete(row, shadow) || SelectedCard && laneSides[lane] == 0 && cards[lane][selected].Kind == CardKind.Push,
+                    LessonHint.AimButton => LessonAimComplete(row, shadow),
+                    _ => steps[i].Done(row)
+                };
                 if (!done) return i;
             }
             return steps.Length - 1;
         }
 
         private bool LessonReadyToPlay => LessonStepNow() == CurrentLesson.Steps.Length - 1;
+
+#if UNITY_EDITOR
+        // The real lesson editor interaction, confined to a disposable preset directory.
+        internal bool VerifyLessonAimAndRestore(string testFolder, Camera camera)
+        {
+            if (orbitCamera == null) PrepareArenaCamera(camera);
+            presetTestFolder = testFolder;
+            try
+            {
+                var original = LessonRows(new[] { new Card(CardKind.CreateSphere),
+                    new Card(CardKind.Push, direction: new float3(1, .2f, .1f)) });
+                SetLessonRows(original, 12);
+                var saved = CurrentScenario("temporary lesson check");
+                StartLesson(3);
+                if (!lessonOpen || LessonStepNow() != 0) return false;
+                lane = sideLanes[0][0]; selected = KindAt(cards[lane], CardKind.Push);
+                if (selected < 0 || LessonStepNow() != 1) return false;
+                var before = cards[lane][selected];
+                AimSelectedPush();
+                var after = cards[lane][selected];
+                bool aimed = after.Black == Modifier.None && after.HasDirection && after.Strength == before.Strength &&
+                    LessonAimComplete(cards[lane], shadow) && LessonReadyToPlay;
+                LeaveLessons();
+                var restored = CurrentScenario("temporary lesson check");
+                return aimed && !lessonOpen && SameLanes(restored.Lanes, saved.Lanes) && restored.Tick == saved.Tick;
+            }
+            finally
+            {
+                if (lessonOpen) LeaveLessons();
+                presetReady = false;
+                presetTestFolder = null;
+            }
+        }
+#endif
 
         private bool TryProject(Vector3 world, out Vector2 hud)
         {
@@ -373,7 +416,7 @@ namespace SpellDuel
                     DrawPressHint(CardAt(KindAt(row, CardKind.Push)));
                     break;
                 case LessonHint.AimButton when SelectedCard && cards[lane][selected].Kind == CardKind.Push:
-                    DrawPressHint(SimplePushButtons(AimControlsRect(left)).Target);
+                    DrawPressHint(PushAimButtonRect(AimControlsRect(left), advancedHud));
                     break;
                 case LessonHint.PushLast when KindAt(row, CardKind.Push) >= 0 && row.Count > 1:
                     int push = KindAt(row, CardKind.Push);

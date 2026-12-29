@@ -436,6 +436,55 @@ namespace SpellDuel
             return bodies;
         };
 
+        // Editor-only suggestion for a single free-moving game piece. The existing
+        // Push rules, power, and historical AimAtVial cards are never changed by it.
+        internal static bool TryResolvePushVector(Card card, BodyState before, float3 target,
+            out Card resolved, int maxTicks = ArenaSimulation.TickRate * ArenaSimulation.ReplaySeconds)
+        {
+            resolved=card;
+            if(card.Kind!=CardKind.Push || card.Strength<=0f || before.Mass<=0f ||
+                !math.isfinite(card.Strength) || !math.isfinite(before.Mass) ||
+                !math.all(math.isfinite(before.Position)) || !math.all(math.isfinite(before.Velocity)) ||
+                !math.all(math.isfinite(target)) || WaterPhysics.IsDroplet(before.Shape) || before.CutAxes!=0)
+                return false;
+            float3 delta=target-before.Position;
+            float budget=11f*card.Strength;
+            if(math.lengthsq(delta)<1e-8f || maxTicks<=0)return false;
+            // Look for a free-motion suggestion at the same fixed game power. A
+            // collision, other spell or later target motion can still change play.
+            float3 Correction(float t)=>(delta/t+new float3(0,4.905f*t,0)-before.Velocity)*before.Mass;
+            float Error(float t)=>math.length(Correction(t))-budget;
+            float prevT=1f/ArenaSimulation.TickRate;
+            float prev=Error(prevT);
+            int limit=math.min(maxTicks,ArenaSimulation.TickRate*ArenaSimulation.ReplaySeconds);
+            for(int i=1;i<=limit;i++)
+            {
+                float t=(float)i/ArenaSimulation.TickRate;
+                float error=Error(t);
+                if(!math.isfinite(error))return false;
+                bool near=math.abs(error)<=1e-5f;
+                if(near || (i>1 && (prev<0f)!=(error<0f)))
+                {
+                    float a=prevT,b=t;
+                    if(!near)
+                    {
+                        for(int step=0;step<24;step++)
+                        {
+                            float mid=(a+b)*.5f;
+                            if((Error(mid)<0f)==(prev<0f))a=mid;else b=mid;
+                        }
+                        t=(a+b)*.5f;
+                    }
+                    float3 direction=math.normalizesafe(Correction(t));
+                    if(!math.all(math.isfinite(direction)) || math.lengthsq(direction)<.99f)return false;
+                    resolved=card.WithModifier(Modifier.None).WithAim(float3.zero,card.Strength).WithDirection(direction);
+                    return true;
+                }
+                prev=error;prevT=t;
+            }
+            return false;
+        }
+
         private static BodyState Push(SpellContext context, BodyState cube)
         {
             if(context.Strength<=0f)return cube;

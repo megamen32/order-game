@@ -4,7 +4,7 @@ namespace SpellDuel
 {
     /// <summary>
     /// The everyday settings of a selected card: aim, strength, time and direction.
-    /// Exact coordinates stay in the detailed interface (Settings) and on the 3D handles.
+    /// Push direction stays editable here and on the same 3D handles; other exact coordinates use the detailed interface.
     /// </summary>
     internal sealed partial class DuelPrototype
     {
@@ -13,7 +13,7 @@ namespace SpellDuel
         internal static float SimpleInspectorHeight(Card card)
         {
             float h = 40f;
-            if (card.Kind == CardKind.Push) h += 42f;
+            if (card.Kind == CardKind.Push) h += 136f;
             if (card.Kind is CardKind.Split or CardKind.Compress) h += 58f;
             if (Card.HasMagnitude(card.Kind)) h += 44f;
             if (Card.HasDuration(card.Kind)) h += 44f;
@@ -52,13 +52,10 @@ namespace SpellDuel
             float y = r.y + 40f;
             if (card.Kind == CardKind.Push)
             {
-                bool aimed = card.Black == Modifier.AimAtVial;
-                var (target, ahead) = SimplePushButtons(r);
-                RequestHudTooltip(target, "Снаряд полетит прямо в склянку соперника");
-                RequestHudTooltip(ahead, "Толчок прямо вперёд. Направление можно повернуть стрелками на столе");
-                if (Button(target, Icon.Target, "В цель", aimed ? Lively : Tile, aimed ? Letter : Muted, free, 13)) ChoosePushMode(true);
-                if (Button(ahead, Icon.Right, "Вперёд", aimed ? Tile : Lively, aimed ? Muted : Letter, free, 13)) ChoosePushMode(false);
-                y += 42f;
+                DrawPushActions(r, card, y, 34f);
+                y += 64f;
+                DrawPushCoordinateFields(r, card, y);
+                y += 72f;
             }
             if (card.Kind is CardKind.Split or CardKind.Compress)
             {
@@ -87,7 +84,7 @@ namespace SpellDuel
                 y += 38f;
             }
             float half = (r.width - 22f) * .5f;
-            if (Button(new Rect(r.x + 8f, y, half, 30f), Icon.Undo, "Сброс", Tile, Muted, free, 12))
+            if (Button(new Rect(r.x + 8f, y, half, 30f), Icon.Undo, "Сброс", Tile, Muted, free && !SelectedPushLocked, 12))
             {
                 CommitParameterCard(new Card(card.Kind), CaptureParameterTick());
                 ResetParameterEditor();
@@ -96,7 +93,5 @@ namespace SpellDuel
                 ReleasePlacedCard(lane, selected, true, new Vector2(-1000f, -1000f));
         }
 
-        private static (Rect Target, Rect Ahead) SimplePushButtons(Rect r) =>
-            (new Rect(r.x + 8f, r.y + 40f, 95f, 34f), new Rect(r.x + 106f, r.y + 40f, 94f, 34f));
     }
 }

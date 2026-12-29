@@ -1,4 +1,5 @@
 using System;
+using Unity.Mathematics;
 
 namespace SpellDuel
 {
@@ -6,6 +7,7 @@ namespace SpellDuel
     {
         internal static void Run()
         {
+            PlannedPushChecks();
             Require(RoundPlayback.Frame(7, 5, false) == 2 && RoundPlayback.Frame(7, 5, true) == 4,
                 "An uncounted loop wraps; the final pass stops on the last frame of the same result.");
             Require(RoundPlayback.Verdict(1) == RoundVerdict.RightWins &&
@@ -124,6 +126,64 @@ namespace SpellDuel
             var samePlane = SpellModel.Compile(new[] { sphere, splitY, splitY })(context, Array.Empty<BodyState>());
             Require(samePlane.Count == 2, "A plane that already bounds a section does not cut it again.");
 
+        }
+
+        private static void PlannedPushChecks()
+        {
+            var card=new Card(CardKind.Push,strength:1.8f,direction:new float3(1,0,0));
+            var before=new BodyState(0,new float3(-1.65f,.42f,0),new float3(0,0,8.8f),quaternion.identity);
+            var target=new float3(4,1.7088412f,0);
+            Require(SpellModel.TryResolvePushVector(card,before,target,out var corrected) &&
+                corrected.Black==Modifier.None && corrected.HasDirection && corrected.Strength==card.Strength,
+                "Target suggestion stores one explicit vector and retains existing power.");
+            var result=SpellModel.Compose(new[]{before},new[]{new Lane(-1,0,new[]{corrected})})[0];
+            Require(math.abs(result.Velocity.z)<1e-3f && result.Velocity.x>0 &&
+                math.abs(math.length(result.Velocity-before.Velocity)-11*card.Strength)<1e-3f,
+                "The explicit game push corrects lateral motion at the same fixed power.");
+            var weak=card.WithAim(float3.zero,1f);
+            Require(!SpellModel.TryResolvePushVector(weak,before,target,out var unchanged) && unchanged.Equals(weak),
+                "Insufficient power must not silently change the vector or power.");
+            var zero=card.WithAim(float3.zero,0f);
+            Require(!SpellModel.TryResolvePushVector(zero,before,target,out unchanged) && unchanged.Equals(zero),
+                "A zero-power card cannot gain power from its target button.");
+            foreach(int side in new[]{-1,1})
+            {
+                var stationary=new BodyState(new SpellContext(side,0).ObjectId,new float3(side*1.65f,.42f,0),float3.zero,quaternion.identity);
+                Require(SpellModel.TryResolvePushVector(card,stationary,new float3(-side*4,1.7088412f,0),out var aimed) &&
+                    aimed.Direction.x*side<0 && math.abs(aimed.Direction.z)<1e-4f,
+                    "Stationary target suggestion works on either game side.");
+            }
+            var opening=ArenaSimulation.OpeningSnapshot();
+            var lateral=new Card(CardKind.Push,strength:.8f,direction:new float3(0,0,1));
+            var row=new Lane(-1,0,new[]{new Card(CardKind.CreateSphere),lateral,card});
+            var lanes=new[]{row};
+            var trace=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(lanes,ArenaSimulation.TickRate)};
+            // Deliberately publish the actual post-action frame, not the pre-action piece.
+            trace.Add(ArenaEffects.ApplyBatch(opening,trace.Schedule[0],0));
+            Require(ArenaSimulation.TryResolvePlannedPush(trace,opening,lanes,-1,0,2,out var first) && first.Direction.z<0,
+                "The selected action uses preceding same-tick cards, never its post-action frame.");
+            var movedOpening=(BodyState[])opening.Clone();
+            movedOpening[1]=movedOpening[1].With(position:movedOpening[1].Position+new float3(0,0,1));
+            Require(!ArenaSimulation.TryResolvePlannedPush(trace,movedOpening,lanes,-1,0,2,out unchanged) && unchanged.Equals(card),
+                "A changed opening with the same cards is not the previous planned trace.");
+            var other=new Lane(1,0,new[]{new Card(CardKind.CreateSphere)});
+            var canonical=new[]{row,other};
+            var reordered=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(canonical,ArenaSimulation.TickRate)};
+            reordered.Add(ArenaEffects.ApplyBatch(opening,reordered.Schedule[0],0));
+            Require(ArenaSimulation.TryResolvePlannedPush(reordered,opening,new[]{other,row},-1,0,2,out var reorderedCard) &&
+                reorderedCard.Equals(first),"Presentation order cannot alter the canonical batch order.");
+            var changed=new[]{new Lane(-1,0,new[]{row.Whites[0],lateral.WithDirection(new float3(0,0,-1)),card})};
+            Require(!ArenaSimulation.TryResolvePlannedPush(trace,opening,changed,-1,0,2,out unchanged) && unchanged.Equals(card),
+                "A stale planned trace cannot provide a target suggestion.");
+            var refreshed=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(changed,ArenaSimulation.TickRate)};
+            refreshed.Add(ArenaEffects.ApplyBatch(opening,refreshed.Schedule[0],0));
+            Require(ArenaSimulation.TryResolvePlannedPush(refreshed,opening,changed,-1,0,2,out var second) && second.Direction.z>0,
+                "Recomputing a changed combination produces the changed explicit vector.");
+            var split=new[]{new Lane(-1,0,new[]{row.Whites[0],new Card(CardKind.Split),card})};
+            var fragments=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(split,ArenaSimulation.TickRate)};
+            fragments.Add(ArenaEffects.ApplyBatch(opening,fragments.Schedule[0],0));
+            Require(!ArenaSimulation.TryResolvePlannedPush(fragments,opening,split,-1,0,2,out unchanged) && unchanged.Equals(card),
+                "A fragment group does not get a misleading single-piece suggestion.");
         }
 
         private static void Require(bool condition, string message)
