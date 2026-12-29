@@ -159,7 +159,8 @@ async def run(binary):
             # Explicit local-player mode: ordinary standard MCP library, not
             # a fabricated HTTP/JSON-RPC client. Same registry as browser API.
             with process(binary, player_store, local_player=True):
-                host = await http(client, "POST", "/v1/rooms", VERSION, status=201)
+                host = await http(client, "POST", "/v1/rooms",
+                    {**VERSION, "isPublic": True, "roomName": "Synthetic smoke"}, status=201)
                 code = host["state"]["code"]
                 owner = host["token"]
                 path = f"/v1/rooms/{code}"
@@ -169,6 +170,12 @@ async def run(binary):
                         listed = await agent.list_tools()
                         assert {item.name for item in listed.tools} == TOOLS
                         assert (await tool(agent, "get_rules"))["protocol"] == 2
+                        rooms = await tool(agent, "list_rooms", {
+                            "protocol": VERSION["protocol"],
+                            "engine_version": VERSION["engineVersion"],
+                            "physics_version": VERSION["physicsVersion"],
+                        })
+                        assert code in {room["code"] for room in rooms["rooms"]}
                         await tool(agent, "get_match", error=True)
                         challenge = (await tool(agent, "get_join_challenge"))["sessionChallenge"]
                         grant = await http(client, "POST", path + "/mcp-grant",
