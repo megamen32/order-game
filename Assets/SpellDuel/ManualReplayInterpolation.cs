@@ -20,7 +20,7 @@ namespace SpellDuel
         }
         private void CancelManualTransition(bool invalidate=true)
         {
-            if(invalidate&&manualTransitionTrace!=null)renderedFrame=-1;
+            if(invalidate&&manualTransitionTrace!=null)renderAgain=true;
             manualTransitionTrace=null;manualFrom=manualTo=-1;
         }
         private void BeginManualTransition(RoundTrace trace,int from,int to,bool smooth)

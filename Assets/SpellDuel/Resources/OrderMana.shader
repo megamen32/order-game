@@ -30,7 +30,9 @@ Shader "Order/URP Mana Volume"
                 half3 normalWS : TEXCOORD1;
                 float2 uv : TEXCOORD2;
                 float height : TEXCOORD3;
+                float2 plan : TEXCOORD4;
             };
+            float Hash(float2 p){p=frac(p*float2(127.1,311.7)*.017);p+=dot(p,p+34.45);return frac(p.x*p.y*19.17);}
             Varyings Vert(Attributes v)
             {
                 Varyings o;
@@ -39,6 +41,7 @@ Shader "Order/URP Mana Volume"
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.uv = v.uv;
                 o.height = v.positionOS.y;
+                o.plan = v.positionOS.xz;
                 return o;
             }
             half4 Frag(Varyings i) : SV_Target
@@ -54,8 +57,21 @@ Shader "Order/URP Mana Volume"
                 half top = step(.5h, i.uv.x);
                 half edge = smoothstep(.72h, 1.0h, i.uv.y) * top;
                 half depth = saturate((i.height + .32h) / .34h);
-                half3 side = tint * (.55h + .32h * depth) + rim * tint * .20h;
-                half3 surface = saturate(tint + edge * tint * .31h + edge * .10h);
+                // Deep liquid is darker, a bright line runs where it touches the glass.
+                half3 side = tint * (.40h + .50h * depth * depth + .10h * depth) + rim * tint * .22h;
+                side += (tint * .30h + .06h) * smoothstep(.86h, .99h, depth);
+                // Slow bubbles rise along the glass; each column has its own pace.
+                float2 cell = float2(atan2(i.normalWS.x, i.normalWS.z) * 4.5, i.height * 26);
+                float column = floor(cell.x), pace = .45 + .7 * Hash(float2(column, 3.1));
+                cell.y -= _Time.y * pace + Hash(float2(column, 8.7)) * 9;
+                float2 id = float2(column, floor(cell.y)), spot = frac(cell) - .5;
+                float size = .14 + .20 * Hash(id + 5.3), far = length(spot - (float2(Hash(id), Hash(id + 2.9)) - .5) * .5);
+                float bubble = step(.66, Hash(id + 1.7)) * smoothstep(size, size * .72, far) * (.35 + .65 * smoothstep(size * .35, size, far));
+                side += (tint * .40h + .10h) * bubble * smoothstep(.02h, .16h, depth) * smoothstep(1.0h, .90h, depth);
+                // The top is a shallow bowl with a quiet ripple.
+                float wide = length(i.plan);
+                half ripple = sin(wide * 60 - _Time.y * 2.1) * .5 + .5;
+                half3 surface = saturate(tint * (.90h + .10h * ripple) + edge * tint * .34h + edge * .12h);
                 return half4(lerp(side, surface, top), lerp(.69h, _BaseColor.a, top));
             }
             ENDHLSL

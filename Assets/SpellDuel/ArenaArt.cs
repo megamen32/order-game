@@ -72,9 +72,11 @@ namespace SpellDuel
             {
                 float x = side * 4f;
                 Ring("Brass station inlay", new float3(x, .012f, 0), .69f, .023f, inlay, 0);
+                Ring("Station ring of the owner", new float3(x, .013f, 0), .80f, .034f, Color.Lerp(side < 0 ? Blue : Gold, inlay, .25f), .16f);
                 BuildManaStation(side, side < 0 ? Blue : Gold);
                 BuildCandles(side);
             }
+            BuildHall();
         }
 
         private void BuildCandles(int side)

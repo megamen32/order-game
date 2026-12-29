@@ -86,7 +86,7 @@ namespace SpellDuel
 
         private void SaveLastSession(bool committedEdit = false)
         {
-            if (!presetReady || loadingPreset || hotseatMode) return;
+            if (!presetReady || loadingPreset || hotseatMode || lessonOpen) return;
             if (committedEdit) autosaveDirty = true;
             if (invalidAutosave && !autosaveDirty) return;
             try
@@ -209,27 +209,26 @@ namespace SpellDuel
 
         private void DrawPresetMenu(Rect panel, bool saving)
         {
-            Label(new Rect(panel.x + 14, panel.y + 10, panel.width - 28, 27),
-                saving ? "СОХРАНИТЬ ДУЭЛЬ" : "ОТКРЫТЬ ДУЭЛЬ", 17, Parchment, TextAnchor.MiddleCenter, true);
+            MenuTitle(panel, saving ? "Сохранить" : "Сохранённые дуэли");
             if (saving)
             {
-                Label(new Rect(panel.x + 20, panel.y + 49, panel.width - 40, 22), "Имя нового сценария",
+                Label(new Rect(panel.x + 20, panel.y + 54, panel.width - 40, 20), "Название",
                     12, Parchment, TextAnchor.MiddleLeft);
                 GUI.SetNextControlName("OrderPresetName");
-                presetName = GUI.TextField(new Rect(panel.x + 20, panel.y + 75, panel.width - 40, 33), presetName, 64);
-                if (Button(new Rect(panel.x + 20, panel.y + 119, panel.width - 40, 34),
-                    "Сохранить копию", Tile, Parchment, true)) SaveNamedPreset();
+                presetName = TextBox(new Rect(panel.x + 20, panel.y + 75, panel.width - 40, 34), presetName, 64);
+                if (Button(new Rect(panel.x + 20, panel.y + 119, panel.width - 40, 36), Icon.Save,
+                    "Сохранить", Lively, Letter, true, 15)) SaveNamedPreset();
                 Label(new Rect(panel.x + 12, panel.y + 162, panel.width - 24, 24),
-                    "Автосохранение включено независимо.", 11, Muted, TextAnchor.MiddleCenter);
+                    "Текущая раскладка и так сохраняется сама.", 11, Muted, TextAnchor.MiddleCenter);
             }
             else
             {
-                var list = new Rect(panel.x + 16, panel.y + 48, panel.width - 32, panel.height - 112);
+                var list = new Rect(panel.x + 16, panel.y + 60, panel.width - 32, panel.height - 124);
                 presetScroll = GUI.BeginScrollView(list, presetScroll, new Rect(0, 0, list.width - 17,
                     Mathf.Max(list.height, 34f * savedPresets.Count)));
                 string requested = null;
                 if (savedPresets.Count == 0)
-                    Label(new Rect(0,0,list.width-17,28), "Нет именованных сценариев", 12, Muted, TextAnchor.MiddleCenter);
+                    Label(new Rect(0,0,list.width-17,28), "Сохранённых дуэлей пока нет", 12, Muted, TextAnchor.MiddleCenter);
                 for (int i = 0; i < savedPresets.Count; i++)
                 {
                     var saved = savedPresets[i];
@@ -248,8 +247,8 @@ namespace SpellDuel
             if (Time.unscaledTime < presetMessageUntil)
                 Label(new Rect(panel.x + 14, panel.yMax - 61, panel.width - 28, 21),
                     presetMessage, 11, Parchment, TextAnchor.MiddleCenter);
-            if (Button(new Rect(panel.x + 20, panel.yMax - 38, panel.width - 40, 29),
-                "Назад", Tile, Muted, true)) SwitchMenuPage(MenuPage.Pause);
+            if (Button(new Rect(panel.x + 20, panel.yMax - 46, panel.width - 40, 34), Icon.Left,
+                "Назад", Tile, Parchment, true)) SwitchMenuPage(MenuPage.Pause);
             presetTextFocused = saving && GUI.GetNameOfFocusedControl() == "OrderPresetName";
         }
     }

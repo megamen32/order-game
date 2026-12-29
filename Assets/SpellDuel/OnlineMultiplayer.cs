@@ -170,26 +170,26 @@ namespace SpellDuel
             onlineEndpointInput??=DefaultOnlineEndpoint(null,PlayerPrefs.GetString("Order.Online.Endpoint", ""));
 #endif
             if(!directoryRequested&&!onlineBusy)RefreshRoomDirectory();
-            Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),onlineRandomRequested?"СЕТЕВАЯ ИГРА · СЛУЧАЙНЫЕ":"СЕТЕВАЯ ИГРА · ВСЕ КАРТЫ",20,Parchment,TextAnchor.MiddleCenter,true);
+            Label(new Rect(panel.x+10,panel.y+12,panel.width-20,34),onlineRandomRequested?"Игра по сети · случайные карты":"Игра по сети · все карты",20,Letter,TextAnchor.MiddleCenter,true);
             Label(new Rect(panel.x+14,panel.y+50,panel.width-28,16),"Сервер комнат",12,Muted);
             GUI.SetNextControlName("onlineEndpoint");
-            onlineEndpointInput=GUI.TextField(new Rect(panel.x+14,panel.y+70,panel.width-28,30),onlineEndpointInput,200);
-            roomPublic=!GUI.Toggle(new Rect(panel.x+14,panel.y+110,panel.width-28,25),!roomPublic,"Приватная комната");
+            onlineEndpointInput=TextBox(new Rect(panel.x+14,panel.y+70,panel.width-28,30),onlineEndpointInput,200);
+            roomPublic=!Switch(new Rect(panel.x+16,panel.y+107,panel.width-32,26),"Закрытая комната, вход только по коду",!roomPublic);
             if(roomPublic)
             {
                 GUI.SetNextControlName("roomName");
-                roomName=GUI.TextField(new Rect(panel.x+14,panel.y+139,panel.width-28,30),roomName,40);
-                if(string.IsNullOrEmpty(roomName))Label(new Rect(panel.x+20,panel.y+141,panel.width-40,25),"Название (необязательно)",11,Muted);
+                roomName=TextBox(new Rect(panel.x+14,panel.y+139,panel.width-28,30),roomName,40);
+                if(string.IsNullOrEmpty(roomName))Label(new Rect(panel.x+24,panel.y+141,panel.width-44,26),"Название комнаты, если хочешь",12,Muted);
             }
             if(MenuButton(panel,0,"Создать комнату",174,40,32)&&!onlineBusy)ConnectOnline(false);
             Label(new Rect(panel.x+14,panel.y+215,panel.width-28,20),"Код комнаты друга",12,Muted);
             GUI.SetNextControlName("onlineCode");
-            onlineCodeInput=GUI.TextField(new Rect(panel.x+14,panel.y+237,panel.width-28,30),onlineCodeInput,10).ToUpperInvariant();
+            onlineCodeInput=TextBox(new Rect(panel.x+14,panel.y+237,panel.width-28,30),onlineCodeInput,10).ToUpperInvariant();
             if(MenuButton(panel,0,"Подключиться по коду",274,40,32)&&!onlineBusy)ConnectOnline(true);
-            Label(new Rect(panel.x+14,panel.y+316,panel.width-130,24),"ОТКРЫТЫЕ КОМНАТЫ",14,Parchment,TextAnchor.MiddleLeft,true);
+            Label(new Rect(panel.x+14,panel.y+316,panel.width-130,24),"Открытые комнаты",15,Parchment,TextAnchor.MiddleLeft,true);
             if(Button(new Rect(panel.xMax-112,panel.y+315,98,25),"Обновить",Tile,Parchment,!onlineBusy))RefreshRoomDirectory();
             var viewport=new Rect(panel.x+14,panel.y+345,panel.width-28,132);
-            Panel(viewport,Ink,Muted*.6f);
+            if(!DrawPlate(viewport,Plate.Field,new Color(.050f,.045f,.046f,.9f),Steel))Rounded(viewport,new Color(.045f,.040f,.040f,.85f),3f);
             if(directoryRooms.Length==0) Label(viewport,onlineBusy?"Загрузка…":"Нет открытых комнат",12,Muted,TextAnchor.MiddleCenter);
             else
             {
@@ -397,16 +397,16 @@ namespace SpellDuel
 
         private string OnlineTurnLabel()
         {
-            if(onlineLost)return "СВЯЗЬ ПОТЕРЯНА";
+            if(onlineLost)return "Связь потеряна";
             if(onlineState?.status=="waiting")return "КОД "+onlineState.code;
             if(onlineState?.status=="finished")
             {
-                if(onlineState.resultState=="different")return "РАСХОЖДЕНИЕ";
-                if(!reveal)return "РОЗЫГРЫШ";
-                return verdict==RoundVerdict.LeftWins?"ПОБЕДА СИНИХ":verdict==RoundVerdict.RightWins?"ПОБЕДА ЯНТАРНЫХ":"НИЧЬЯ";
+                if(onlineState.resultState=="different")return "Расчёты разошлись";
+                if(!reveal)return "Идёт розыгрыш";
+                return verdict==RoundVerdict.LeftWins?"Победа синих":verdict==RoundVerdict.RightWins?"Победа янтарных":"Ничья";
             }
             int sec=Mathf.Clamp(Mathf.CeilToInt(localTurn.Remaining),0,60);
-            var label=SideCommitted(onlineState,onlineSide)?"ВЫ ГОТОВЫ":OnlineOpponentReady?"СОПЕРНИК ГОТОВ":"ВАШ ХОД";
+            var label=SideCommitted(onlineState,onlineSide)?"Твои ряды отправлены":OnlineOpponentReady?"Соперник готов":"Твой ход";
             return $"{label} · {sec/60:00}:{sec%60:00}";
         }
         private string OnlineActionLabel()=>onlineLost?"Нет связи":onlineState?.status=="waiting"?"Копировать код":

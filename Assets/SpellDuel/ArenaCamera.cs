@@ -239,6 +239,7 @@ namespace SpellDuel
             var offset = new Vector3(Mathf.Sin(a) * horizontal, Mathf.Sin(b), Mathf.Cos(a) * horizontal);
             float distance = orbitCamera.orthographic ? orbitRadius : PerspectiveDistance(zoom);
             orbitCamera.transform.position = arenaPivot + offset * distance;
+            cameraShake = Vector3.zero;
             orbitCamera.transform.LookAt(arenaPivot);
             orbitCamera.orthographicSize = zoom;
             orbitCamera.fieldOfView = PerspectiveFov;
@@ -301,50 +302,19 @@ namespace SpellDuel
             }
         }
 
-        private bool CompactCameraButton(Rect r, string label, string tip, Color fill, Color ink, bool enabled = true)
-        {
-            RequestHudTooltip(r, tip);
-            return Button(r, label, fill, ink, enabled);
-        }
-
         private void DrawCameraControls(float left, float wide)
         {
-            if (CompactCameraButton(CameraControlButton(left, wide, 0), "−", "Отдалить", Tile, Letter)) SetZoom(zoom * 1.17f);
-            if (CompactCameraButton(CameraControlButton(left, wide, 1), "+", "Приблизить", Tile, Letter)) SetZoom(zoom / 1.17f);
-            if (CompactCameraButton(CameraControlButton(left, wide, 2), "↺", "Сбросить вид и сдвиг · WASD", Tile, Muted)) ResetOrbit();
-            bool ortho = orbitCamera == null || orbitCamera.orthographic;
-            if (CompactCameraButton(CameraControlButton(left, wide, 3), ortho ? "ОРТО" : "ПЕРСП",
-                ortho ? "Переключить на перспективу" : "Переключить на ортографию",
-                ortho ? Tile : new Color(.40f,.28f,.13f), ortho ? Letter : Gold)) ToggleProjection();
-            var visibility = FlatToggleRect(left, wide);
-            RequestHudTooltip(visibility, showFlatCards ? "Скрыть раскладку" : "Показать раскладку");
-            Color eye = showFlatCards ? Gold : Muted;
-            Panel(visibility, showFlatCards ? new Color(.26f,.19f,.10f) : Tile, eye * .55f);
-            if (Event.current.type == EventType.Repaint) DrawEye(visibility.center, eye, !showFlatCards);
-            if (!DraggingCard && GUI.Button(visibility, GUIContent.none, GUIStyle.none)) showFlatCards = !showFlatCards;
-        }
-
-        private static void DrawEye(Vector2 center, Color color, bool crossed)
-        {
-            var a = center + new Vector2(-9, 0);
-            var b = center + new Vector2(-4, -4);
-            var c = center + new Vector2(4, -4);
-            var d = center + new Vector2(9, 0);
-            var e = center + new Vector2(4, 4);
-            var f = center + new Vector2(-4, 4);
-            EyeLine(a, b, color); EyeLine(b, c, color); EyeLine(c, d, color);
-            EyeLine(d, e, color); EyeLine(e, f, color); EyeLine(f, a, color);
-            Fill(new Rect(center.x - 2, center.y - 2, 4, 4), color);
-            if (crossed) EyeLine(center + new Vector2(-9, 7), center + new Vector2(9, -7), color);
-        }
-
-        private static void EyeLine(Vector2 a, Vector2 b, Color color)
-        {
-            var saved = GUI.matrix;
-            Vector2 delta = b - a;
-            GUIUtility.RotateAroundPivot(Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg, a);
-            Fill(new Rect(a.x, a.y - .8f, delta.magnitude, 1.6f), color);
-            GUI.matrix = saved;
+            if (IconButton(CameraControlButton(left, wide, 0), Icon.Minus, "Отдалить · колесо мыши")) SetZoom(zoom * 1.17f);
+            if (IconButton(CameraControlButton(left, wide, 1), Icon.Plus, "Приблизить · колесо мыши")) SetZoom(zoom / 1.17f);
+            if (IconButton(CameraControlButton(left, wide, 2), Icon.Camera, "Вернуть камеру на место")) ResetOrbit();
+            var middle = CameraControlButton(left, wide, 3);
+            if (advancedHud)
+            {
+                bool ortho = orbitCamera == null || orbitCamera.orthographic;
+                if (IconButton(middle, Icon.Cube, ortho ? "Включить перспективу" : "Выключить перспективу", true, !ortho)) ToggleProjection();
+            }
+            else if (IconButton(middle, Icon.Book, "Справочник карт", !DraggingCard)) OpenCardGuide();
+            if (IconButton(FlatToggleRect(left, wide), Icon.Eye, showFlatCards ? "Спрятать ряды карт" : "Показать ряды карт", !DraggingCard, showFlatCards)) showFlatCards = !showFlatCards;
         }
 
         private bool VerifyArenaCamera()

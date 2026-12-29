@@ -21,6 +21,8 @@ namespace SpellDuel
         private readonly HashSet<int> visibleBodies = new();
         private RoundTrace renderedTrace;
         private int renderedFrame = -1;
+        // The picture has to be drawn again although the frame is the same; the interface keeps reading the frame it shows.
+        private bool renderAgain;
         private float renderedFraction;
         private readonly UnityEngine.Material[] mana = new UnityEngine.Material[2];
         private readonly ManaVolumeVisual[] manaVolumes = new ManaVolumeVisual[2];
@@ -100,7 +102,7 @@ namespace SpellDuel
             if(calculation.Trace.Complete)
             {
                 lastWorkerJobs=calculation.WorkerJobs;lastMainSteps=calculation.MainSteps;lastWorkerBatches=calculation.WorkerBatches;
-                calculation.Dispose();calculation=null;renderedFrame=-1;
+                calculation.Dispose();calculation=null;renderAgain=true;
             }
             return generated;
         }
@@ -192,7 +194,7 @@ namespace SpellDuel
             cam.transform.LookAt(new Vector3(0, .45f, .48f));
             cam.orthographic = true;
             cam.orthographicSize = 4.75f;
-            cam.backgroundColor = new Color(.055f, .035f, .021f);
+            cam.backgroundColor = new Color(.012f, .008f, .006f);
             cam.clearFlags = CameraClearFlags.SolidColor;
             var sun = new GameObject("Dim fallback light").AddComponent<Light>();
             arenaFillLight=sun;
@@ -327,6 +329,12 @@ namespace SpellDuel
                 AnimateCandles(Time.unscaledTime);
                 return;
             }
+            if (CardViewerOpen)
+            {
+                // The table waits while a card is being read.
+                AnimateCandles(Time.unscaledTime);
+                return;
+            }
             TickLocalTurn(Time.unscaledDeltaTime);
             UpdateHistoryKeys();
             UpdateParameterGizmo();
@@ -344,7 +352,8 @@ namespace SpellDuel
             long replayStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             ApplyPendingPreviewSeek();
             UpdateReplayKeys(Time.unscaledDeltaTime);
-            AdvanceReplay(Time.unscaledDeltaTime);
+            AdvanceReplay(Time.unscaledDeltaTime * RoundPace());
+            ShakeCamera();
             if(TryManualTransitionVisual(renderedTrace,renderedFrame,out int visualFrame,out float visualFraction))
                 RenderActiveSprings(renderedTrace,visualFrame,visualFraction);
             else RenderActiveSprings(renderedTrace,renderedFrame,renderedFraction);
@@ -363,7 +372,7 @@ namespace SpellDuel
                     lateGenerated+=PumpGizmoDraft();
                 return;
             }
-            if(MenuIsOpen||calculation==null||!calculation.PendingJob||!calculation.JobReady)return;
+            if(MenuIsOpen||CardViewerOpen||calculation==null||!calculation.PendingJob||!calculation.JobReady)return;
             if(!replayPlaying&&cast==null&&pendingPreviewTick<0&&!seekToFinish)return;
             bool profile=FrameProfilingEnabled;
             long start=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
@@ -379,7 +388,7 @@ namespace SpellDuel
             float hot=Mathf.Clamp01(body.Condition.Heat/2f);
             float cold=Mathf.Clamp01(-body.Condition.Heat);
             Color baseColor=surface.sharedMaterial.GetColor("_BaseColor");
-            Color tint=Color.Lerp(baseColor,new Color(1f,.26f,.035f),hot*.6f);
+            Color tint=Color.Lerp(baseColor,new Color(1f,.26f,.035f),hot*.30f);
             tint=Color.Lerp(tint,new Color(.36f,.72f,.98f),cold*.65f);
             materialConditionProperties.SetColor("_BaseColor",tint);
             materialConditionProperties.SetFloat("_Glow",hot*.68f);
@@ -431,6 +440,7 @@ namespace SpellDuel
                     var surface = model.GetComponent<MeshRenderer>();
                     surface.sharedMaterial.SetFloat("_Metal", wooden ? .09f : .045f);
                     surface.sharedMaterial.SetFloat("_Glow", 0f);
+                    surface.sharedMaterial.renderQueue = BodyQueue;   // after the glow and shadows that lie under it
                     surface.sharedMaterial.SetFloat("_Marble", wooden ? 0f : 1f);
                     surface.sharedMaterial.SetColor("_TeamInk", color);
                     if (wooden)
@@ -441,12 +451,13 @@ namespace SpellDuel
                     }
                     if (body.Shape == BodyShape.SphereSegment)
                         model.GetComponent<MeshFilter>().sharedMesh = SectionMesh(body.CutAxes, body.PositiveCuts);
+                    if (body.Shape == BodyShape.IceDroplet) DressAsIce(model, body.Id, color);
                     cubes[body.Id] = model;
                     drawnShapes[body.Id] = renderedShape;
                 }
                 visibleBodies.Add(body.Id);
                 if (!model.activeSelf) model.SetActive(true);
-                Vector3 size=Point(body.Aspect * (ArenaSimulation.CubeSize * body.Scale));
+                Vector3 size=Point(ShownSize(trace,frame,body) * ArenaSimulation.CubeSize);
                 if(body.Shape==BodyShape.Box)
                 {
                     var mesh=BodyBoxMesh(body.Id,body.Aspect);
@@ -461,7 +472,7 @@ namespace SpellDuel
                 bodySurface.enabled=!WaterPhysics.IsLiquid(body.Shape);
                 RenderMaterialCondition(bodySurface,body);
             }
-            RenderFluid(bodies);
+            RenderLiquid(trace,frame,0);
             foreach (var pair in cubes)
                 if (pair.Value.activeSelf && !visibleBodies.Contains(pair.Key)) pair.Value.SetActive(false);
             RenderManaVapor(trace,frame,0);
@@ -610,6 +621,8 @@ namespace SpellDuel
             foreach (var mesh in sections.Values) Release(mesh);
             foreach (var mesh in compressedBoxMeshes.Values) Release(mesh.Mesh);
             foreach (var mesh in artMeshes) Release(mesh);
+            ReleaseCardStage();
+            ReleasePlates();
         }
 
         private static void Release(UnityEngine.Object value)

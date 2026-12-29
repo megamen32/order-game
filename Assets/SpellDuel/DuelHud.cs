@@ -5,19 +5,17 @@ namespace SpellDuel
     internal sealed partial class DuelPrototype
     {
         private const float CardWidth = 68f, CardHeight = 86f, CardGap = 7f;
-        private static readonly Color Parchment = new(.83f, .72f, .53f);
-        private static readonly Color CardInk = new(.20f, .14f, .095f);
+        private static readonly Color Parchment = new(.87f, .80f, .67f);
         private static readonly Color Ink = new(.024f, .038f, .063f);
-        private static readonly Color Tile = new(.067f, .099f, .153f);
-        private static readonly Color Letter = new(.91f, .95f, 1f);
-        private static readonly Color Muted = new(.57f, .66f, .76f);
+        private static readonly Color Tile = new(.205f, .190f, .180f);
+        private static readonly Color Letter = new(1f, .95f, .85f);
+        private static readonly Color Muted = new(.66f, .61f, .54f);
         private static readonly CardKind[] Shelf =
         {
             CardKind.CreateCube, CardKind.CreateSphere, CardKind.Push, CardKind.Split, CardKind.Compress,
             CardKind.Grow, CardKind.Shrink, CardKind.Heavier, CardKind.Lighter, CardKind.Spin, CardKind.Pause,
             CardKind.Attract,CardKind.Freeze,CardKind.Link,CardKind.RepulseArea,CardKind.Anchor,CardKind.Reflect,CardKind.Repel,CardKind.Fire,CardKind.Chill,CardKind.CreateWater,CardKind.CreateIce
         };
-        private static readonly string[] ShelfIcon = { "□", "○", "→", "÷", "><", "+", "−", "↓", "↑", "↻", "Ⅱ", "↘", "✳", "∞", "◎", "⊥", "↶", "↗", "♨", "❄", "≈", "◇" };
         private const int BasePaletteCount=13;
         // Presentation order only: preserve the canonical Shelf order for replay/dealing and drag IDs.
         private static readonly int[] PaletteOrder = { 0,1,20,21,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19 };
@@ -145,6 +143,39 @@ namespace SpellDuel
             return null;
 #endif
         }
+        private static Font titleFont, textFont, boldFont, logoFont;
+        /// <summary>Headings use a book face, everything else a plain one with a real bold. The web page keeps its own font.</summary>
+        private static Font InterfaceFont(bool bold, bool title)
+        {
+#if UNITY_WEBGL
+            return BrowserHudFont();
+#else
+            if (title && bold) return titleFont ??= Resources.Load<Font>("Fonts/OrderTitle");
+            return bold ? boldFont ??= Resources.Load<Font>("Fonts/OrderTextBold") : textFont ??= Resources.Load<Font>("Fonts/OrderText");
+#endif
+        }
+        private const int TitleFrom = 16;
+        private static GUIStyle WithDisplayFont(GUIStyle style) => WithInterfaceFont(style, 99, true);
+        private static Font LogoFont()
+        {
+#if UNITY_WEBGL
+            return BrowserHudFont();
+#else
+            return logoFont ??= Resources.Load<Font>("Fonts/OrderLogo") ?? InterfaceFont(true, true);
+#endif
+        }
+        /// <summary>The bundled bold is already bold; the system one still has to be thickened.</summary>
+        private static GUIStyle WithInterfaceFont(GUIStyle style, int size, bool bold)
+        {
+            var font = InterfaceFont(bold, size >= TitleFrom);
+            style.font = font != null ? font : GUI.skin.font;
+#if UNITY_WEBGL
+            style.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+#else
+            style.fontStyle = bold && font == null ? FontStyle.Bold : FontStyle.Normal;
+#endif
+            return style;
+        }
         internal static string BrowserSafeGlyphText(string text)
         {
             // WebGL IMGUI sometimes advertises dynamic glyphs without rasterizing them.
@@ -176,7 +207,7 @@ namespace SpellDuel
             float width = Screen.width / scale, height = Screen.height / scale;
             var saved = GUI.matrix;
             var savedFont = GUI.skin.font;
-            var bundledFont = BrowserHudFont();
+            var bundledFont = InterfaceFont(false, false);
             if (bundledFont != null) GUI.skin.font = bundledFont;
             bool profile=FrameProfilingEnabled;
             long started=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
@@ -187,16 +218,17 @@ namespace SpellDuel
                 if (Event.current.type == EventType.Repaint && orbitCamera != null)
                 {
                     var (upper, lower) = HudClearBands(width, height, orbitCamera.rect);
-                    var backdrop = new Color(.055f, .035f, .021f, 1f);
-                    Fill(upper, backdrop);
-                    Fill(lower, backdrop);
+                    DrawTableEdges(upper, lower);
                 }
+                HandleCardViewer(width, height);
                 if (MenuIsOpen) DrawPauseMenu(width, height);
                 else
                 {
                     DrawHud(width, height);
                     DrawDiagnostics(width,height);
                 }
+                DrawCardHint(width, height);
+                DrawCardViewer(width, height);
             }
             finally
             {
@@ -245,69 +277,66 @@ namespace SpellDuel
             }
             float left = HudHorizontalMargin(width);
             float wide = width - 2 * left;
-            float top = height - 157;
+            float top = height - 151;
             var sideColor = (hotseatMode ? localTurn.Side : laneSides[lane]) == 0 ? Blue : Gold;
             HandleInspectorGesture(left,width,height);
             HandleCardLayoutGesture(width,height,left,wide);
 
-            var status = hotseatMode ? TurnLabel() : editing ? "СБОРКА" : reveal ? verdict switch
-            {
-                RoundVerdict.LeftWins => "ПОБЕДА СИНИХ",
-                RoundVerdict.RightWins => "ПОБЕДА ЯНТАРНЫХ",
-                _ => "НЕТ ПОБЕДИТЕЛЯ"
-            } : "РОЗЫГРЫШ";
-            var statusColor = hotseatMode ? sideColor : reveal && verdict == RoundVerdict.RightWins ? Gold : Blue;
-            var toolbar = CameraControlsRect(left, wide);
-            if(!hotseatMode)
-                Label(new Rect(toolbar.x - 152, toolbar.y, 143, toolbar.height), status,
-                    10, statusColor, TextAnchor.MiddleRight, true);
-            else DrawTurnIndicator(width);
+            if (hotseatMode) DrawTurnIndicator(width);
+            else DrawRoundStatus(width, editing);
             DrawHistoryControls(left);
             DrawCameraControls(left, wide);
+            DrawCastCues(width, height);
             DrawFlatCardView(width, left, wide);
             DrawAimControls(left);
             DrawGizmoDraftNotice(left);
             DrawFunctionTools(left);
             DrawReplayBar(left, wide, height);
-            DrawReplaySpeed(left,wide,height);
+            if (advancedHud) DrawReplaySpeed(left,wide,height);
 
             int paletteSide=PaletteSide(hotseatMode,localTurn.Side);
             var (handFill,handBorder)=HandPanelColors(paletteSide);
             Panel(BaseHandHeader(left,wide,height),handFill,handBorder);
-            Label(new Rect(left+10,top+8,140,28),randomHandMode?$"РУКА · {HandRemaining(localTurn.Side)}":"ЗАКЛИНАНИЯ",12,
-                hotseatMode?sideColor:Letter, TextAnchor.MiddleLeft, true);
-            string hint = "Перетащи карту в цепочку или за поле";
+            string handTitle=randomHandMode?$"Рука · {HandRemaining(localTurn.Side)}":lessonOpen?"Карты урока":"Карты";
+            float handWords=CarvedWidth(handTitle,20);
+            Carved(new Rect(left+16,top+7,handWords+12,30),handTitle,20,hotseatMode?sideColor:Letter,TextAnchor.MiddleLeft);
+            string hint = "Перетащи карту в свой ряд. Лишнюю карту вытащи из ряда.";
             if (selected >= 0)
             {
                 Card detail = cards[lane][selected];
                 string mod = ModifierLabel(detail);
                 hint = detail.Kind==CardKind.Function?$"ƒ {detail.Function.Name} ×{detail.Function.Repeat}":mod.Length > 0 ? CardLabel(detail.Kind) + "  ·  " + mod : CardLabel(detail.Kind);
             }
+            if (lessonOpen && (cast != null || selected < 0)) hint = "";     // the lesson window already says what to do
+            else if (cast != null) hint = reveal ? "Раунд сыгран. Измени ряды и попробуй по-другому." : "Карты срабатывают по порядку, как на полосе времени.";
+            else if (aiMode && hotseatMode && localTurn.Side == 1) hint = "ИИ собирает свои ряды. Ждать не обязательно: ход можно пропустить.";
             bool rejected = Time.unscaledTime < rejectedUntil;
-            if (CardPanelButton(new Rect(left+164,top+7,234,30),"Вставлять в текущий момент",
-                timedAppend ? new Color(.40f,.28f,.13f) : Tile, timedAppend ? Gold : Muted, editing && !DraggingCard))
+            if (advancedHud && Button(new Rect(left+wide-452,top+7,234,30),Icon.Clock,"Вставлять в текущий момент",
+                timedAppend ? Lively : Tile, timedAppend ? Gold : Muted, editing && !DraggingCard, 12))
                 timedAppend = !timedAppend;
             string hintDetail = Time.unscaledTime < timingHintUntil ? timingHint : hint;
-            Label(new Rect(left+403,top+8,wide-823,28),
-                rejected?rejectedMessage:hintDetail,12, rejected ? DropDanger : Muted);
-            var main=new Rect(left+wide-192,top+6,178,34);
-            var primary = onlineMode ? OnlineActionLabel() : hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Новая дуэль" : "Разыгрывается";
-            if (CardPanelButton(main, primary, hotseatMode ? localTurn.Side==0?new Color(.14f,.29f,.42f):new Color(.43f,.27f,.12f) :
-                    editing || reveal ? new Color(.13f, .25f, .37f) : Tile,
-                    editing || reveal ? Letter : Muted, onlineMode ? OnlineActionEnabled : editing || reveal))
+            float hintX=left+16+handWords+18;
+            Label(new Rect(hintX,top+7,left+wide-(advancedHud?462:220)-hintX,30),
+                rejected?rejectedMessage:hintDetail,13, rejected ? DropDanger : Muted);
+            var main=MainButtonRect(left,wide,height);
+            bool canPlay = !lessonOpen || !editing && !LessonGoalReached(CurrentLesson.Goal, cast) || editing && LessonReadyToPlay;
+            var primary = onlineMode ? OnlineActionLabel() : hotseatMode ? aiMode && localTurn.Side==1 ? "Пропустить ИИ" : "Закончить ход" : editing ? "Разыграть" : reveal ? "Изменить ряды" : lessonOpen ? "Идёт розыгрыш" : "К итогу";
+            // A round lasts until everything rests; nobody has to wait for a ball that rolls away.
+            bool canSkip = !onlineMode && !hotseatMode && !lessonOpen && !editing && !reveal;
+            if (Button(main, hotseatMode ? Icon.Check : reveal ? Icon.Undo : canSkip ? Icon.Right : Icon.Sword, primary,
+                    hotseatMode ? localTurn.Side==0?new Color(.13f,.33f,.50f):new Color(.52f,.31f,.11f) : Lively,
+                    Letter, onlineMode ? OnlineActionEnabled : (editing || reveal || canSkip && !seekToFinish) && canPlay, 18))
             {
                 if (onlineMode) OnlineAction();
                 else if (hotseatMode) EndLocalTurn();
                 else if (editing) Cast();
+                else if (canSkip) SeekReplayEnd();
                 else Refresh();
             }
 
             var baseShelf=BaseHandShelf(width,height);
             var shelf=baseShelf;
             shelfBounds = shelf;
-            if(hotseatMode)
-                Panel(new Rect(baseShelf.x-7,baseShelf.y-5,baseShelf.width+14,baseShelf.height+10),handFill,handBorder);
-
             if (DraggingCard && e.type == EventType.MouseDrag)
             {
                 dragMoved |= (e.mousePosition - dragStart).sqrMagnitude > 49;
@@ -322,33 +351,34 @@ namespace SpellDuel
                 e.Use();
             }
 
-            var pageButton=BaseHandPage(baseShelf);
-            string pageTitle=palettePage==0?"Эффекты →":"← Основные";
-            if(randomHandMode)
+            if (!lessonOpen)
             {
-                int otherCount=0;
-                for(int i=palettePage==0?BasePaletteCount:0;i<(palettePage==0?Shelf.Length:BasePaletteCount);i++)
-                    otherCount+=AvailableCardCount(localTurn.Side,Shelf[PaletteOrder[i]]);
-                pageTitle+=" "+otherCount;
-            }
-            if(CardPanelButton(pageButton,pageTitle,handFill,hotseatMode?sideColor:Parchment,!DraggingCard))
-                palettePage=1-palettePage;
-            int firstPalette=palettePage*BasePaletteCount,endPalette=Mathf.Min(Shelf.Length,firstPalette+BasePaletteCount);
-            for (int slot = firstPalette; slot < endPalette; slot++)
-            {
-                int i=PaletteOrder[slot];
-                var rect = ShelfButton(shelf, i);
-                int available=randomHandMode?AvailableCardCount(localTurn.Side,Shelf[i]):int.MaxValue;
-                DrawSpellCard(rect, new Card(Shelf[i]), i == dragCard ? sideColor : hotseatMode?handBorder:Muted, 0,paletteSide);
-                if(Shelf[i]==CardKind.RepulseArea)RequestHudTooltip(rect,"Однократная волна · центр тела или пустая точка");
+                string pageTitle=palettePage==0?"Ещё карты":"Назад";
                 if(randomHandMode)
                 {
-                    if(available==0) Fill(rect,new Color(.05f,.04f,.035f,.39f));
-                    var badge=new Rect(rect.x+3,rect.y+2,24,17);
-                    Panel(badge,available>0?sideColor:Tile,Ink);
-                    Label(badge,available.ToString(),11,available>0?Ink:Muted,TextAnchor.MiddleCenter,true);
+                    int otherCount=0;
+                    for(int i=palettePage==0?BasePaletteCount:0;i<(palettePage==0?Shelf.Length:BasePaletteCount);i++)
+                        otherCount+=AvailableCardCount(localTurn.Side,Shelf[PaletteOrder[i]]);
+                    pageTitle+=" "+otherCount;
                 }
-                if (editing && !linkPickMode && available>0 && e.type == EventType.MouseDown && e.button == 0 && rect.Contains(e.mousePosition))
+                DrawPageButton(BaseHandPage(baseShelf),pageTitle,handFill,hotseatMode?sideColor:Parchment);
+            }
+            else if (CurrentLesson.Hand.Length == 0)
+                Label(baseShelf, "В этом уроке карты уже лежат в ряду", 14, Muted, TextAnchor.MiddleCenter);
+            var palette = VisiblePalette();
+            int lifted = -1;
+            foreach (int i in palette)
+            {
+                var rect = ShelfButton(shelf, i);
+                bool over = rect.Contains(e.mousePosition) && !DraggingCard && !CardViewerOpen;
+                if (over) { lifted = i; NoteCardHover(i, rect, new Card(Shelf[i]), paletteSide); }
+                else DrawPaletteCard(rect, i, Ease(i, false), paletteSide, sideColor);
+            }
+            if (lifted >= 0) DrawPaletteCard(ShelfButton(shelf, lifted), lifted, Ease(lifted, true), paletteSide, sideColor);
+            foreach (int i in palette)
+            {
+                int available=randomHandMode?AvailableCardCount(localTurn.Side,Shelf[i]):int.MaxValue;
+                if (editing && !linkPickMode && available>0 && !lessonRect.Contains(e.mousePosition) && e.type == EventType.MouseDown && e.button == 0 && ShelfButton(shelf, i).Contains(e.mousePosition))
                 {
                     dragStart = e.mousePosition;
                     dragMoved = false;
@@ -357,7 +387,7 @@ namespace SpellDuel
                 }
             }
 
-            DrawCardLayoutHandles(left,wide,height);
+            if (advancedHud) DrawCardLayoutHandles(left,wide,height);
             HandleTablePointer(e, editing);
             if (e.type == EventType.Repaint) RenderTableCards(e.mousePosition);
 
@@ -371,7 +401,7 @@ namespace SpellDuel
                 int ghostSide = dragCard < 0 ? laneSides[moveLane] : paletteSide;
                 if (FindNewRow(e.mousePosition, out var rowTarget)) ghostSide = rowTarget.Side;
                 else if (FindInsertion(e.mousePosition, out int cardTarget, out _)) ghostSide = laneSides[cardTarget];
-                DrawSpellCard(ghost, carried, deleting || rejectedTarget ? DropDanger : sideColor, 0, ghostSide);
+                DrawSpellCard(ghost, carried, deleting || rejectedTarget ? DropDanger : sideColor, 0, ghostSide, FullEnergy);
                 if (deleting || rejectedTarget)
                 {
                     float messageWidth = rejectedTarget ? 225f : 147f;
@@ -384,6 +414,8 @@ namespace SpellDuel
                 }
             }
             DrawPresetNotice(left, wide);
+            DrawLessonPanel(width, left, wide, height);
+            if (lessonOpen) DrawLessonPointer(width, left, wide, height);
             DrawTrajectoryTooltip();
             DrawHudTooltip(width, height);
         }
@@ -403,13 +435,41 @@ namespace SpellDuel
             float x = Mathf.Clamp(hudTooltipAnchor.center.x - w * .5f, 4, width - w - 4);
             float y = hudTooltipAnchor.y < 90 ? hudTooltipAnchor.yMax + 6 : hudTooltipAnchor.yMin - 27;
             var rect = new Rect(x, Mathf.Clamp(y, 4, height - 27), w, 23);
-            Panel(rect, new Color(.09f,.065f,.042f,.97f), new Color(.46f,.34f,.20f));
-            Label(rect, hudTooltip, 11, Parchment, TextAnchor.MiddleCenter);
+            Panel(rect, new Color(.10f,.092f,.090f,.98f), Bronze);
+            Label(rect, hudTooltip, 11, Letter, TextAnchor.MiddleCenter);
+        }
+
+        private static Rect MainButtonRect(float left, float wide, float height) => new(left + wide - 208, height - 147, 200, 36);
+
+        private void DrawPageButton(Rect r, string title, Color fill, Color ink)
+        {
+            var face = ButtonFace(r, fill, ink * .6f, !DraggingCard);
+            DrawIcon(new Rect(face.x, face.y + 5f, face.width, 26f), palettePage == 0 ? Icon.Right : Icon.Left, ink, 24f);
+            Carved(new Rect(face.x + 2f, face.y + 30f, face.width - 4f, 20f), title, CarvedSize(title, 14, face.width - 10f), ink);
+            if (!DraggingCard && GUI.Button(r, GUIContent.none, GUIStyle.none)) palettePage = 1 - palettePage;
+        }
+
+        /// <summary>A card on the shelf rises a little under the pointer; its hit area never moves.</summary>
+        private void DrawPaletteCard(Rect rect, int kind, float lift, int side, Color sideColor)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            int available = randomHandMode ? AvailableCardCount(localTurn.Side, Shelf[kind]) : int.MaxValue;
+            float grow = 1f + .20f * lift, w = rect.width * grow, h = rect.height * grow;
+            var r = new Rect(rect.center.x - w * .5f, rect.yMax - h - 4f * lift, w, h);
+            var card = new Card(Shelf[kind]);
+            float energy = Mathf.Lerp(IdleEnergy, FullEnergy, lift);
+            if (kind == dragCard || available == 0 || !DrawLeaningCard(1, r, rect.width * 1.2f, card, side, lift, Event.current.mousePosition, face => DrawSpellCard(face, card, Color.clear, 0, side, energy)))
+                DrawSpellCard(r, card, kind == dragCard ? sideColor : Dim(new Color(1f, .84f, .52f), lift * .9f), 0, side, energy);
+            if (!randomHandMode) return;
+            if (available == 0) Rounded(r, new Color(.05f, .035f, .03f, .66f), 6f);
+            var badge = new Rect(r.x + 3f, r.y + 3f, 23f, 18f);
+            Panel(badge, available > 0 ? sideColor : Tile, Ink);
+            Label(badge, available.ToString(), 12, available > 0 ? Ink : Muted, TextAnchor.MiddleCenter, true);
         }
 
         private bool DropCard(int from, bool dragged, Vector2 position, Rect shelf)
         {
-            if (cast != null || from < 0 || from >= Shelf.Length) return false;
+            if (cast != null || from < 0 || from >= Shelf.Length || lessonOpen && !LessonCardOffered(Shelf[from])) return false;
             var card = new Card(Shelf[from]);
             if (randomHandMode&&!CanSpendCard(localTurn.Side,card.Kind)) { RejectHandDrop(); return false; }
             if (!dragged)
@@ -657,41 +717,34 @@ namespace SpellDuel
         internal static Color TeamPaper(int side) => side == 0 ? new Color(.53f,.72f,.81f) :
             side == 1 ? new Color(.87f,.62f,.34f) : Parchment;
 
-        private static void DrawSpellCard(Rect r, Card spell, Color border, int index, int side = -1)
+        /// <summary>The whole card: picture, plate with the name, order number and the main setting.</summary>
+        private static void DrawSpellCard(Rect r, Card spell, Color outline, int index, int side = -1, float energy = IdleEnergy)
         {
-            Color face = TeamPaper(side);
-            Panel(new Rect(r.x + 2, r.y + 3, r.width, r.height), Ink, Ink);
-            Panel(r, face, border);
-            float scale = r.width / CardWidth;
+            if (Event.current.type != EventType.Repaint) return;
+            if (!DrawCardBody(r, spell.Kind, side, outline, energy)) Panel(r, new Color(.17f, .12f, .10f), outline);
             if (r.width < 18) return;
-            string tag = spell.Kind==CardKind.Function?$"×{spell.Function?.Repeat??0}":spell.Kind is CardKind.Split or CardKind.Compress ? Axis(DisplayModifier(spell)) :
-                spell.Black == Modifier.AimAtVial ? "Ц" :
-                spell.Kind == CardKind.Pause ? $"{spell.Strength:0.###}с" :
-                Card.HasDuration(spell.Kind)?$"{spell.Duration:0.#}с":"";
-            if (index > 0) Label(new Rect(r.x + 4 * scale, r.y, r.width * .4f, 16 * scale), index.ToString(),
-                Mathf.Max(6, Mathf.RoundToInt(10 * scale)), CardInk, TextAnchor.MiddleLeft, true);
-            if (tag.Length > 0) Label(new Rect(r.x + r.width * .6f - 3 * scale, r.y, r.width * .4f, 16 * scale),
-                tag, Mathf.Max(6, Mathf.RoundToInt(11 * scale)), CardInk, TextAnchor.MiddleRight, true);
-            var art = new Rect(r.x + r.width * .12f, r.y + r.height * .15f, r.width * .76f, r.height * .32f);
-            int i = System.Array.IndexOf(Shelf, spell.Kind);
-            if (i >= 0||spell.Kind==CardKind.Function)
+            float scale = r.width / CardWidth;
+            int small = Mathf.Max(6, Mathf.RoundToInt(10 * scale));
+            if (index > 0) DrawCardChip(r, index.ToString(), small, false, scale);
+            string tag = spell.Kind == CardKind.Function ? $"×{spell.Function?.Repeat ?? 0}" :
+                spell.Kind is CardKind.Split or CardKind.Compress ? Axis(DisplayModifier(spell)) :
+                spell.Kind == CardKind.Pause ? $"{spell.Strength:0.##} с" :
+                Card.HasDuration(spell.Kind) ? $"{spell.Duration:0.#} с" : "";
+            // In a row the push shows how it is aimed: at the vial or straight ahead.
+            if (spell.Kind == CardKind.Push && (index > 0 || spell.Black == Modifier.AimAtVial))
+                DrawCardMark(r, spell.Black == Modifier.AimAtVial ? Icon.Target : Icon.Right, spell.Black == Modifier.AimAtVial ? Gold : CardLettering, scale);
+            else if (tag.Length > 0 && (index > 0 || spell.Kind == CardKind.Function)) DrawCardChip(r, tag, small, true, scale);
+            if (spell.Kind != CardKind.Function) { DrawCardTitle(r, spell.Kind); return; }
+            var area = CardTitleArea(r);
+            string name = spell.Function?.Name ?? "ƒ";
+            for (int font = TitleSize(r); font >= 6; font--)
             {
-                var icon = CardFaceText(Mathf.Max(8, Mathf.Min(Mathf.RoundToInt(25 * scale), Mathf.FloorToInt(art.height * .78f))));
-                icon.normal.textColor = CardInk;
-                GUI.Label(art, BrowserLabelText(spell.Kind==CardKind.Function?"ƒ":ShelfIcon[i],icon), icon);
+                var style = CardFaceText(font);
+                style.normal.textColor = CardLettering;
+                if (font > 6 && style.CalcSize(new GUIContent(name)).x > area.width) continue;
+                GUI.Label(area, name, style);
+                break;
             }
-            if(spell.Kind==CardKind.Function)
-            {
-                var area=CardTitleArea(r);
-                string name=spell.Function?.Name??"ƒ";
-                for(int font=Mathf.Min(12,Mathf.RoundToInt(r.width*.17f));font>=6;font--)
-                {
-                    var style=CardFaceText(font);style.normal.textColor=CardInk;
-                    if(style.CalcSize(new GUIContent(name)).x<=area.width||font==6)
-                    {GUI.Label(area,name,style);break;}
-                }
-            }
-            else DrawCardTitle(r, spell.Kind);
         }
 
         internal static (string First, string Last) CardTitleLines(CardKind kind) => kind switch
@@ -711,14 +764,16 @@ namespace SpellDuel
             _ => (CardLabel(kind), "")
         };
 
-        // Preserve a separate title area above the timeline strip even on tiny cards.
+        // One narrow line under the picture; tiny cards keep enough room for two syllables.
         internal static Rect CardTitleArea(Rect r)
         {
             float inset = Mathf.Max(1f, r.width * .045f);
-            float top = r.y + r.height * .47f;
             float bottom = r.yMax - Mathf.Max(2, r.height * .065f) - 2;
-            return new Rect(r.x + inset, top, r.width - 2 * inset, Mathf.Max(0, bottom - top));
+            float tall = Mathf.Max(r.height * .150f, Mathf.Min(17f, r.height * .42f));
+            return new Rect(r.x + inset, bottom - tall, r.width - 2 * inset, tall);
         }
+
+        private static int TitleSize(Rect r) => Mathf.Clamp(Mathf.RoundToInt(r.width * (r.width > 120f ? .098f : .18f)), 9, r.width > 120f ? 40 : 12);
 
         private static readonly System.Collections.Generic.Dictionary<int, GUIStyle> CardFaceStyles = new();
         private static GUIStyle CardFaceText(int size)
@@ -726,13 +781,12 @@ namespace SpellDuel
             if (!CardFaceStyles.TryGetValue(size, out var style))
             {
                 // Default IMGUI label padding was as large as the compact title height.
-                style = new GUIStyle(GUI.skin.label)
+                style = WithInterfaceFont(new GUIStyle(GUI.skin.label)
                 {
-                    font = BrowserHudFont() ?? GUI.skin.font,
-                    fontSize = size, alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold,
+                    fontSize = size, alignment = TextAnchor.MiddleCenter,
                     padding = new RectOffset(0,0,0,0), margin = new RectOffset(0,0,0,0),
                     clipping = TextClipping.Clip, wordWrap = false, fixedWidth = 0, fixedHeight = 0
-                };
+                }, size, true);
                 CardFaceStyles.Add(size, style);
             }
             if(BrowserHudFont()!=null)style.font=BrowserHudFont();
@@ -747,10 +801,10 @@ namespace SpellDuel
             var (first, last) = CardTitleLines(kind);
             // Prefer a whole word when it fits at the same size; otherwise use a
             // Russian syllable break. Measure BOTH line height and width.
-            for (int size = Mathf.Clamp(Mathf.RoundToInt(r.width * .18f), 9, 12); size >= 6; size--)
+            for (int size = TitleSize(r); size >= 6; size--)
             {
                 var measured = measure(whole, size);
-                if (measured.x <= area.width && measured.y <= area.height)
+                if (measured.x <= area.width * (size > 10 ? .94f : 1f) && measured.y <= area.height)
                     return (size, whole, "", measured.y);
                 if (last.Length == 0) continue;
                 var one = measure(first, size);
@@ -782,7 +836,7 @@ namespace SpellDuel
             if (fit.Size == 0) return;
             Rect area = CardTitleArea(r);
             var style = CardFaceText(fit.Size);
-            style.normal.textColor = CardInk;
+            style.normal.textColor = CardLettering;
             if (fit.Last.Length == 0)
                 GUI.Label(area, fit.First, style);
             else
@@ -794,8 +848,24 @@ namespace SpellDuel
         }
 
         private static string Axis(Modifier black) => black == Modifier.AxisZ ? "Z" : black == Modifier.AxisY ? "Y" : "X";
-        private static Rect ShelfButton(Rect r, int i)
+        /// <summary>Shelf indexes on screen now: a page of the hand, or only the cards of the current lesson.</summary>
+        private int[] VisiblePalette()
         {
+            if (lessonOpen) return System.Array.ConvertAll(CurrentLesson.Hand, kind => System.Array.IndexOf(Shelf, kind));
+            int first = palettePage * BasePaletteCount;
+            return PaletteOrder[first..Mathf.Min(Shelf.Length, first + BasePaletteCount)];
+        }
+
+        private Rect ShelfButton(Rect r, int i)
+        {
+            if (lessonOpen)
+            {
+                var hand = CurrentLesson.Hand;
+                int at = System.Array.IndexOf(hand, Shelf[i]);
+                float cell = CardWidth + 14f;
+                return at < 0 ? new Rect(-9999f, -9999f, 1f, 1f) :
+                    new Rect(r.center.x + (at - (hand.Length - 1) * .5f) * cell - CardWidth * .5f, r.y, CardWidth, r.height);
+            }
             int slot=System.Array.IndexOf(PaletteOrder,i)%BasePaletteCount;
             float w=Mathf.Min(CardWidth*(r.height/CardHeight),r.width/BasePaletteCount-3f);
             return new Rect(r.x+(slot+.5f)*(r.width/BasePaletteCount)-w*.5f,r.y,w,r.height);
@@ -808,28 +878,13 @@ namespace SpellDuel
             GUI.color = last;
         }
 
-        private static void Panel(Rect r, Color fill, Color border)
-        {
-            GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, border, 0, 7);
-            var inner = new Rect(r.x + 1, r.y + 1, r.width - 2, r.height - 2);
-            GUI.DrawTexture(inner, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0, fill, 0, 6);
-        }
-
-        private static bool Button(Rect r, string text, Color fill, Color color, bool enabled)
-        {
-            Panel(r, fill, color * .55f);
-            Label(r, text, 13, color, TextAnchor.MiddleCenter, true);
-            return enabled && GUI.Button(r, GUIContent.none, GUIStyle.none);
-        }
-
         private static readonly System.Collections.Generic.Dictionary<(int, TextAnchor, bool), GUIStyle> Styles = new();
         private static GUIStyle LabelStyle(int size, TextAnchor align, bool bold)
         {
             var key = (size, align, bold);
             if (!Styles.TryGetValue(key, out var style))
             {
-                style = new GUIStyle(GUI.skin.label) { font = BrowserHudFont() ?? GUI.skin.font, fontSize = size, alignment = align,
-                    fontStyle = bold ? FontStyle.Bold : FontStyle.Normal, clipping = TextClipping.Clip };
+                style = WithInterfaceFont(new GUIStyle(GUI.skin.label) { fontSize = size, alignment = align, clipping = TextClipping.Clip }, size, bold);
                 Styles.Add(key, style);
             }
             return style;

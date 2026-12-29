@@ -85,7 +85,7 @@ namespace SpellDuel
         private Rect FunctionStrip(float left)=>SelectedCard?new Rect(AimControlsRect(left).x,AimControlsRect(left).yMax+5,208,34):new Rect(left,91,208,34);
         private Rect FunctionPopup(float left)
         {var strip=FunctionStrip(left);return new Rect(strip.x,strip.yMax+4,208,156);}
-        private bool FunctionToolsVisible=>cast==null&&CanEditLane(lane)&&(cards[lane].Count>0||functionClipboard.HasValue);
+        private bool FunctionToolsVisible=>advancedHud&&cast==null&&CanEditLane(lane)&&(cards[lane].Count>0||functionClipboard.HasValue);
         private bool OverFunctionControls(Vector2 point,float left)=>FunctionToolsVisible&&
             (FunctionStrip(left).Contains(point)||functionRangeOpen&&FunctionPopup(left).Contains(point));
 
@@ -130,7 +130,7 @@ namespace SpellDuel
             Pick(28,"Начало",ref functionFrom,0,functionTo);
             Pick(54,"Конец",ref functionTo,functionFrom,maximum);
             GUI.SetNextControlName(FunctionNameField);
-            functionName=GUI.TextField(new Rect(popup.x+8,popup.y+82,192,25),functionName,SpellFunctions.MaxName);
+            functionName=TextBox(new Rect(popup.x+8,popup.y+82,192,25),functionName,SpellFunctions.MaxName);
             functionTextFocused=GUI.GetNameOfFocusedControl()==FunctionNameField;
             if(Button(new Rect(popup.x+8,popup.y+115,192,31),"Свернуть в функцию",Tile,Parchment,true))
                 CollapseFunction(lane,functionFrom,functionTo,functionName);
@@ -143,9 +143,9 @@ namespace SpellDuel
             {functionEditLane=lane;functionEditIndex=selected;functionEditName=card.Function.Name;}
             Panel(r,new Color(.13f,.094f,.063f,.93f),new Color(.41f,.29f,.16f));
             DrawInspectorHandle(r);
-            Label(new Rect(r.x+25,r.y+3,158,23),"ƒ ИМЕНОВАННАЯ ФУНКЦИЯ",12,Parchment,TextAnchor.MiddleCenter,true);
+            Label(new Rect(r.x+25,r.y+3,158,23),"ƒ Именованная функция",12,Parchment,TextAnchor.MiddleCenter,true);
             GUI.SetNextControlName(FunctionEditField);
-            functionEditName=GUI.TextField(new Rect(r.x+7,r.y+29,151,25),functionEditName,SpellFunctions.MaxName);
+            functionEditName=TextBox(new Rect(r.x+7,r.y+29,151,25),functionEditName,SpellFunctions.MaxName);
             if(Button(new Rect(r.x+162,r.y+29,38,25),"✓",Tile,Parchment,!string.IsNullOrWhiteSpace(functionEditName)))
                 EditFunction(functionEditName,card.Function.Repeat);
             functionTextFocused=GUI.GetNameOfFocusedControl()==FunctionEditField;

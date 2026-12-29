@@ -50,9 +50,7 @@ namespace SpellDuel
         private int CardPanelFont(int size,int side)=>Mathf.Max(8,Mathf.RoundToInt(size*CardPanelScale(side)));
         private bool CardPanelButton(Rect rect,string text,Color fill,Color color,bool enabled)
         {
-            Panel(rect,fill,color*.55f);
-            Label(rect,text,13,color,TextAnchor.MiddleCenter,true);
-            return enabled&&GUI.Button(rect,GUIContent.none,GUIStyle.none);
+            return Button(rect,text,fill,color,enabled);
         }
         private void LoadCardPanelLayout()
         {
@@ -82,12 +80,12 @@ namespace SpellDuel
             }
             PlayerPrefs.SetInt(CardLayoutPrefix+"Front",rowPanelFront);PlayerPrefs.Save();
         }
-        private static Rect BaseHandHeader(float left,float wide,float height)=>new(left,height-157,wide,44);
-        private static Rect BaseHandShelf(float width,float height)=>new((width-750)*.5f,height-104,750,CardHeight);
-        private static Rect BaseHandPage(Rect shelf)=>new(shelf.x-94,shelf.y+14,84,54);
+        private static Rect BaseHandHeader(float left,float wide,float height)=>new(left,height-149,wide,40);
+        private static Rect BaseHandShelf(float width,float height)=>new((width-884)*.5f+4,height-104,884,CardHeight);
+        private static Rect BaseHandPage(Rect shelf)=>new(shelf.x-92,shelf.y+14,84,56);
         private (Rect Grip,Rect Resize,Rect Reset) RowHandleRects(float left,float wide,float height,int side)
         {
-            var p=FlatSidePanel(left*2+wide,height,side,sideLanes[side].Count,LongestRow(side));
+            var p=BaseSidePanel(left*2+wide,side);
             var header=CardPanelRect(new Rect(p.x+4,p.y-25,90,24),side);
             header.width=Mathf.Min(100,90*CardPanelScale(side));
             // A selected card's inspector always wins. Keep all controls together,
@@ -106,14 +104,14 @@ namespace SpellDuel
         {
             if(BaseHandHeader(left,wide,height).Contains(point))return true;
             var shelf=BaseHandShelf(width,height);
-            if(BaseHandPage(shelf).Contains(point))return true;
-            for(int i=palettePage*BasePaletteCount;i<Mathf.Min(Shelf.Length,(palettePage+1)*BasePaletteCount);i++)
-                if(ShelfButton(shelf,PaletteOrder[i]).Contains(point))return true;
+            if(!lessonOpen&&BaseHandPage(shelf).Contains(point))return true;
+            foreach(int i in VisiblePalette())
+                if(ShelfButton(shelf,i).Contains(point))return true;
             return false;
         }
         private bool OverRowHandles(Vector2 point,float left,float wide,float height)
         {
-            if(!showFlatCards)return false;
+            if(!showFlatCards||!advancedHud)return false;
             for(int side=0;side<2;side++)
             {
                 var h=RowHandleRects(left,wide,height,side);
@@ -122,7 +120,7 @@ namespace SpellDuel
             return false;
         }
         private bool OverCardUI(Vector2 point,float width,float left,float wide,float height)=>
-            OverOnlineAiInvite(point,width)||OverFlatControl(point)||OverRowHandles(point,left,wide,height)||OverHandControl(point,width,left,wide,height)||
+            OverOnlineAiInvite(point,width)||OverFlatControl(point)||storyRect.Contains(point)||lessonRect.Contains(point)||OverRowHandles(point,left,wide,height)||OverHandControl(point,width,left,wide,height)||
             ReplayBarRect(left,wide,height).Contains(point)||OverLoopFlags(point,left,wide,height);
         private void CancelCardLayout(bool restore)
         {
@@ -132,7 +130,7 @@ namespace SpellDuel
         }
         private void HandleCardLayoutGesture(float width,float height,float left,float wide)
         {
-            if(!showFlatCards){CancelCardLayout(true);return;}
+            if(!showFlatCards||!advancedHud){CancelCardLayout(true);return;}
             var e=Event.current;
             if(cardLayoutGesture!=0)
             {
@@ -189,9 +187,9 @@ namespace SpellDuel
             {
                 int side=layer==0?1-rowPanelFront:rowPanelFront;
                 var h=RowHandleRects(left,wide,height,side);Color tint=side==0?Blue:Gold;
-                Panel(h.Grip,Tile,tint);Label(h.Grip,"⠿",CardPanelFont(16,side),tint,TextAnchor.MiddleCenter,true);
-                Panel(h.Resize,Tile,tint);Label(h.Resize,"◢",CardPanelFont(12,side),tint,TextAnchor.MiddleCenter,true);
-                Panel(h.Reset,Tile,tint);Label(h.Reset,"↺",CardPanelFont(13,side),tint,TextAnchor.MiddleCenter,true);
+                Panel(h.Grip,Tile,tint);DrawIcon(h.Grip,Icon.Grip,tint,16);
+                Panel(h.Resize,Tile,tint);DrawIcon(h.Resize,Icon.Corner,tint,14);
+                Panel(h.Reset,Tile,tint);DrawIcon(h.Reset,Icon.Undo,tint,14);
                 string name=side==0?"синих":"янтарных";
                 RequestHudTooltip(h.Grip,"Переместить ряды "+name);
                 RequestHudTooltip(h.Resize,"Размер: в стороны — ширина, вверх/вниз — высота · "+name);

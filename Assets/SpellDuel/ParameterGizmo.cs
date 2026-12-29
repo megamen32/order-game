@@ -49,7 +49,8 @@ namespace SpellDuel
         }
         private Rect AimControlsRect(float left)
         {
-            float h=SelectedCard?InspectorHeight(cards[lane][selected],WaveIsEmitter(cards[lane][selected])):99;
+            float h=SelectedCard&&!advancedHud&&cards[lane][selected].Kind!=CardKind.Function?SimpleInspectorHeight(cards[lane][selected]):
+                SelectedCard?InspectorHeight(cards[lane][selected],WaveIsEmitter(cards[lane][selected])):99;
             return InspectorPlacement(left,Screen.width/HudScale,Screen.height/HudScale,h,inspectorShift,functionRangeOpen);
         }
         private bool OverAimControls(Vector2 point, float left) => SelectedCard && AimControlsRect(left).Contains(point)||OverFunctionControls(point,left);
@@ -248,6 +249,23 @@ namespace SpellDuel
             }
         }
 
+        private static GUIStyle sliderRail,sliderBead;
+        private static float BeadSlider(Rect slider,float value,float least,float most)
+        {
+            // The skin only handles the pointer; the groove and the bead are drawn over it.
+            const float bead=14f;
+            sliderRail??=new GUIStyle(GUI.skin.horizontalSlider){normal={background=null},hover={background=null},active={background=null},focused={background=null},padding=new RectOffset(0,0,0,0)};
+            sliderBead??=new GUIStyle(GUI.skin.horizontalSliderThumb){normal={background=null},hover={background=null},active={background=null},focused={background=null},fixedWidth=bead,padding=new RectOffset(0,0,0,0)};
+            float changed=GUI.HorizontalSlider(slider,value,least,most,sliderRail,sliderBead);
+            if(Event.current.type!=EventType.Repaint)return changed;
+            float x=Mathf.Lerp(slider.x+bead*.5f,slider.xMax-bead*.5f,Mathf.InverseLerp(least,most,value)),y=slider.center.y;
+            var groove=new Rect(slider.x,y-4.5f,slider.width,9f);
+            if(!DrawPlate(groove,Plate.Field,new Color(.045f,.040f,.041f,.95f),Steel))Fill(groove,new Color(.04f,.035f,.035f,.9f));
+            if(x>slider.x+4f)Fill(new Rect(slider.x+2f,y-1.5f,x-slider.x-2f,3f),new Color(.62f,.15f,.075f));
+            DrawBead(new Vector2(x,y),bead+3f,GUI.enabled);
+            return changed;
+        }
+
         private void DrawParameterSlider(Rect slider,int index,float value,bool enabled)
         {
             if(!SelectedCard)return;
@@ -260,7 +278,7 @@ namespace SpellDuel
             float shown=Mathf.Clamp(scalarDragging&&scalarIndex==index?scalarPreview:value,bounds.Min,bounds.Max);
             bool oldEnabled=GUI.enabled;
             GUI.enabled=oldEnabled&&enabled&&(!scalarDragging||scalarIndex==index);
-            float changed=GUI.HorizontalSlider(slider,shown,bounds.Min,bounds.Max);
+            float changed=BeadSlider(slider,shown,bounds.Min,bounds.Max);
             GUI.enabled=oldEnabled;
             if(enabled&&(!scalarDragging||scalarIndex==index)&&!Mathf.Approximately(changed,shown))
             {
@@ -387,6 +405,12 @@ namespace SpellDuel
             if(card.Kind==CardKind.Function){DrawFunctionInspector(AimControlsRect(left),card);return;}
             SyncParameterEditor(card);
             var r = AimControlsRect(left);
+            if (!advancedHud)
+            {
+                DrawSimpleInspector(r, card);
+                UpdateParameterFieldFocus();
+                return;
+            }
             bool position = HasPosition(card);
             bool push = card.Kind == CardKind.Push;
             bool xyz = position;

@@ -393,10 +393,12 @@ namespace SpellDuel
             var neckCube = new BodyState(1, SpellModel.Vial(1) + new Unity.Mathematics.float3(.65f, .68f, 0),
                 Unity.Mathematics.float3.zero, Unity.Mathematics.quaternion.identity);
             using (var separated = ArenaSimulation.Begin(new[] { opening[1], neckCube }, Array.Empty<Lane>()))
+            using (var alone = ArenaSimulation.Begin(new[] { opening[1] }, Array.Empty<Lane>()))
             {
-                separated.Advance(6);
-                foreach (var frame in separated.Trace.Frames)
-                    Require(Mathf.Abs(frame[0].Velocity.x) < .07f && Mathf.Abs(frame[0].Velocity.z) < .07f,
+                // A vial sways a little on its pedestal by itself, so compare with the same vial without a cube.
+                separated.Advance(6); alone.Advance(6);
+                for (int tick = 0; tick < separated.Trace.Frames.Count && tick < alone.Trace.Frames.Count; tick++)
+                    Require(Unity.Mathematics.math.distance(separated.Trace.Frames[tick][0].Velocity, alone.Trace.Frames[tick][0].Velocity) < .01f,
                         "A cube beside the narrow neck must not strike an invisible box corner.");
             }
             var strikingCube = new BodyState(1, SpellModel.Vial(1) + new Unity.Mathematics.float3(.73f, .15f, 0),
@@ -453,9 +455,9 @@ namespace SpellDuel
 
 
 
-            var lastFrame = attack.Frames[attack.Frames.Count - 1];
-            int struck = lastFrame[0].Id == SpellModel.VialId(-1) ? 0 : 1;
-            var landing = lastFrame[struck].Position;
+            // The recording goes on after the break and ends with shards, so look at the last frame with the whole vial.
+            var landing = attack.Frames.Take(attack.BreakTick(0) + 1).Last(frame => frame.Any(body => body.Id == SpellModel.VialId(-1)))
+                .First(body => body.Id == SpellModel.VialId(-1)).Position;
             Require(Mathf.Abs(landing.x) < ArenaSimulation.FloorSize.x * .5f - .18f &&
                     Mathf.Abs(landing.z - ArenaSimulation.FloorCenter.z) < ArenaSimulation.FloorSize.z * .5f - .18f &&
                     landing.y > .05f, "The default attack breaks the vial at a point above the visible tabletop.");
@@ -605,6 +607,7 @@ namespace SpellDuel
             Require(roundPieces.Frames[0].Count == 6 && roundPieces.Frames[4][2].CutAxes == 6,
                 "Quarter-sphere shapes must be realized by the Unity solver and keep both cuts in the trace.");
             OpenArena();
+            InterfaceChecks.Run();
             Debug.Log("SPELL_DUEL_SMOKE_OK");
         }
 

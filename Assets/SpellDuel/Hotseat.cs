@@ -112,8 +112,8 @@ namespace SpellDuel
         private const float TurnBannerDuration=1.5f;
         private void AnnounceLocalTurn() => turnBannerUntil=Time.unscaledTime+TurnBannerDuration;
         internal static bool TurnBannerVisible(float now,float until) => now<until;
-        private string ActiveSideName() => onlineMode ? (OnlineOwnTurn?"СОБЕРИТЕ ЗАКЛИНАНИЕ":"ВЫ ГОТОВЫ") : aiMode ? localTurn.Side==0?"ВАШ ХОД":"ХОД ИИ" :
-            localTurn.Side==0?"ХОД СИНИХ":"ХОД ЯНТАРНЫХ";
+        private string ActiveSideName() => onlineMode ? (OnlineOwnTurn?"Собери заклинание":"Твои ряды отправлены") : aiMode ? localTurn.Side==0?"Твой ход":"Ход ИИ" :
+            localTurn.Side==0?"Ход синих":"Ход янтарных";
         private void DrawTurnIndicator(float width)
         {
             var color=localTurn.Side==0?Blue:Gold;
@@ -125,8 +125,8 @@ namespace SpellDuel
             }
             else
             {
-                Panel(pill,new Color(.10f,.075f,.052f,.97f),color);
-                Label(pill,TurnLabel(),15,color,TextAnchor.MiddleCenter,true);
+                DrawStatusPill(width,Icon.Clock,TurnLabel(),color);
+                if(!onlineMode&&!TurnBannerVisible(Time.unscaledTime,turnBannerUntil))DrawForecast(width,68);
             }
             float noticeY=DrawOnlineAiInvite(width);
             if(onlineMode&&!string.IsNullOrEmpty(onlineNotice))
@@ -139,15 +139,14 @@ namespace SpellDuel
             if(onlineMode&&onlineState?.status!="planning")return;
             if(!TurnBannerVisible(Time.unscaledTime,turnBannerUntil))return;
             var banner=new Rect(width*.5f-165,106,330,67);
-            Panel(banner,new Color(.085f,.06f,.04f,.93f),color);
-            Fill(new Rect(banner.x,banner.y+1,banner.width,3),color);
+            Window(banner,color);
             Label(new Rect(banner.x+7,banner.y+5,banner.width-14,36),ActiveSideName(),24,color,TextAnchor.MiddleCenter,true);
             Label(new Rect(banner.x+7,banner.y+40,banner.width-14,20),$"Ход {localTurn.Number} · 60 секунд",
                 12,Parchment,TextAnchor.MiddleCenter);
         }
         private SandboxPresets.Scenario sandboxBeforeHotseat;
         private string turnToken;
-        private bool CanEditSide(int side) => side>=0 && side<2 && (onlineMode ? OnlineCanEdit(side) : !hotseatMode || localTurn.CanEdit(side) && !(aiMode && side==1));
+        private bool CanEditSide(int side) => side>=0 && side<2 && (lessonOpen ? side==0 : onlineMode ? OnlineCanEdit(side) : !hotseatMode || localTurn.CanEdit(side) && !(aiMode && side==1));
         private bool CanEditLane(int target) => target>=0 && target<cards.Count && CanEditSide(laneSides[target]);
 
         private bool OpponentPanelDrop(Vector2 pointer)
@@ -165,7 +164,7 @@ namespace SpellDuel
 
         private void StartHotseat(bool artificial = false, bool randomHand = false, bool externalAi = false)
         {
-            if (hotseatMode) return;
+            if (hotseatMode || lessonOpen) return;
             SaveLastSession();
             // The live lists will be replaced; take a deep immutable copy first.
             var snapshot=Lanes();
@@ -355,7 +354,7 @@ namespace SpellDuel
                 cards[left].Count==1 && cards[right].Count==0 && ReferenceEquals(shared,CurrentReplay);
             EndLocalTurn();
             valid &= localTurn.Side==1 && localTurn.Number==2 && !replayPlaying &&
-                TurnBannerVisible(Time.unscaledTime,turnBannerUntil)&&ActiveSideName()=="ХОД ЯНТАРНЫХ" &&
+                TurnBannerVisible(Time.unscaledTime,turnBannerUntil)&&ActiveSideName()=="Ход янтарных" &&
                 !InsertPaletteAt(left,1,new Card(CardKind.Push)) &&
                 InsertAt(right,0,new Card(CardKind.CreateSphere)) &&
                 !MovePlacedCard(right,0,left,0) && cards[left].Count==1 && cards[right].Count==1;
