@@ -30,7 +30,8 @@ class PushVectorUIContract(unittest.TestCase):
         self.assertIn('card.WithModifier(Modifier.None).WithDirection(coordinates)',detailed)
         self.assertIn('gizmoOriginal.WithModifier(Modifier.None).WithDirection(gizmoOffset)',draft)
         self.assertIn('if(SelectedPushLocked)return false;',detailed)
-        self.assertIn('gizmo[i].SetActive(visible && !SelectedPushLocked)',detailed)
+        self.assertIn('float length = visible && !SelectedPushLocked ? AxisGizmoLength(target, i) : 0f;',detailed)
+        self.assertIn('gizmo[i].SetActive(length > 0f)',detailed)
         self.assertNotIn('ChoosePushMode(',detailed)
 
 if __name__ == '__main__': unittest.main()
