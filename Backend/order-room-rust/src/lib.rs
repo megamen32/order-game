@@ -80,6 +80,24 @@ impl Rules {
         }
         Ok(())
     }
+    fn accepts_starting_hand(&self, hand:&[&str])->bool {
+        if self.mode==DeckMode::All { return hand.is_empty(); }
+        if hand.len()!=HAND_SIZE || !hand.iter().all(|c|self.allowed.contains(c)){return false;}
+        if self.legacy_cards() {
+            return hand[..2].iter().all(|c|SHELF[..2].contains(c))
+                && hand[2]=="Push" && hand[3]=="Pause"
+                && hand[4..].iter().all(|c|SHELF[2..].contains(c));
+        }
+        if !hand[..2].iter().all(|c|CREATOR_KINDS.contains(c)){return false;}
+        let mut i=2;
+        for required in ["Push","Pause"] {
+            if self.allowed.contains(required) {
+                if hand[i]!=required {return false;}
+                i+=1;
+            }
+        }
+        true
+    }
     /// Uniform draws with replacement, consuming independently supplied secret
     /// entropy per seat. No room seed is exposed in any view.
     /// The caller is responsible for a CSPRNG and sufficiently many words.
@@ -189,11 +207,7 @@ impl Room {
         rules.compatible(&versions,&versions)?;
         if base.len() > MAX_SNAPSHOT { return Err(Error::OversizedSnapshot); }
         for hand in &hands {
-            match rules.mode {
-                DeckMode::All if !hand.is_empty()=>return Err(Error::InvalidHand),
-                DeckMode::Random if hand.len()!=HAND_SIZE || !hand.iter().all(|c|rules.allowed.contains(c))=>return Err(Error::InvalidHand),
-                _=>(),
-            }
+            if !rules.accepts_starting_hand(hand) {return Err(Error::InvalidHand);}
         }
         Ok(Self { versions,rules,phase:0,revision:2,planning_revision:2,base,hands,
             turns:[None,None],history:vec![],status:Status::Planning,verdicts:[None,None] })
