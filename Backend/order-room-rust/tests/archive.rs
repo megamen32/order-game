@@ -278,3 +278,30 @@ fn restart_finishes_only_exact_pre_reserved_archive_move() {
     assert!(!active.exists());
     assert!(Registry::recover(store, late).is_ok());
 }
+
+#[test]
+fn pending_move_with_changed_source_refuses_without_discard() {
+    let f = Fixture::new();
+    let store = f.store(4, 16 * 1024 * 1024);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
+    let host = r.create(&v(), 1000).unwrap();
+    let code = host["state"]["code"].as_str().unwrap();
+    let late = 1000 + 31 * 60 * 1000;
+    r.archive_expired(late, 4).unwrap();
+    drop(r);
+    drop(store);
+    let active = f.0.join(format!("{code}.json"));
+    let cold = f.0.join("cold-archive").join(format!("{code}.json"));
+    fs::rename(&cold, &active).unwrap();
+    fs::write(&active, b"changed synthetic record").unwrap();
+    assert!(FileRoomStore::open_with_archive(
+        &f.0,
+        ArchiveConfig {
+            max_records: 4,
+            max_bytes: 16 * 1024 * 1024
+        }
+    )
+    .is_err());
+    assert_eq!(fs::read(active).unwrap(), b"changed synthetic record");
+    assert!(!cold.exists());
+}

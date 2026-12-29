@@ -125,16 +125,22 @@ filesystem and under the same exclusive owner. There are no automatic
 production defaults, no retention duration invented beyond the existing
 protocol-2 TTL, and no CLI, HTTP or environment switch enabling this policy
 in the room binary. Both count and total encoded room-record bytes must fit
-the configured archive allowance. Metadata markers are excluded from that
-record-byte count.
+the configured archive allowance. The independent durable reservation index
+is also hard-bounded at 100,000 identities and 16 MiB canonical encoded
+metadata, not part of the room-record byte budget. Metadata markers are
+excluded from that record-byte count. These are source safety bounds, not
+chosen production retention or budget values.
 
 The paired checksummed archive identity markers bind the active store to
-its archive. Once present, default store open refuses; opt-in reopen must
-match both markers and validate the bounded archive inventory. A missing,
-corrupt, mismatched or incomplete marker fails closed, not repaired
-automatically. Never remove these identities to reset admission. If creation
-of the paired markers is interrupted, operator reconciliation is required
-before use. As with the active store, exclusive trusted directories and one
+its archive. A checksummed exact reservation index in the active store binds
+each archived room key to its canonical record SHA-256 and length. Once
+present, default store open refuses; opt-in reopen must match both markers
+and validate the bounded index and archive inventory. A missing, corrupt,
+mismatched or incomplete marker/index fails closed, not repaired
+automatically. Never remove these identities to reset admission. If initial
+creation of identity/index metadata is interrupted, operator reconciliation
+is required before use. If the archive has any records, recovery requires
+the existing checksummed wall-clock high-water even with zero active files. As with the active store, exclusive trusted directories and one
 live store instance are required.
 
 Trusted maintenance can call `Registry::archive_expired(now, max_rooms)`
@@ -143,12 +149,19 @@ batch limit. It first validates the selected batch against the archive
 count and byte budget. Insufficient budget refuses the batch without moving
 any room. Each move atomically renames the exact canonical room record on
 the same filesystem, fsyncs both directories and verifies exact readback.
-No existing archived path may be overwritten. Any uncertain move blocks
-further registry access until restart/recovery validates both directories.
-Previously acknowledged moves remain archived even if a later record fails.
-There is never automatic deletion, overwrite or ID reuse: archived keys are
-checked before any active CAS, and active/recent inventory entries are
-released only after durable move acknowledgement. A budget-exhausted archive
+No existing archived path may be overwritten. The exact key reservation
+is fsynced in the independent root index before rename. Any uncertain move
+blocks further registry access until restart/recovery validates both
+directories. Recovery finishes only an already-reserved move whose exact
+source hash/length still match and destination is absent; missing both
+records, duplicate paths or a changed record refuse without guessing or
+discard. Previously acknowledged moves remain archived even if a later
+record fails. An accidentally missing archived record cannot silently
+release its key: the independent reservation is still present. There is
+never automatic deletion, overwrite or ID reuse within the exclusive
+trusted-directory contract; active CAS checks the reserved identities, and
+active/recent inventory entries are released only after durable move
+acknowledgement. A budget-exhausted archive
 requires an explicitly larger approved budget or an independently reviewed
 operator archival policy; it cannot silently discard history.
 
