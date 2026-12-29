@@ -1338,11 +1338,8 @@ namespace SpellDuel
             var oldBranch=data[0];
             var afterSplit=DuelPrototype.PartitionPath(oldBranch,150,false,default,past,future);
             Require(afterSplit.Past==oldBranch.Count&&afterSplit.Future==0,"Ended root branch entirely past.");
-            Require(DuelPrototype.NeedsReplayBuffer(false,0,.1f,true)&&
-                !DuelPrototype.NeedsReplayBuffer(false,0,.25f,true)&&
-                DuelPrototype.NeedsReplayBuffer(false,.2f,.21f,false)&&
-                !DuelPrototype.NeedsReplayBuffer(true,0,0,true),
-                "A small initial and refill buffer waits only for incomplete live traces.");
+            Require(AdaptiveReplayClock.VerifySamples(),
+                "Live replay slows continuously at a bounded real frontier, recovers at the requested setting, and never catches up missing time.");
             var arenaRoot=new GameObject("Trajectory and world-card test");
             try
             {
