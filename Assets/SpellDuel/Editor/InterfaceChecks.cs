@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEngine;
 
@@ -16,6 +17,8 @@ namespace SpellDuel
         public static void Run()
         {
             LessonsSmoke();
+            LessonAimAndRestoreSmoke();
+            PushPlanningSmoke();
             CardNotesSmoke();
             RoundStorySmoke();
             CombatVisualsSmoke();
@@ -67,6 +70,38 @@ namespace SpellDuel
             }
         }
 
+        public static void LessonAimAndRestoreSmoke()
+        {
+            var room = new GameObject("Lesson aim and restore check");
+            string scratch = Path.Combine(Path.GetTempPath(), "order-lesson-smoke-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(scratch);
+            try
+            {
+                var arena = room.AddComponent<DuelPrototype>();
+                arena.InitializeArena();
+                Require(arena.VerifyLessonAimAndRestore(scratch), "Lesson must accept the real explicit-vector target action and restore sandbox rows/tick.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(room);
+                Directory.Delete(scratch, true);
+            }
+            Debug.Log("ORDER_LESSON_EXPLICIT_AIM_RESTORE_OK");
+        }
+
+        public static void PushPlanningSmoke()
+        {
+            var room = new GameObject("Push planning interaction check");
+            try
+            {
+                var arena = room.AddComponent<DuelPrototype>();
+                var camera = arena.InitializeArena();
+                Require(arena.VerifyPushPlanning(camera), "One vector, aim suggestion, manual edits and lock state agree.");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(room); }
+            Debug.Log("ORDER_PUSH_PLANNING_INTERACTION_OK");
+        }
+
         public static void CardNotesSmoke()
         {
             foreach (CardKind kind in Enum.GetValues(typeof(CardKind)))
@@ -88,6 +123,10 @@ namespace SpellDuel
             Require(Story(Rows(ball)).Contains("никто не толкнул"), "An untouched item asks for a push.");
             Require(Story(Rows(new Card(CardKind.Push), ball)).Contains("раньше предмета"), "A push before its item is explained.");
             Require(Story(Rows(ball, new Card(CardKind.Push))).Contains("В цель"), "A straight push suggests aiming.");
+            Require(Story(Rows(ball, new Card(CardKind.Push, direction: new Unity.Mathematics.float3(2, 0, 0)))).Contains("В цель"),
+                "An explicit default direction is still straight.");
+            Require(!Story(Rows(ball, new Card(CardKind.Push, direction: new Unity.Mathematics.float3(0, 0, 1)))).Contains("Обычный толчок"),
+                "An explicit nondefault vector must not be described as a straight push.");
             Require(Story(Rows(ball, new Card(CardKind.Push, Modifier.AimAtVial))).Contains("попал в склянку"), "A hit names its item and speed.");
             Debug.Log("ORDER_ROUND_STORY_OK");
         }
