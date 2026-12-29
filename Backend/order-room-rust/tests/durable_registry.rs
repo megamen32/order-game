@@ -265,3 +265,20 @@ fn revoked_and_expired_grants_never_revive() {
         403
     );
 }
+
+#[test]
+fn canonical_digit_corruption_of_clock_watermark_refuses_recovery() {
+    let f = Fixture::new();
+    let mut r = f.open(1000);
+    r.create(&v(), 1000).unwrap();
+    r.list(&v(), 2000).unwrap();
+    let path = f.0.join("clock.json");
+    let mut clock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // A lower integer is still syntactically valid canonical JSON; retaining
+    // the old checksum must fail closed even when now exceeds both values.
+    clock["record"]["wallHighWaterMs"] = json!(1500);
+    fs::write(&path, serde_json::to_vec(&clock).unwrap()).unwrap();
+    assert_eq!(r.list(&v(), 3000).unwrap_err().0, 503);
+    drop(r);
+    assert!(Registry::recover(Arc::new(FileRoomStore::open(&f.0).unwrap()), 3000).is_err());
+}
