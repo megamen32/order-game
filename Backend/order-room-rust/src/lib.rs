@@ -4,7 +4,7 @@
 //! inside this crate. The adapter must supply authenticated seats and
 //! validated canonical scenarios; the trusted rules engine supplies results.
 //! This is an intermediate source candidate, not an HTTP server.
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap,BTreeSet};
 
 pub const SHELF: [&str; 22] = [
     "CreateCube", "CreateSphere", "Push", "Split", "Compress", "Grow",
@@ -23,7 +23,7 @@ pub const MAX_HISTORY_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
     UnsupportedRules, VersionMismatch, InvalidRules, InsufficientEntropy,
-    InvalidHand, StalePhase, StaleRevision, AlreadyCommitted, NotPlanning,
+    InvalidHand, CardUnavailable, StalePhase, StaleRevision, AlreadyCommitted, NotPlanning,
     NotReady, UnsupportedEngine, OversizedScenario, OversizedSnapshot,
     HistoryLimit, RevisionOverflow,
 }
@@ -127,13 +127,24 @@ pub trait DeterministicEngine {
     fn resolve(&self, base: &[u8], turns: [&[u8]; 2], horizon: u32) -> Result<Resolution, Error>;
 }
 
+/// The transport parser must validate canonical scenario structure, ownership,
+/// versions and expanded nested-function counts before returning this value.
+/// Only a server-controlled implementation may be installed.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct SealedPhase { phase:u32, base:Vec<u8>, turns:[Vec<u8>; 2] }
+pub struct ValidatedScenario {
+    pub canonical:Vec<u8>,
+    pub spent:BTreeMap<&'static str,u16>,
+}
+pub trait ScenarioValidator {
+    fn validate(&self, versions:&Versions, seat:Seat, base:&[u8], scenario:&[u8])->Result<ValidatedScenario,Error>;
+}
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SealedPhase { phase:u32, base:Vec<u8>, turns:[ValidatedScenario; 2] }
 impl SealedPhase {
     pub fn phase(&self) -> u32 { self.phase }
     pub fn base(&self) -> &[u8] { &self.base }
-    pub fn turns(&self) -> [&[u8]; 2] { [&self.turns[0], &self.turns[1]] }
-    fn stored_bytes(&self) -> usize { self.base.len() + self.turns.iter().map(Vec::len).sum::<usize>() }
+    pub fn turns(&self) -> [&[u8]; 2] { [&self.turns[0].canonical, &self.turns[1].canonical] }
+    fn stored_bytes(&self) -> usize { self.base.len() + self.turns.iter().map(|t|t.canonical.len()).sum::<usize>() }
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct View {
@@ -155,7 +166,7 @@ pub struct Room {
     planning_revision: u64,
     base: Vec<u8>,
     hands: [Vec<&'static str>; 2],
-    turns: [Option<Vec<u8>>; 2],
+    turns: [Option<ValidatedScenario>; 2],
     history: Vec<SealedPhase>,
     status: Status,
 }
@@ -191,16 +202,26 @@ impl Room {
         View { phase:self.phase,revision:self.revision,status:self.status,
             own_hand:self.hands[own].clone(),own_ready:self.turns[own].is_some(),
             opponent_ready:self.turns[opponent].is_some(),
-            opponent_turn:if self.status!=Status::Planning { self.turns[opponent].clone() } else {None} }
+            opponent_turn:if self.status!=Status::Planning { self.turns[opponent].as_ref().map(|s|s.canonical.clone()) } else {None} }
     }
     /// Apply a canonical, already validated scenario from one authorized seat.
     /// Retries of the exact accepted bytes in this phase are idempotent.
     /// Both seats can submit against the revision at opening of this phase.
-    pub fn submit(&self,seat:Seat,phase:u32,revision:u64,scenario:Vec<u8>)->Result<Self,Error> {
+    pub fn submit(&self,seat:Seat,phase:u32,revision:u64,scenario:Vec<u8>,validator:&impl ScenarioValidator)->Result<Self,Error> {
         if phase!=self.phase {return Err(Error::StalePhase);}
         if matches!(self.status,Status::Finished(_)) {return Err(Error::NotPlanning);}
         if scenario.len()>MAX_SCENARIO {return Err(Error::OversizedScenario);}
+        let scenario=validator.validate(&self.versions,seat,&self.base,&scenario)?;
+        if scenario.canonical.len()>MAX_SCENARIO {return Err(Error::OversizedScenario);}
         let index=seat.index();
+        for (card,count) in &scenario.spent {
+            if !self.rules.allowed.contains(card) || *count==0 {
+                return Err(Error::CardUnavailable);
+            }
+            if self.rules.mode==DeckMode::Random && self.hands[index].iter().filter(|c|*c==card).count()<usize::from(*count) {
+                return Err(Error::CardUnavailable);
+            }
+        }
         if let Some(existing)=&self.turns[index] {
             return if *existing==scenario {Ok(self.clone())} else {Err(Error::AlreadyCommitted)};
         }
@@ -221,7 +242,7 @@ impl Room {
         let horizon=self.rules.checkpoint_steps.ok_or(Error::UnsupportedEngine)?;
         let blue=self.turns[0].as_ref().ok_or(Error::NotReady)?;
         let amber=self.turns[1].as_ref().ok_or(Error::NotReady)?;
-        let answer=engine.resolve(&self.base,[blue,amber],horizon)?;
+        let answer=engine.resolve(&self.base,[&blue.canonical,&amber.canonical],horizon)?;
         let mut next=self.clone();
         match answer {
             Resolution::Won(winner)=>{next.status=Status::Finished(winner);}
@@ -233,6 +254,16 @@ impl Room {
                     return Err(Error::HistoryLimit);
                 }
                 next.history.push(phase);
+                if self.rules.mode==DeckMode::Random {
+                    for (seat,turn) in [blue,amber].into_iter().enumerate() {
+                        for (card,count) in &turn.spent {
+                            for _ in 0..*count {
+                                let index=next.hands[seat].iter().position(|c|c==card).ok_or(Error::CardUnavailable)?;
+                                next.hands[seat].remove(index);
+                            }
+                        }
+                    }
+                }
                 next.phase=next.phase.checked_add(1).ok_or(Error::RevisionOverflow)?;
                 next.base=snapshot;
                 next.turns=[None,None];
