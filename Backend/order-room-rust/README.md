@@ -81,3 +81,34 @@ Synthetic engines in tests prove state transitions, not gameplay physics.
 
 A shared settings schema is preferable to treating presets as separate game
 modes. The candidate includes the local HTTP endpoints, a synthetic registry, and a storage compare-and-swap interface; it intentionally contains no production configuration, production credentials, durable-storage activation or deployment. Private MCP player dual-port hosting remains to be ported or integrated with this same registry before replacement of that optional host. The wire validator rejects malformed inputs conservatively; compare exact error text and floating-point canonicalization across real protocol-2 fixtures before switching production. The old production Python deployment remains unchanged.
+
+## Local durable protocol-2 candidate (not production)
+
+Set ORDER_ROOM_PRIVATE_LOCAL_STORE to a pre-created operator-owned private
+0700 Unix directory to opt into durable protocol-2 rooms on the loopback
+binary. No default enables storage. Only one registry/store instance may own
+the directory, and its trusted stable ancestor paths and single process are
+operator requirements. Recovery refuses unexpected versions, retouched or
+corrupt records, regressions of the persisted wall-clock watermark, and any
+unexpected inventory changes. Seat/grant secrets are represented only by
+hashed authority in private files; public HTTP views never include them.
+
+Each room transition is staged, CAS-persisted with immutable replay prefix
+and directory fsync, then published. Unknown CAS outcome blocks the registry
+until recovery verifies exact retained records and directory durability;
+visibility is not proof of durable acknowledgement. A failed operation may
+advance wall-clock metadata only (no room state is partially published).
+The persisted wall-clock high-water prevents old expired records reviving
+after a backward clock adjustment/restart. This initial candidate intentionally
+keeps expired records for operator archival: 128 simultaneous active rooms,
+512 total retained room identities, and explicit refusal of new creation at
+the retention cap. No deletion/production archival policy is installed.
+Production release needs an approved bounded offline archive/retention policy
+and fsync/lock/latency measurements: this conservative candidate may persist
+clock/touch state for every poll. Do not mount live data into its tests.
+
+The isolated MCP player contract shares the exact Registry Arc with HTTP,
+preserves one seat per real SDK session, idle/lifetime/rate limits, private
+tokens, and ordinary explicit one-use consent grants. The actual SDK transport
+and atomic dual listener binding remain unimplemented; no extra public join
+route or MCP activation exists in this candidate.

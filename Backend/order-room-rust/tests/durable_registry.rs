@@ -65,3 +65,35 @@ fn persisted_clock_watermark_prevents_expired_room_revival_after_restart(){
     let mut r=f.open(late);
     assert_eq!(r.get(code,t,late).unwrap_err().0,404);
 }
+
+#[test]
+fn random_hands_and_idempotent_timeout_survive_restart(){
+    let f=Fixture::new();let mut r=f.open(1000);
+    let mut random=v();random["cardMode"]=json!("random");
+    let host=r.create(&random,1000).unwrap();let code=host["state"]["code"].as_str().unwrap();let a=host["token"].as_str().unwrap();
+    let guest=r.join(code,&random,1000).unwrap();let b=guest["token"].as_str().unwrap();
+    let turn=json!({"revision":2,"scenario":scene(-1)});
+    let one=r.submit(code,a,&turn,1001).unwrap();drop(r);
+    let mut r=f.open(2000);
+    assert_eq!(r.get(code,a,2000).unwrap()["hand"],host["state"]["hand"]);
+    assert_eq!(r.get(code,b,2000).unwrap()["hand"],guest["state"]["hand"]);
+    assert_eq!(r.submit(code,a,&turn,2001).unwrap()["revision"],one["revision"]);
+    let state=r.get(code,b,61000).unwrap();assert_eq!(state["status"],"finished");
+    let hash=state["transcriptHash"].clone();
+    assert_eq!(r.result(code,a,&json!({"transcriptHash":"wrong","verdict":"LeftWins"}),61001).unwrap_err().0,409);
+    r.result(code,a,&json!({"transcriptHash":hash,"verdict":"LeftWins"}),61001).unwrap();drop(r);
+    let mut r=f.open(62000);
+    assert_eq!(r.result(code,a,&json!({"transcriptHash":hash,"verdict":"RightWins"}),62000).unwrap_err().0,409);
+    assert_eq!(r.result(code,b,&json!({"transcriptHash":hash,"verdict":"RightWins"}),62001).unwrap()["resultState"],"different");
+}
+#[test]
+fn revoked_and_expired_grants_never_revive(){
+    let f=Fixture::new();let mut r=f.open(1000);
+    let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();let a=host["token"].as_str().unwrap();
+    let challenge="A".repeat(43);let request=json!({"confirm":true,"side":1,"sessionChallenge":challenge});
+    let first=r.issue_grant(code,a,&request,1000).unwrap();
+    r.revoke_grant(code,a,1001).unwrap();drop(r);let mut r=f.open(2000);
+    assert_eq!(r.join_mcp(code,&v(),first["grant"].as_str().unwrap(),&challenge,2000).unwrap_err().0,403);
+    let second=r.issue_grant(code,a,&request,2001).unwrap();drop(r);let mut r=f.open(122001);
+    assert_eq!(r.join_mcp(code,&v(),second["grant"].as_str().unwrap(),&challenge,122001).unwrap_err().0,403);
+}
