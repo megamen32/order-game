@@ -31,10 +31,15 @@ Shader "Order/Fluid Surface"
             {
                 half3 n=normalize(i.normalWS);
                 half3 view=normalize(GetWorldSpaceViewDir(i.posWS));
-                half fresnel=pow(1-saturate(dot(n,view)),3);
-                half diffuse=.55+.45*saturate(dot(n,normalize(half3(.4,.8,.2))));
-                half3 tint=lerp(_BaseColor.rgb*diffuse,half3(.74,.94,1),fresnel*.8);
-                return half4(tint, saturate(_BaseColor.a+fresnel*.22));
+                half facing=saturate(dot(n,view)),rim=pow(1-facing,3);
+                // Dark and clear in the middle, bright at the rim, lit from above and glowing on the far side from the light.
+                half above=.5+.5*n.y;
+                half3 tint=_BaseColor.rgb*lerp(.34,.95,above*above)+half3(.10,.34,.42)*pow(1-above,2)*facing;
+                tint=lerp(tint,half3(.62,.88,.96),rim*.62);
+                half3 left=normalize(normalize(half3(-.55,.80,-.25))+view),right=normalize(normalize(half3(.60,.75,-.20))+view);
+                half shine=pow(saturate(dot(n,left)),70)+.7*pow(saturate(dot(n,right)),70);
+                tint+=half3(1,.90,.74)*shine*.85;
+                return half4(tint,saturate(_BaseColor.a*lerp(.70,1,1-facing)+rim*.2+shine));
             }
             ENDHLSL
         }

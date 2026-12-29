@@ -22,8 +22,8 @@ namespace SpellDuel
             float left=HudHorizontalMargin(width),wide=width-2*left;
             Vector2 pointer=Input.mousePosition;
             Vector2 gui=new(pointer.x/HudScale,(Screen.height-pointer.y)/HudScale);
-            Rect track=new(left+185,height-197,wide-320,28);
-            float extent=ViewportExtent(trace);
+            Rect track=ReplayTrackRect(left,wide,height);
+            float extent=BarExtent(trace);
             if(OverLoopFlags(gui,left,wide,height)||
                 IsSelectedPause&&PauseEndHandle(track,extent,SpellModel.ScheduledCardInterval(cards[lane],selected,ArenaSimulation.TickRate).End).Contains(gui))return false;
             int tick=TimelineGhostTick(track,gui,extent,trace.Frames.Count);

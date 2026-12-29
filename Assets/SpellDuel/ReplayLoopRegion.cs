@@ -73,7 +73,7 @@ namespace SpellDuel
         private bool OverLoopFlags(Vector2 point,float left,float wide,float height)
         {
             var trace=CurrentReplay;if(trace==null)return false;
-            var track=new Rect(left+185,height-197,wide-320,28);float extent=ViewportExtent(trace);
+            var track=ReplayTrackRect(left,wide,height);float extent=ViewportExtent(trace);
             return loopInTick>=0&&LoopFlagRect(track,extent,loopInTick).Contains(point)||
                 loopOutTick>=0&&LoopFlagRect(track,extent,loopOutTick).Contains(point);
         }

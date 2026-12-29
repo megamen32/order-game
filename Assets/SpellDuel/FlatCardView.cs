@@ -28,7 +28,7 @@ namespace SpellDuel
             if(longestRow!=int.MaxValue)
                 panelWidth=Mathf.Min(panelWidth,Mathf.Max(112f,(Mathf.Max(1,longestRow)*64-6)*readable+20));
             return new Rect(side == 0 ? margin : width - margin - panelWidth,
-                height - (side == 1 ? 250f : 210f) - panelHeight, panelWidth, panelHeight);
+                height - 210f - panelHeight, panelWidth, panelHeight);
         }
 
         private int LongestRow(int side)
@@ -36,13 +36,20 @@ namespace SpellDuel
             int longest=0;foreach(int target in sideLanes[side])longest=Mathf.Max(longest,cards[target].Count);
             return longest;
         }
+        /// <summary>The detailed interface keeps the replay speed under the right rows, so they move up there.</summary>
+        private Rect BaseSidePanel(float width, int side)
+        {
+            var panel = FlatSidePanel(width, Screen.height / HudScale, side, sideLanes[side].Count, LongestRow(side));
+            if (side == 1 && advancedHud) panel.y -= 40f;
+            return panel;
+        }
         private Rect FlatPanelRect(float width, int side) =>
-            CardPanelRect(FlatSidePanel(width, Screen.height / HudScale, side, sideLanes[side].Count,LongestRow(side)),side);
+            CardPanelRect(BaseSidePanel(width, side),side);
 
         private Rect FlatRowRect(float width, int target)
         {
             int side = laneSides[target];
-            Rect p = FlatSidePanel(width,Screen.height/HudScale,side,sideLanes[side].Count,LongestRow(side));
+            Rect p = BaseSidePanel(width,side);
             int index = sideLanes[side].IndexOf(target);
             float stride = FlatStride(side, Screen.height / HudScale);
             return CardPanelRect(new Rect(p.x+4,p.y+NewRowBand+index*stride,
@@ -263,7 +270,7 @@ namespace SpellDuel
         }
         private bool FindNewRow(Vector2 position, out NewRowTarget row)
         {
-            if (showFlatCards && OverFlatPanel(position))
+            if (showFlatCards && !(lessonOpen && !CurrentLesson.Free) && OverFlatPanel(position))
             {
                 float width = Screen.width / HudScale;
                 for(int layer=0;layer<2;layer++)
@@ -278,10 +285,11 @@ namespace SpellDuel
             return false;
         }
 
+        private readonly System.Collections.Generic.List<(Rect Place,Card Card,int Number,int Side,float Lift,SpellModel.CardTiming Timing)> leaningCards=new();
         private void DrawFlatCardView(float width, float left, float wide)
         {
-            var border = new Color(.40f,.285f,.16f);
             if (!showFlatCards) return;
+            DrawRowPanels(width);
 
             if(flatLastSelectedLane!=lane||flatLastSelectedIndex!=selected)
             {
@@ -293,6 +301,7 @@ namespace SpellDuel
             foreach(int target in sideLanes[layer==0?1-rowPanelFront:rowPanelFront])
             {
                 int side = laneSides[target];
+                if (LessonHidesSide(side, width)) continue;
                 Rect panel = FlatPanelRect(width, side);
                 Rect strip = FlatRowRect(width, target);
                 Color tint = side == 0 ? new Color(.58f,.78f,.84f) : new Color(.93f,.68f,.36f);
@@ -303,8 +312,7 @@ namespace SpellDuel
                 var metrics=FlatMetrics(strip,count);
                 bool overflowing=metrics.MaxScroll>0;
                 // Empty row backgrounds and labels are intentionally decorative.
-                if (count == 0)
-                    Label(strip, "Перетащи карту",CardPanelFont(12,side),Muted,TextAnchor.MiddleCenter);
+                if (count == 0 && (CanEditSide(side) || !lessonOpen)) DrawEmptyRow(strip, side, tint);
                 var clip=new Rect(strip.x,strip.y,strip.width,metrics.ClipHeight);
                 Vector2 pointer=Event.current.mousePosition;
                 int hovered=-1,firstVisible=-1,lastVisible=-1,scheduleTick=0;
@@ -322,29 +330,23 @@ namespace SpellDuel
                         lastVisible=i;
                         if(clip.Contains(pointer)&&global.Contains(pointer))hovered=i;
                         var r=new Rect(global.position-clip.position,global.size);
-                        DrawSpellCard(r, card, linkPickMode&&target!=lane&&laneSides[target]==laneSides[lane]&&CanEditLane(target)&&SpellFunctions.ContainsCreator(card)
-                            ? Gold : FunctionRangeContains(target,i)?Gold:target == lane && i == selected ? tint : border, i + 1, side);
+                        var outline=linkPickMode&&target!=lane&&laneSides[target]==laneSides[lane]&&CanEditLane(target)&&SpellFunctions.ContainsCreator(card)
+                            ? Gold : FunctionRangeContains(target,i)?Gold:target == lane && i == selected ? Letter : Color.clear;
+                        float lift=Ease(1000+target*200+i,hovered==i&&!CardViewerOpen);
                         var timing=SpellModel.TimingAt(card,start,Mathf.Max(0,renderedFrame),ArenaSimulation.TickRate,CardActionFlashTicks);
+                        // The leaning card is painted after the group: a picture made inside it would be cut by the group.
+                        if(lift>=.02f&&outline.a==0f&&!DraggingCard&&clip.xMin<=global.xMin&&clip.yMin<=global.yMin&&clip.xMax>=global.xMax&&clip.yMax>=global.yMax&&CardStageReady())
+                        {leaningCards.Add((global,card,i+1,side,lift,timing));continue;}
+                        DrawSpellCard(r, card, outline, i + 1, side, Mathf.Lerp(IdleEnergy,FullEnergy,lift));
                         DrawCardTiming(r,timing);
-                        string badge=ModifierLabel(card);
-                        if(badge.Length>0&&DisplayModifierBadge(card)>0)
-                        {
-                            float scale=r.width/58f;
-                            float badgeWidth=badge=="В цель"?41*scale:24*scale;
-                            var b=new Rect(r.xMax-badgeWidth-3*scale,r.y+r.height*.15f,badgeWidth,16*scale);
-                            Panel(b,new Color(.11f,.075f,.055f),tint*.74f);
-                            Label(b,badge,Mathf.Max(6,Mathf.RoundToInt(10*scale)),Parchment,TextAnchor.MiddleCenter,true);
-                        }
                     }
                 }
                 finally{GUI.EndGroup();}
-                if(hovered>=0)
-                {
-                    var card=cards[target][hovered];
-                    RequestHudTooltip(FlatCardRect(strip,count,hovered,scroll),(card.Kind==CardKind.Function?$"ƒ {card.Function.Name} ×{card.Function.Repeat}":CardLabel(card.Kind))+
-                        (DisplayModifierBadge(card)>0?" · "+ModifierLabel(card):"")+
-                        (card.Kind==CardKind.Pause?$" · {card.Strength:0.###} с":""));
-                }
+                foreach(var (place,card,number,cardSide,lift,timing) in leaningCards)
+                    DrawLeaningCard(3+cardSide,place,place.width,card,cardSide,lift,pointer,
+                        face=>{DrawSpellCard(face,card,Color.clear,number,cardSide,Mathf.Lerp(IdleEnergy,FullEnergy,lift));DrawCardTiming(face,timing);});
+                leaningCards.Clear();
+                if(hovered>=0)NoteCardHover(1000+target*200+hovered,FlatCardRect(strip,count,hovered,scroll),cards[target][hovered],side);
                 if(overflowing)
                 {
                     Fill(FlatScrollTrack(strip),new Color(.15f,.10f,.06f,.88f));
@@ -362,6 +364,44 @@ namespace SpellDuel
                 }
             }
             if (DraggingCard && dragMoved) DrawFlatNewRows(width, Event.current.mousePosition);
+        }
+
+        /// <summary>A calm glass backing in the colour of the side, so its rows read as one group.</summary>
+        private void DrawRowPanels(float width)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            for (int layer = 0; layer < 2; layer++)
+            {
+                int side = layer == 0 ? 1 - rowPanelFront : rowPanelFront;
+                if (LessonHidesSide(side, width)) continue;
+                Color tint = side == 0 ? Blue : Gold;
+                bool mine = CanEditSide(side);
+                var r = FlatPanelRect(width, side);
+                Panel(r, side == 0 ? new Color(.050f, .095f, .135f, .66f) : new Color(.150f, .090f, .045f, .66f), Dim(tint, mine ? .55f : .25f));
+                string title = lessonOpen ? side == 0 ? "Твои ряды" : "Ряды соперника" : aiMode ? side == 0 ? "Твои ряды" : "Ряды ИИ" :
+                    onlineMode ? side == OnlineLocalSide ? "Твои ряды" : "Ряды соперника" : side == 0 ? "Синие" : "Янтарные";
+                float words = CarvedWidth(title, 15);
+                var tab = new Rect(side == 0 ? r.x + 8f : r.xMax - words - 42f, r.y - (advancedHud ? 49f : 13f), words + 34f, 22f);     // above the row tools of the detailed interface
+                Panel(tab, side == 0 ? new Color(.07f, .15f, .22f, .96f) : new Color(.24f, .14f, .06f, .96f), Dim(tint, .7f));
+                DrawIcon(new Rect(tab.x + 4f, tab.y, 20f, tab.height), mine || !hotseatMode && !lessonOpen ? Icon.Vial : Icon.Lock, tint, 17f);
+                Carved(new Rect(tab.x + 26f, tab.y, words + 6f, tab.height), title, 15, tint, TextAnchor.MiddleLeft);
+            }
+        }
+
+        private void DrawEmptyRow(Rect strip, int side, Color tint)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            if (hotseatMode && !CanEditSide(side))
+            {
+                Label(strip, "Пока пусто", 11, Dim(Muted, .8f), TextAnchor.MiddleCenter);
+                return;
+            }
+            float tall = Mathf.Min(strip.height - 4f, 68f), wide = Mathf.Min(strip.width - 8f, 104f);
+            var slot = new Rect(strip.center.x - wide * .5f, strip.center.y - tall * .5f, wide, tall);
+            float pulse = DraggingCard && CanEditSide(side) ? .55f + .35f * Mathf.Sin(Time.unscaledTime * 5f) : .34f;
+            Outline(slot, Dim(tint, pulse), 1.5f, 8f);
+            DrawIcon(new Rect(slot.x, slot.y + tall * .06f, wide, tall * .5f), Icon.Plus, Dim(tint, pulse + .2f), Mathf.Min(26f, tall * .42f));
+            Label(new Rect(slot.x, slot.y + tall * .54f, wide, tall * .34f), "Сюда карту", CardPanelFont(11, side), Dim(Letter, .7f), TextAnchor.MiddleCenter);
         }
 
         // A small gold strip is legible even when a long lane scales down.
@@ -382,7 +422,7 @@ namespace SpellDuel
             }
             else
                 Fill(track, timing.Phase == SpellModel.CardPhase.Executed
-                    ? new Color(.25f,.34f,.23f,.78f) : new Color(.15f,.12f,.09f,.35f));
+                    ? new Color(.42f,.60f,.38f,.85f) : new Color(0f,0f,0f,.40f));
         }
 
         private void DrawFlatNewRows(float width, Vector2 pointer)
@@ -391,6 +431,7 @@ namespace SpellDuel
             for (int side = 0; side < 2; side++)
             for (int edge = 0; edge < 2; edge++)
             {
+                if (!CanEditSide(side) || lessonOpen && !CurrentLesson.Free) continue;
                 bool before = edge == 0;
                 Rect r = FlatNewRowRect(width, side, before);
                 Color tint = side == 0 ? new Color(.58f,.78f,.84f) : new Color(.93f,.68f,.36f);

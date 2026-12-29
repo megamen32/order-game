@@ -46,7 +46,7 @@ namespace SpellDuel
             }
             var panel=OnlineAiInvitePanel(width);
             Panel(panel,shade,Gold);
-            Label(new Rect(panel.x+10,panel.y+5,panel.width-60,23),"ИИ-СОПЕРНИК",14,Parchment,TextAnchor.MiddleLeft,true);
+            Label(new Rect(panel.x+10,panel.y+5,panel.width-60,23),"ИИ-соперник",14,Parchment,TextAnchor.MiddleLeft,true);
             if(Button(new Rect(panel.xMax-42,panel.y+5,32,23),"X",shade,Muted,true))
             {onlineAiInviteOpen=false;GUI.FocusControl("");return panel.yMax+3;}
             if(OnlineAiGrantActive)
@@ -71,7 +71,7 @@ namespace SpellDuel
 #endif
                 GUI.SetNextControlName("onlineAiChallenge");
                 bool enabled=GUI.enabled;GUI.enabled=enabled&&!onlineBusy;
-                onlineAiChallenge=GUI.TextField(new Rect(panel.x+10,panel.y+52,panel.width-20,27),onlineAiChallenge,OnlineAiGrantContract.ProofLength);
+                onlineAiChallenge=TextBox(new Rect(panel.x+10,panel.y+52,panel.width-20,27),onlineAiChallenge,OnlineAiGrantContract.ProofLength);
                 GUI.enabled=enabled;
                 var action=new Rect(panel.x+10,panel.y+83,panel.width-20,32);
                 if(Button(action,"Разрешить одному ИИ занять место",shade,Gold,!onlineBusy&&OnlineAiGrantContract.ProofValid(onlineAiChallenge)))

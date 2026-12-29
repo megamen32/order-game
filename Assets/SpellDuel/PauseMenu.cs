@@ -5,9 +5,11 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive, Guide, Lessons }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
+        private float menuSince;
+        private MenuPage settingsReturn = MenuPage.Pause;
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
         private bool candleLighting = true;
         private int displayWidth = 1440, displayHeight = 900;
@@ -23,6 +25,7 @@ namespace SpellDuel
             MenuPage.ConfirmNew or MenuPage.AiSetup or MenuPage.MatchArchive => MenuPage.SingleSetup,
             MenuPage.LocalSetup or MenuPage.OnlineCardSetup => MenuPage.MultiplayerSetup,
             MenuPage.OnlineSetup => MenuPage.OnlineCardSetup,
+            MenuPage.Guide or MenuPage.Lessons => MenuPage.Main,
             _ => MenuPage.Pause
         };
 
@@ -52,6 +55,7 @@ namespace SpellDuel
             replayKeyDirection = 0;
             replayKeyCountdown = 0;
             menuPage = MenuPage.Pause;
+            menuSince = Time.unscaledTime;
             clearMenuFocus = true;
         }
 
@@ -67,6 +71,8 @@ namespace SpellDuel
         {
             if(menuPage==MenuPage.OnlineSetup&&page!=MenuPage.OnlineSetup&&!onlineMode)StopOnlineSession();
             if (page == MenuPage.Closed) { ClosePauseMenu(); return; }
+            if (page == MenuPage.Settings) settingsReturn = menuPage == MenuPage.Main ? MenuPage.Main : MenuPage.Pause;
+            if (menuPage != page) menuSince = Time.unscaledTime;
             menuPage = page;
             presetTextFocused = false;
             clearMenuFocus = true;
@@ -82,6 +88,9 @@ namespace SpellDuel
         private bool HandlePauseMenuInput()
         {
             if (!Input.GetKeyDown(KeyCode.Escape)) return false;
+            if(CardViewerOpen){CloseCardViewer();return true;}
+            if(menuPage==MenuPage.Guide){SwitchMenuPage(guideReturn);return true;}
+            if(menuPage==MenuPage.Settings){SwitchMenuPage(settingsReturn);return true;}
             if(onlineAiInviteOpen&&!MenuIsOpen){onlineAiInviteOpen=false;return true;}
             if (MenuIsOpen)
             {
@@ -133,17 +142,143 @@ namespace SpellDuel
                 GUI.FocusControl("");
                 clearMenuFocus = false;
             }
-            Fill(new Rect(0,0,width,height), new Color(.035f,.023f,.015f,.58f));
+            float shown = Smooth01((Time.unscaledTime - menuSince) / .18f);
+            bool front = menuPage == MenuPage.Main;
+            Fill(new Rect(0,0,width,height), new Color(.030f,.020f,.016f, front ? .46f : .54f));
+            var panel = MenuPanelRect(width, height);
+            if (front && width >= 1000f) DrawMenuFan(new Vector2(panel.xMax + 330f, height * .53f));
+            var saved = GUI.color;
+            GUI.color = Dim(saved, .25f + .75f * shown);
+            if (front) DrawMenuShade(panel, height); else Window(panel, Bronze);
+            try { DrawMenuPage(panel); }
+            finally { GUI.color = saved; }
+        }
+
+        private Rect MenuPanelRect(float width, float height)
+        {
+            if (menuPage == MenuPage.Guide) return GuidePanel(width, height);
+            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
+            float tall = menuPage switch
+            {
+                MenuPage.OnlineSetup => 562f,
+                MenuPage.Settings => 640f,
+                MenuPage.Lessons => 84f + Lessons.Length * 47f + 62f,
+                MenuPage.Main => 134f + MainMenuRows * 50f + 18f,
+                MenuPage.Pause => 78f + (hotseatMode ? 4 : lessonOpen ? 5 : 6) * 47f + 30f,
+                MenuPage.SingleSetup => 72f + SingleMenuRows * 47f + 16f,
+                MenuPage.MultiplayerSetup => 72f + 3 * 47f + 16f,
+                _ => 345f
+            };
+            float x = menuPage == MenuPage.Main && width >= 1000f ? width * .5f - wide - 40f : (width - wide) * .5f;
+            return new Rect(x, (height - tall) * .5f, wide, tall);
+        }
+
 #if UNITY_WEBGL && !UNITY_EDITOR
-            const float singleMenuHeight=371;
+        private const bool CanQuit = false;
+        private const int SingleMenuRows = 6;
 #else
-            const float singleMenuHeight=415;
+        private const bool CanQuit = true;
+        private const int SingleMenuRows = 7;
 #endif
-            float panelHeight=menuPage==MenuPage.Settings?530:menuPage==MenuPage.OnlineSetup?562:
-                menuPage==MenuPage.SingleSetup?singleMenuHeight:328;
-            float panelWidth=menuPage==MenuPage.OnlineSetup?420:338;
-            var panel = new Rect(width*.5f-panelWidth*.5f, height*.5f-panelHeight*.5f, panelWidth, panelHeight);
-            Panel(panel, new Color(.105f,.075f,.05f,.98f), new Color(.53f,.37f,.19f));
+        private int MainMenuRows => (hotseatMode || lessonOpen ? 4 : 5) + (CanQuit ? 1 : 0);
+
+        /// <summary>A living hand of cards beside the main menu.</summary>
+        private static readonly CardKind[] FanCards = { CardKind.CreateSphere, CardKind.Push, CardKind.Reflect, CardKind.Fire, CardKind.CreateCube };
+        private Vector2 menuLean;
+        private void DrawMenuFan(Vector2 center)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            const float wide = 186f, tall = wide * CardHeight / CardWidth;
+            float open = Smooth01((Time.unscaledTime - menuSince) / .55f);
+            var saved = GUI.matrix;
+            var pointer = Event.current.mousePosition;
+            menuLean = Vector2.Lerp(menuLean, new Vector2(Mathf.Clamp((pointer.x - center.x) / 420f, -1f, 1f), Mathf.Clamp((pointer.y - center.y) / 300f, -1f, 1f)), 1f - Mathf.Exp(-Time.unscaledDeltaTime * 4f));
+            var lean = menuLean;
+            for (int i = 0; i < FanCards.Length; i++)
+            {
+                float turn = (i - 2f) * 12.5f * open + Mathf.Sin(Time.unscaledTime * .55f + i * 1.3f) * .7f;
+                var pivot = new Vector3(center.x, center.y + 330f, 0f);
+                GUI.matrix = saved * Matrix4x4.Translate(pivot) * Matrix4x4.Rotate(Quaternion.Euler(0f, 0f, turn)) * Matrix4x4.Translate(-pivot);
+                var r = new Rect(center.x - wide * .5f, center.y - tall * .5f - 30f, wide, tall);
+                var card = new Card(FanCards[i]);
+                int side = i < 2 ? 0 : i > 2 ? 1 : -1;
+                // Each card breathes on its own; together they lean a little towards the pointer.
+                float time = Time.unscaledTime, yaw = .16f * Mathf.Sin(time * .62f + i * 1.1f) - lean.x * .20f, pitch = .10f * Mathf.Sin(time * .47f + i * 1.7f) - lean.y * .12f;
+                if (!DrawSolidCard(2, r, wide, card, side, yaw * open, pitch * open, .85f * open, 0f, face => DrawSpellCard(face, card, Color.clear, 0, side), null))
+                    DrawSpellCard(r, card, Color.clear, 0, side);
+            }
+            GUI.matrix = saved;
+        }
+
+        private void MenuTitle(Rect panel, string text, string note = null)
+        {
+            Carved(new Rect(panel.x + 12f, panel.y + 11f, panel.width - 24f, 38f), text, CarvedSize(text, 30, panel.width - 64f), Letter);
+            if (note != null) Label(new Rect(panel.x + 12f, panel.y + 47f, panel.width - 24f, 20f), note, 13, Muted, TextAnchor.MiddleCenter);
+        }
+
+        /// <summary>The first menu has no box: only a deep shadow under the words.</summary>
+        private static void DrawMenuShade(Rect panel, float height)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            var saved = GUI.color;
+            GUI.color = new Color(.016f, .012f, .011f, .90f * saved.a);
+            float edge = panel.xMax - 60f;
+            GUI.DrawTexture(new Rect(0f, 0f, edge, height), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(edge, 0f, 360f, height), SideFade(), ScaleMode.StretchToFill, true);
+            GUI.color = saved;
+        }
+
+        private static Texture2D sideFade;
+        private static Texture2D SideFade()
+        {
+            if (sideFade != null) return sideFade;
+            sideFade = new Texture2D(64, 1, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
+            for (int x = 0; x < 64; x++) { float t = x / 63f; sideFade.SetPixel(x, 0, new Color(1f, 1f, 1f, 1f - t * t * (3f - 2f * t))); }
+            sideFade.Apply(false, true);
+            return sideFade;
+        }
+
+        private bool MenuLine(Rect panel, int row, float top, Icon icon, string text, bool primary = false, string note = null, float stride = 47f)
+        {
+            // A line of the menu is only words; the brush runs over it when it is the one to choose.
+            var r = new Rect(panel.x + 24f, panel.y + top + row * stride, panel.width - 48f, stride - 8f);
+            bool over = r.Contains(Event.current.mousePosition), down = over && Input.GetMouseButton(0);
+            float warm = Smooth01(Hover(r, over));
+            int size = stride >= 50f ? 27 : 21;
+            var line = new Rect(r.x - 14f, r.y - 1f, Mathf.Min(r.width + 28f, CarvedWidth(text, size) + (note != null ? LabelStyle(13, TextAnchor.MiddleLeft, false).CalcSize(new GUIContent(note)).x + 24f : 0f) + 92f), r.height + 2f);
+            Brush(line, primary ? Color.Lerp(new Color(.52f, .085f, .055f), new Color(.70f, .14f, .07f), warm) : new Color(.36f, .29f, .23f), row + 1, primary ? 1f : warm * .85f);
+            var words = new Rect(r.x + 10f + 7f * warm, r.y + (down ? 1f : 0f), r.width - 16f, r.height);
+            Carved(words, text, size, primary ? Letter : Color.Lerp(Parchment, Letter, warm), TextAnchor.MiddleLeft);
+            if (note != null) Label(new Rect(words.x + CarvedWidth(text, size) + 14f, r.y + 2f, 160f, r.height), note, 13, primary ? new Color(1f, .84f, .66f) : Muted);
+            return GUI.Button(r, GUIContent.none, GUIStyle.none);
+        }
+
+        private static void Brush(Rect r, Color color, int seed, float strength)
+        {
+            if (strength <= .01f || Event.current.type != EventType.Repaint) return;
+            var saved = GUI.color;
+            GUI.color = new Color(color.r, color.g, color.b, saved.a * strength);
+            if (!DrawPlate(r, Plate.Stroke, Color.white, Color.white, false, seed)) GUI.DrawTexture(r, SideFade(), ScaleMode.StretchToFill, true);
+            GUI.color = saved;
+        }
+
+        private void OpenLessons()
+        {
+            if (LessonsFinished == 0) StartLesson(0);
+            else SwitchMenuPage(MenuPage.Lessons);
+        }
+
+        private static void QuitGame()
+        {
+#if !UNITY_EDITOR
+            Application.Quit();
+#endif
+        }
+
+        private void DrawMenuPage(Rect panel)
+        {
+            if (menuPage == MenuPage.Guide) { DrawCardGuide(panel); return; }
+            if (menuPage == MenuPage.Lessons) { DrawLessonList(panel); return; }
             if (menuPage == MenuPage.Save || menuPage == MenuPage.Load)
             {
                 DrawPresetMenu(panel, menuPage == MenuPage.Save);
@@ -157,95 +292,117 @@ namespace SpellDuel
             }
             if (menuPage == MenuPage.ConfirmNew)
             {
-                Label(new Rect(panel.x+10,panel.y+25,panel.width-20,34), "НОВАЯ ПЕСОЧНИЦА", 18, Parchment, TextAnchor.MiddleCenter, true);
-                Label(new Rect(panel.x+10,panel.y+76,panel.width-20,28), "Заменить текущую раскладку?", 14, Parchment, TextAnchor.MiddleCenter);
-                Label(new Rect(panel.x+10,panel.y+112,panel.width-20,26), "Именованные копии останутся.", 12, Muted, TextAnchor.MiddleCenter);
-                if (MenuButton(panel, 0, "Да, начать с пустого поля", 168)) NewEmptySandbox();
-                if (MenuButton(panel, 1, "Отмена", 168)) SwitchMenuPage(MenuPage.SingleSetup);
+                MenuTitle(panel, "Новая песочница");
+                Paragraph(new Rect(panel.x + 34f, panel.y + 82f, panel.width - 68f, 80f), "Текущая раскладка будет заменена пустым столом. Сохранённые сценарии останутся.", 14, Parchment, TextAnchor.UpperCenter);
+                if (MenuLine(panel, 0, 176f, Icon.Check, "Да, начать заново", true)) NewEmptySandbox();
+                if (MenuLine(panel, 1, 176f, Icon.Left, "Отмена")) SwitchMenuPage(MenuPage.SingleSetup);
                 return;
             }
             if(menuPage==MenuPage.OnlineSetup){DrawOnlineSetup(panel);return;}
             if (menuPage == MenuPage.AiSetup || menuPage == MenuPage.LocalSetup || menuPage == MenuPage.OnlineCardSetup)
             {
                 bool ai=menuPage==MenuPage.AiSetup, online=menuPage==MenuPage.OnlineCardSetup;
-                Label(new Rect(panel.x+10,panel.y+20,panel.width-20,34), ai?"ПРОТИВ ИИ":online?"СЕТЕВАЯ ИГРА":"ДВА ИГРОКА", 22, Parchment, TextAnchor.MiddleCenter, true);
-                Label(new Rect(panel.x+10,panel.y+62,panel.width-20,25), "Выберите режим карт", 14, Muted, TextAnchor.MiddleCenter);
+                MenuTitle(panel, ai?"Против компьютера":online?"Игра по сети":"Два игрока", "Какие карты будут в руке?");
                 void Begin(bool random)
                 {
                     if(online)SelectOnlineCardMode(random);
                     else StartHotseat(artificial:ai,randomHand:random);
                 }
-                if (MenuButton(panel,0,"Все карты",101)) Begin(false);
-                Label(new Rect(panel.x+10,panel.y+141,panel.width-20,20),"Свободная сборка без ограничений",11,Muted,TextAnchor.MiddleCenter);
-                if (MenuButton(panel,0,"Случайные",174)) Begin(true);
-                Label(new Rect(panel.x+10,panel.y+213,panel.width-20,22),online?"7 карт на сторону в этом раунде":"7 карт, +1 каждый следующий свой ход",11,Muted,TextAnchor.MiddleCenter);
-                if (MenuButton(panel,0,"Назад",258)) SwitchMenuPage(ai?MenuPage.SingleSetup:MenuPage.MultiplayerSetup);
+                if (MenuButton(panel,0,"Все карты",86,43,42,true)) Begin(false);
+                Label(new Rect(panel.x+10,panel.y+131,panel.width-20,20),"Любые карты без ограничений",12,Muted,TextAnchor.MiddleCenter);
+                if (MenuButton(panel,0,"Случайные",166,43,42)) Begin(true);
+                Label(new Rect(panel.x+10,panel.y+211,panel.width-20,22),online?"По 7 карт на сторону в этом раунде":"7 карт в начале и ещё одна каждый свой ход",12,Muted,TextAnchor.MiddleCenter);
+                if (MenuLine(panel,0,panel.height-60f,Icon.Left,"Назад")) SwitchMenuPage(ai?MenuPage.SingleSetup:MenuPage.MultiplayerSetup);
                 return;
             }
             if(menuPage==MenuPage.SingleSetup)
             {
-                Label(new Rect(panel.x+10,panel.y+14,panel.width-20,43),"ОДИНОЧНАЯ ИГРА",23,Parchment,TextAnchor.MiddleCenter,true);
-                if(MenuButton(panel,0,"Продолжить песочницу",60,43))ClosePauseMenu();
-                if(MenuButton(panel,1,"Новая песочница",60,43))SwitchMenuPage(MenuPage.ConfirmNew);
-                if(MenuButton(panel,2,"Против ИИ",60,43))SwitchMenuPage(MenuPage.AiSetup);
-                if(MenuButton(panel,3,"Открыть сценарий",60,43))SwitchMenuPage(MenuPage.Load);
-                if(MenuButton(panel,4,"Архив матчей",60,43))SwitchMenuPage(MenuPage.MatchArchive);
+                MenuTitle(panel, "Одиночная игра");
+                if(MenuLine(panel,0,72f,Icon.Robot,"Против компьютера",true))SwitchMenuPage(MenuPage.AiSetup);
+                if(MenuLine(panel,1,72f,Icon.Cube,"Продолжить песочницу"))ClosePauseMenu();
+                if(MenuLine(panel,2,72f,Icon.Plus,"Новая песочница"))SwitchMenuPage(MenuPage.ConfirmNew);
+                if(MenuLine(panel,3,72f,Icon.Folder,"Открыть сценарий"))SwitchMenuPage(MenuPage.Load);
+                if(MenuLine(panel,4,72f,Icon.Clock,"Архив матчей"))SwitchMenuPage(MenuPage.MatchArchive);
 #if !UNITY_WEBGL || UNITY_EDITOR
-                if(MenuButton(panel,5,"Внешний агент",60,43))StartHotseat(artificial:true,externalAi:true);
-                if(MenuButton(panel,6,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
-#else
-                if(MenuButton(panel,5,"Назад",60,43))SwitchMenuPage(MenuPage.Main);
+                if(MenuLine(panel,5,72f,Icon.Share,"Внешний агент"))StartHotseat(artificial:true,externalAi:true);
 #endif
+                if(MenuLine(panel,SingleMenuRows-1,72f,Icon.Left,"Назад"))SwitchMenuPage(MenuPage.Main);
                 return;
             }
             if(menuPage==MenuPage.MultiplayerSetup)
             {
-                Label(new Rect(panel.x+10,panel.y+14,panel.width-20,43),"МУЛЬТИПЛЕЕР",25,Parchment,TextAnchor.MiddleCenter,true);
-                if(MenuButton(panel,0,"По сети",101))SwitchMenuPage(MenuPage.OnlineCardSetup);
-                if(MenuButton(panel,1,"На одном устройстве",101))SwitchMenuPage(MenuPage.LocalSetup);
-                if(MenuButton(panel,2,"Назад",101))SwitchMenuPage(MenuPage.Main);
+                MenuTitle(panel, "Мультиплеер");
+                if(MenuLine(panel,0,72f,Icon.Globe,"По сети"))SwitchMenuPage(MenuPage.OnlineCardSetup);
+                if(MenuLine(panel,1,72f,Icon.People,"На одном устройстве"))SwitchMenuPage(MenuPage.LocalSetup);
+                if(MenuLine(panel,2,72f,Icon.Left,"Назад"))SwitchMenuPage(MenuPage.Main);
                 return;
             }
-            if (menuPage == MenuPage.Main)
+            if (menuPage == MenuPage.Main) { DrawMainMenu(panel); return; }
+
+            MenuTitle(panel, "Пауза");
+            int row = 0;
+            if (MenuLine(panel, row++, 70f, Icon.Play, "Продолжить", true)) ClosePauseMenu();
+            if (lessonOpen && MenuLine(panel, row++, 70f, Icon.Undo, "Начать урок сначала")) { StartLesson(lessonIndex); return; }
+            if (!hotseatMode && !lessonOpen)
             {
-                Label(new Rect(panel.x+10,panel.y+14,panel.width-20,43), "ПОРЯДОК", 30, Parchment, TextAnchor.MiddleCenter, true);
-                Label(new Rect(panel.x+10,panel.y+56,panel.width-20,23), "ПЕСОЧНИЦА ЗАКЛИНАНИЙ", 11, Muted, TextAnchor.MiddleCenter);
-                if (hotseatMode)
-                {
-                    // A running match is not replaced when opening the menu.
-                    if (MenuButton(panel,0,"Продолжить игру",112)) ClosePauseMenu();
-                    if (MenuButton(panel,1,"Вернуться в песочницу",112)) ReturnToSandbox();
-                    if (MenuButton(panel,2,"Настройки",112)) SwitchMenuPage(MenuPage.Settings);
-                }
-                else
-                {
-                    if (MenuButton(panel,0,"Одиночная игра",112)) SwitchMenuPage(MenuPage.SingleSetup);
-                    if (MenuButton(panel,1,"Мультиплеер",112)) SwitchMenuPage(MenuPage.MultiplayerSetup);
-                    if (MenuButton(panel,2,"Настройки",112)) SwitchMenuPage(MenuPage.Settings);
-                }
-                return;
+                if (MenuLine(panel, row++, 70f, Icon.Save, "Сохранить")) SwitchMenuPage(MenuPage.Save);
+                if (MenuLine(panel, row++, 70f, Icon.Folder, "Загрузить")) SwitchMenuPage(MenuPage.Load);
             }
-            Label(new Rect(panel.x+10,panel.y+13,panel.width-20,37), "ПАУЗА", 24, Parchment, TextAnchor.MiddleCenter, true);
-            if (MenuButton(panel, 0, "Продолжить", 60)) ClosePauseMenu();
-            if (hotseatMode)
+            if (MenuLine(panel, row++, 70f, Icon.Book, "Справочник карт")) OpenCardGuide();
+            if (MenuLine(panel, row++, 70f, Icon.Gear, "Настройки")) SwitchMenuPage(MenuPage.Settings);
+            if (MenuLine(panel, row, 70f, Icon.Left, "Главное меню")) SwitchMenuPage(MenuPage.Main);
+            Label(new Rect(panel.x+8,panel.yMax-28,panel.width-16,18), "Esc: вернуться к игре", 11, Muted, TextAnchor.MiddleCenter);
+        }
+
+        private void DrawMainMenu(Rect panel)
+        {
+            DrawLogo(new Rect(panel.x + 26f, panel.y - 6f, panel.width + 60f, 84f));
+            Label(new Rect(panel.x + 34f, panel.y + 78f, panel.width, 22f), "Дуэль заклинаний, где решает порядок карт", 15, Muted);
+            const float top = 122f, stride = 50f;
+            int row = 0;
+            if (hotseatMode || lessonOpen)
             {
-                if (MenuButton(panel,1,"Настройки",60)) SwitchMenuPage(MenuPage.Settings);
-                if (MenuButton(panel,2,"Главное меню",60)) SwitchMenuPage(MenuPage.Main);
-                Label(new Rect(panel.x+10,panel.y+207,panel.width-20,48),"Раскладка игры отдельна от песочницы.",11,Muted,TextAnchor.MiddleCenter);
+                // A running match or lesson is not replaced when opening the menu.
+                if (MenuLine(panel,row++,top,Icon.Play,lessonOpen?"Продолжить урок":"Продолжить игру",true,null,stride)) ClosePauseMenu();
+                if (MenuLine(panel,row++,top,Icon.Cube,"Вернуться в песочницу",false,null,stride)) { if(lessonOpen)LeaveLessons();else ReturnToSandbox(); return; }
             }
             else
             {
-                if (MenuButton(panel,1,"Сохранить",60)) SwitchMenuPage(MenuPage.Save);
-                if (MenuButton(panel,2,"Загрузить",60)) SwitchMenuPage(MenuPage.Load);
-                if (MenuButton(panel,3,"Настройки",60)) SwitchMenuPage(MenuPage.Settings);
-                if (MenuButton(panel,4,"Главное меню",60)) SwitchMenuPage(MenuPage.Main);
+                int learned = LessonsFinished;
+                bool fresh = learned < Lessons.Length;
+                if (MenuLine(panel,row++,top,Icon.Bulb,"Обучение",fresh,learned==0?"начни отсюда":fresh?$"{learned} из {Lessons.Length}":"пройдено",stride)) { OpenLessons(); return; }
+                if (MenuLine(panel,row++,top,Icon.Sword,"Одиночная игра",!fresh,null,stride)) SwitchMenuPage(MenuPage.SingleSetup);
+                if (MenuLine(panel,row++,top,Icon.People,"Мультиплеер",false,null,stride)) SwitchMenuPage(MenuPage.MultiplayerSetup);
             }
-            Label(new Rect(panel.x+8,panel.yMax-25,panel.width-16,16), "Esc · продолжить", 10, Muted, TextAnchor.MiddleCenter);
+            if (MenuLine(panel,row++,top,Icon.Book,"Справочник карт",false,null,stride)) OpenCardGuide();
+            if (MenuLine(panel,row++,top,Icon.Gear,"Настройки",false,null,stride)) SwitchMenuPage(MenuPage.Settings);
+            if (CanQuit && MenuLine(panel,row,top,Icon.Exit,"Выйти из игры",false,null,stride)) QuitGame();
         }
 
-        private static bool MenuButton(Rect panel, int index, string title, float start, float stride=43, float height=36) =>
-            Button(new Rect(panel.x+24,panel.y+start+index*stride,panel.width-48,height),
-                title, Tile, Parchment, true);
+        private static GUIStyle logoStyle;
+        private static void DrawLogo(Rect r)
+        {
+            if (Event.current.type != EventType.Repaint) return;
+            logoStyle ??= new GUIStyle(GUI.skin.label) { font = LogoFont(), fontSize = 72, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Overflow, wordWrap = false };
+            logoStyle.normal.textColor = new Color(0f, 0f, 0f, .8f);
+            GUI.Label(new Rect(r.x + 2f, r.y + 4f, r.width, r.height), "Порядок", logoStyle);
+            logoStyle.normal.textColor = Letter;
+            GUI.Label(r, "Порядок", logoStyle);
+        }
+
+        private void DrawLessonList(Rect panel)
+        {
+            MenuTitle(panel, "Обучение", "Уроки можно проходить в любом порядке");
+            int learned = LessonsFinished;
+            for (int i = 0; i < Lessons.Length; i++)
+                if (MenuLine(panel, i, 80f, i < learned ? Icon.Check : Icon.Play, $"{i + 1}. {Lessons[i].Title}", i == learned, i < learned ? "пройден" : i == learned ? "следующий" : null))
+                { StartLesson(i); return; }
+            if (MenuLine(panel, Lessons.Length, 90f, Icon.Left, "Назад")) SwitchMenuPage(MenuPage.Main);
+        }
+
+        private static bool MenuButton(Rect panel, int index, string title, float start, float stride=43, float height=36, bool main=false) =>
+            CarvedButton(new Rect(panel.x+24,panel.y+start+index*stride,panel.width-48,height),
+                title, main ? Lively : Tile, main ? Letter : Parchment, true, 19);
 
         internal bool VerifyPauseMenuState()
         {
@@ -298,6 +455,7 @@ namespace SpellDuel
 
         private void InitializeDisplayPreferences()
         {
+            LoadInterfacePreferences();
             LoadCardPanelLayout();
             LoadInspectorLayout();
             candleLighting = PlayerPrefs.GetInt(DisplayPrefix+"CandleLighting",1)!=0;
@@ -306,6 +464,7 @@ namespace SpellDuel
             SetWorldCardsEnabled(PlayerPrefs.GetInt(DisplayPrefix+"WorldCards",0)!=0);
             diagnosticsVisible=PlayerPrefs.GetInt(DisplayPrefix+"Diagnostics",0)!=0;
             backgroundPreview=PlayerPrefs.GetInt(DisplayPrefix+"BackgroundPreview",1)!=0;
+            combatEffects=PlayerPrefs.GetInt(DisplayPrefix+"CombatEffects",1)!=0;
             liveGizmoPreview=PlayerPrefs.GetInt(DisplayPrefix+"LiveGizmoPreview",1)!=0;
             if (!PlayerPrefs.HasKey(DisplayPrefix+"Width") && !PlayerPrefs.HasKey(DisplayPrefix+"Fullscreen")) return;
             bool explicitSize = CommandLineHas("-screen-width") || CommandLineHas("-screen-height");
@@ -340,74 +499,45 @@ namespace SpellDuel
 
         private void DrawDisplaySettings(Rect panel)
         {
-            Label(new Rect(panel.x+12,panel.y+12,panel.width-24,28), "НАСТРОЙКИ", 18, Parchment, TextAnchor.MiddleCenter, true);
+            MenuTitle(panel, "Настройки");
             bool full = Screen.fullScreen;
-            if (Button(new Rect(panel.x+20,panel.y+48,144,31), "В окне",
-                full ? Tile : new Color(.35f,.25f,.12f), full ? Muted : Gold,true))
-                ChangeDisplay(false,displayWidth,displayHeight);
-            if (Button(new Rect(panel.x+174,panel.y+48,144,31), "На весь экран",
-                full ? new Color(.35f,.25f,.12f) : Tile, full ? Gold : Muted,true))
-                ChangeDisplay(true,displayWidth,displayHeight);
-            Label(new Rect(panel.x+20,panel.y+86,panel.width-40,20), "Разрешение", 12, Parchment);
+            float x = panel.x + 22f, w = panel.width - 44f, half = (w - 10f) * .5f, y = panel.y + 60f;
+            if (Button(new Rect(x, y, half, 32f), "В окне", full ? Tile : Lively, full ? Parchment : Letter, true)) ChangeDisplay(false,displayWidth,displayHeight);
+            if (Button(new Rect(x + half + 10f, y, half, 32f), "На весь экран", full ? Lively : Tile, full ? Letter : Parchment, true)) ChangeDisplay(true,displayWidth,displayHeight);
+            y += 40f;
             var desktop=new Vector2Int(Screen.currentResolution.width,Screen.currentResolution.height);
+            float quarter = (w - 30f) / 4f;
             for (int i=0;i<ResolutionChoices.Length;i++)
             {
                 var res=ResolutionChoices[i];
-                bool supported=SupportsResolution(res,desktop);
-                bool chosen=res.x==Screen.width && res.y==Screen.height;
-                if (Button(new Rect(panel.x+20+i%2*154,panel.y+110+i/2*36,144,31),
-                    $"{res.x} × {res.y}",chosen ? new Color(.35f,.25f,.12f) : Tile,
-                    supported ? chosen ? Gold : Parchment : Muted*.65f,supported))
+                bool supported=SupportsResolution(res,desktop), chosen=res.x==Screen.width && res.y==Screen.height;
+                if (Button(new Rect(x + i * (quarter + 10f), y, quarter, 30f), $"{res.x} × {res.y}", chosen ? Lively : Tile, chosen ? Letter : Parchment, supported))
                     ChangeDisplay(full,res.x,res.y);
             }
-            if (Button(new Rect(panel.x+20,panel.y+190,panel.width-40,35),
-                candleLighting ? "Освещение свечей: вкл." : "Освещение свечей: выкл.",
-                candleLighting ? new Color(.35f,.25f,.12f) : Tile,candleLighting ? Gold : Muted,true))
-            {
-                candleLighting=!candleLighting;
-                SetCandleLights(candleLighting);
-                PlayerPrefs.SetInt(DisplayPrefix+"CandleLighting",candleLighting ? 1 : 0);
-                PlayerPrefs.Save();
-            }
-            if(Button(new Rect(panel.x+20,panel.y+232,panel.width-40,34),
-                candleShadows?"Тени свечей: вкл.":"Тени свечей: выкл.",
-                candleShadows?new Color(.35f,.25f,.12f):Tile,candleShadows?Gold:Muted,CandleShadowsSupported))
-            {
-                SetCandleShadows(!candleShadows);
-                PlayerPrefs.SetInt(DisplayPrefix+"CandleShadows",candleShadows?1:0);
-                PlayerPrefs.Save();
-            }
-            if(Button(new Rect(panel.x+20,panel.y+273,panel.width-40,34),
-                showWorldCards?"3D-карты: вкл.":"3D-карты: выкл.",
-                showWorldCards?new Color(.35f,.25f,.12f):Tile,showWorldCards?Gold:Muted,true))
-            {
-                SetWorldCardsEnabled(!showWorldCards);
-                PlayerPrefs.SetInt(DisplayPrefix+"WorldCards",showWorldCards?1:0);
-                PlayerPrefs.Save();
-            }
-            if(Button(new Rect(panel.x+20,panel.y+314,panel.width-40,34),
-                diagnosticsVisible?"Диагностика: вкл. (F3)":"Диагностика: выкл. (F3)",
-                diagnosticsVisible?new Color(.35f,.25f,.12f):Tile,diagnosticsVisible?Gold:Muted,true))
-                ToggleDiagnostics();
-            if(Button(new Rect(panel.x+20,panel.y+355,panel.width-40,34),
-                backgroundPreview?"Фоновый расчёт: вкл.":"Фоновый расчёт: выкл.",
-                backgroundPreview?new Color(.35f,.25f,.12f):Tile,backgroundPreview?Gold:Muted,true))
-            {
-                backgroundPreview=!backgroundPreview;
-                DelayBackgroundPreview();
-                PlayerPrefs.SetInt(DisplayPrefix+"BackgroundPreview",backgroundPreview?1:0);
-                PlayerPrefs.Save();
-            }
-            Label(new Rect(panel.x+10,panel.y+392,panel.width-20,18),
-                "На паузе, медленно, отдельный поток.",11,Muted,TextAnchor.MiddleCenter);
-            if(Button(new Rect(panel.x+20,panel.y+414,panel.width-40,34),
-                liveGizmoPreview?"Предпросмотр при перемещении: вкл.":"Предпросмотр при перемещении: выкл.",
-                liveGizmoPreview?new Color(.35f,.25f,.12f):Tile,liveGizmoPreview?Gold:Muted,true))
-            {
-                liveGizmoPreview=!liveGizmoPreview;PlayerPrefs.SetInt(DisplayPrefix+"LiveGizmoPreview",liveGizmoPreview?1:0);PlayerPrefs.Save();
-            }
-            if (Button(new Rect(panel.x+20,panel.yMax-42,panel.width-40,32),"Назад",Tile,Muted,true))
-                SwitchMenuPage(MenuPage.Pause);
+            y += 42f;
+            void Remember(string key, bool value) { PlayerPrefs.SetInt(DisplayPrefix+key,value?1:0); PlayerPrefs.Save(); }
+            if (Toggle(ref y, x, w, "Эффекты в бою", "Вспышки, следы и волны на столе", combatEffects)) { combatEffects=!combatEffects; Remember("CombatEffects",combatEffects); }
+            if (Toggle(ref y, x, w, "Подробный интерфейс", "Точные координаты, темп, функции и ручки рядов", detailedInterface)) SetAdvancedHud(!detailedInterface);
+            if (Toggle(ref y, x, w, "Свет свечей", "Тёплый свет на столе", candleLighting)) { candleLighting=!candleLighting; SetCandleLights(candleLighting); Remember("CandleLighting",candleLighting); }
+            if (Toggle(ref y, x, w, "Тени от свечей", "Красивее, но нагружает видеокарту", candleShadows, CandleShadowsSupported)) { SetCandleShadows(!candleShadows); Remember("CandleShadows",candleShadows); }
+            if (Toggle(ref y, x, w, "Карты на столе", "Объёмные карты рядом с предметами", showWorldCards)) { SetWorldCardsEnabled(!showWorldCards); Remember("WorldCards",showWorldCards); }
+            if (Toggle(ref y, x, w, "Расчёт заранее", "Считает бой, пока ты думаешь", backgroundPreview)) { backgroundPreview=!backgroundPreview; DelayBackgroundPreview(); Remember("BackgroundPreview",backgroundPreview); }
+            if (Toggle(ref y, x, w, "Путь при перемещении", "Показывает полёт, пока двигаешь предмет", liveGizmoPreview)) { liveGizmoPreview=!liveGizmoPreview; Remember("LiveGizmoPreview",liveGizmoPreview); }
+            if (Toggle(ref y, x, w, "Диагностика", "Счётчик кадров и расчёта, клавиша F3", diagnosticsVisible)) ToggleDiagnostics();
+            if (Button(new Rect(x, panel.yMax - 50f, w, 36f), Icon.Left, "Назад", Tile, Parchment, true)) SwitchMenuPage(settingsReturn);
+        }
+
+        private bool Toggle(ref float y, float x, float w, string title, string note, bool on, bool enabled = true)
+        {
+            var r = new Rect(x, y, w, 43f);
+            y += 48f;
+            float dim = enabled ? 1f : .45f, move = Ease(6000 + title.GetHashCode() % 997, on), warm = Smooth01(Hover(r, enabled && r.Contains(Event.current.mousePosition)));
+            Brush(new Rect(r.x - 6f, r.y + 1f, r.width + 6f, r.height - 2f), new Color(.30f, .245f, .20f), title.Length, warm * .75f);
+            Label(new Rect(r.x + 10f, r.y + 2f, w - 80f, 22f), title, 15, Dim(Color.Lerp(Parchment, Letter, move), dim), TextAnchor.MiddleLeft, true);
+            Label(new Rect(r.x + 10f, r.y + 22f, w - 80f, 18f), note, 12, Dim(Muted, dim));
+            Label(new Rect(r.xMax - 82f, r.y, 34f, r.height), on ? "да" : "нет", 13, Dim(Color.Lerp(Muted, Letter, move), dim), TextAnchor.MiddleRight);
+            DrawCandle(new Rect(r.xMax - 38f, r.y + 2f, 29f, 39f), move, dim);
+            return enabled && GUI.Button(r, GUIContent.none, GUIStyle.none);
         }
     }
 }

@@ -153,7 +153,7 @@ namespace SpellDuel
             if(hotseatMode||!MatchArchive.TryDecode(json,out var candidate))
             {ArchiveNotice("Неверный или несовместимый файл матча.");return false;}
             importedMatch=candidate;archiveBackupDone=false;matchArchiveScroll=Vector2.zero;
-            ArchiveNotice("Выберите шаг матча.");return true;
+            ArchiveNotice("Выбери шаг матча.");return true;
         }
 
         private void ImportMatchArchiveFile(string path)
@@ -312,12 +312,12 @@ namespace SpellDuel
             }
         }
 
-        internal static Rect MatchArchiveExportRect(float left)=>new(left+108,29,150,27);
+        internal static Rect MatchArchiveExportRect(float left)=>new(left+113,28,148,32);
         private void DrawMatchArchiveExport(float left)
         {
             if(!hotseatMode)return;
             var r=MatchArchiveExportRect(left);
-            if(Button(r,cast!=null&&reveal?"Сохранить итог":"Сохранить матч",Tile,Parchment,true))ExportCurrentMatch();
+            if(Button(r,Icon.Save,cast!=null&&reveal?"Сохранить итог":"Сохранить матч",Tile,Parchment,true,12))ExportCurrentMatch();
             RequestHudTooltip(r,"Экспорт истории и текущей раскладки в файл");
             if(Time.unscaledTime<archiveMessageUntil)
                 Label(new Rect(r.x,r.yMax+2,300,24),archiveMessage,11,Parchment);
@@ -325,14 +325,14 @@ namespace SpellDuel
 
         private void DrawMatchArchiveMenu(Rect panel)
         {
-            Label(new Rect(panel.x+10,panel.y+10,panel.width-20,28),"ИСТОРИЯ МАТЧА",18,Parchment,TextAnchor.MiddleCenter,true);
+            MenuTitle(panel,"История матча");
 #if !UNITY_WEBGL && !UNITY_EDITOR
             GUI.SetNextControlName("OrderArchivePath");
-            matchArchivePath=GUI.TextField(new Rect(panel.x+20,panel.y+42,panel.width-40,25),matchArchivePath,512);
+            matchArchivePath=TextBox(new Rect(panel.x+20,panel.y+58,panel.width-40,30),matchArchivePath,512,12);
 #endif
-            if(MenuButton(panel,0,"Открыть файл",70,36,32))PickMatchArchive();
-            var viewport=new Rect(panel.x+14,panel.y+107,panel.width-28,Mathf.Max(36,panel.height-176));
-            if(importedMatch==null)Label(viewport,"Выберите файл .order.json",12,Muted,TextAnchor.MiddleCenter);
+            if(Button(new Rect(panel.x+20,panel.y+94,panel.width-40,34),Icon.Folder,"Открыть файл",Lively,Letter,true,14))PickMatchArchive();
+            var viewport=new Rect(panel.x+20,panel.y+134,panel.width-40,Mathf.Max(36,panel.height-200));
+            if(importedMatch==null)Label(viewport,"Здесь появятся ходы сохранённого матча",12,Muted,TextAnchor.MiddleCenter);
             else
             {
                 var n=importedMatch.Scenarios.Length;
@@ -356,7 +356,7 @@ namespace SpellDuel
             }
             if(Time.unscaledTime<archiveMessageUntil)
                 Label(new Rect(panel.x+8,panel.yMax-60,panel.width-16,24),archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
-            if(MenuButton(panel,0,"Назад",panel.height-34,34,28))SwitchMenuPage(MenuPage.SingleSetup);
+            if(Button(new Rect(panel.x+20,panel.yMax-46,panel.width-40,34),Icon.Left,"Назад",Tile,Parchment,true))SwitchMenuPage(MenuPage.SingleSetup);
         }
     }
 }

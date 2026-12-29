@@ -385,8 +385,12 @@ namespace SpellDuel
                     }
                 }
                 else if(cubes.TryGetValue(actor.Id,out var model)&&model.activeSelf)
+                {
                     model.transform.SetPositionAndRotation(position,rotation);
+                    model.transform.localScale=Point(ShownSize(trace,frame,actor,fraction)*ArenaSimulation.CubeSize);
+                }
             }
+            RenderLiquid(trace,frame,fraction);
         }
 
         private void UpdateReplayFrame()
@@ -403,49 +407,57 @@ namespace SpellDuel
                 verdict = RoundPlayback.Verdict(trace.BrokenVials);
                 CaptureMatchArchiveFinished();
             }
-            bool newFrame=frame!=renderedFrame||!ReferenceEquals(trace,renderedTrace);
+            bool newFrame=renderAgain||frame!=renderedFrame||!ReferenceEquals(trace,renderedTrace);
             if(newFrame||fraction==0&&renderedFraction!=0)
                 RenderFrame(trace,frame,trace.VisualBrokenMaskAt(frame));
             if(fraction>0&&(newFrame||fraction!=renderedFraction))
             {RenderInterpolatedPoses(trace,frame,fraction);RenderManaVapor(trace,frame,fraction);}
             RenderSpawnSmoke(trace,frame,fraction);
-            renderedTrace=trace;renderedFrame=frame;renderedFraction=fraction;
+            RenderCombat(trace,frame,fraction);
+            renderedTrace=trace;renderedFrame=frame;renderedFraction=fraction;renderAgain=false;
             ApplyManualTransition(trace,frame);
         }
 
         private Rect ReplayBarRect(float left,float wide,float height) =>
-            new Rect(left,height-203,wide,40);
+            new Rect(left,height-203,wide,50);
 
+        private static Rect ReplayPlayRect(float left,float wide,float height)=>new(left+7,height-195,102,34);
         private void DrawReplayBar(float left, float wide, float height)
         {
             var trace = CurrentReplay;
             if (trace == null) return;
-            var baseBar=new Rect(left,height-203,wide,40);
+            var baseBar=ReplayBarRect(left,wide,height);
             var bar=baseBar;
-            var track=new Rect(baseBar.x+185,baseBar.y+6,baseBar.width-320,28);
+            var track=ReplayTrackRect(left,wide,height);
             var ink = new Color(.13f,.094f,.063f,.93f);
             var accent = new Color(.84f,.65f,.38f);
-            Panel(bar, ink, new Color(.32f,.23f,.16f,.72f));
-            if (CardPanelButton(new Rect(baseBar.x+7,baseBar.y+5,39,30), replayPlaying ? "Ⅱ" : "▶",
-                ink, Parchment, !DraggingCard))
-                ToggleReplay();
-            if (CardPanelButton(new Rect(baseBar.x+51,baseBar.y+5,37,30), "|◀", ink, Parchment, !DraggingCard))
-                StepReplay(-1);
-            if (CardPanelButton(new Rect(baseBar.x+93,baseBar.y+5,37,30), "▶|", ink, Parchment, !DraggingCard))
-                StepReplay(1);
-            if (CardPanelButton(new Rect(baseBar.x+135,baseBar.y+5,39,30), "↻",
-                replayLoop ? new Color(.42f,.29f,.12f) : ink, replayLoop ? accent : Muted, !DraggingCard))
+            Panel(bar, Glass, Dim(Bronze, .7f));
+            bool free = !DraggingCard;
+            if (advancedHud)
+            {
+                if (IconButton(new Rect(baseBar.x+7,baseBar.y+10,39,30), replayPlaying ? Icon.Pause : Icon.Play, "Воспроизвести или остановить · пробел", free, replayPlaying)) ToggleReplay();
+                if (IconButton(new Rect(baseBar.x+51,baseBar.y+10,37,30), Icon.StepBack, "На кадр назад", free)) StepReplay(-1);
+                if (IconButton(new Rect(baseBar.x+93,baseBar.y+10,37,30), Icon.StepForward, "На кадр вперёд", free)) StepReplay(1);
+                if (IconButton(new Rect(baseBar.x+135,baseBar.y+10,39,30), Icon.Loop, "Петля · I начало, O конец, Shift+I/O очистить", free, replayLoop))
                 {
                     replayLoop = !replayLoop;
                     if(replayLoop&&replayPlaying)EnsureLoopPlaybackStart(trace);
                 }
-            RequestHudTooltip(new Rect(baseBar.x+135,baseBar.y+5,39,30),"Петля · I начало, O конец, Shift+I/O очистить");
-            if (CardPanelButton(new Rect(baseBar.xMax-48,baseBar.y+5,41,30), "|◀◀", ink, Parchment, !DraggingCard))
-                SeekReplay(0);
+                if (IconButton(new Rect(baseBar.xMax-48,baseBar.y+10,41,30), Icon.ToStart, "К началу", free)) SeekReplay(0);
+            }
+            else
+            {
+                if (Button(ReplayPlayRect(left,wide,height), replayPlaying ? Icon.Pause : Icon.Play, replayPlaying ? "Стоп" : "Смотреть", replayPlaying ? Lively : Tile, Letter, free, 12)) ToggleReplay();
+                if (IconButton(new Rect(baseBar.x+113,baseBar.y+8,34,34), Icon.ToStart, "К началу", free)) SeekReplay(0);
+                var pace = new Rect(baseBar.xMax-55,baseBar.y+8,48,34);
+                RequestHudTooltip(pace,"Скорость показа");
+                if (Button(pace, replaySpeed==1f?"1×":$"{replaySpeed:0.##}×", replaySpeed==1f?Tile:Lively, replaySpeed==1f?Parchment:Letter, free))
+                    SetReplaySpeed(replaySpeed>.75f?.5f:replaySpeed>.35f?.25f:1f);
+            }
 
             var e = Event.current;
             HandleLoopRegion(trace,track,ViewportExtent(trace));
-            if(loopDragBound==0)HandlePauseTimeline(trace,track,ViewportExtent(trace));
+            if(loopDragBound==0)HandlePauseTimeline(trace,track,BarExtent(trace));
             int scrubControl=GUIUtility.GetControlID(FocusType.Passive,track);
             if (!DraggingCard && loopDragBound==0 && !pauseTimelineDragging && !replayScrubbing && e.type == EventType.MouseDown &&
                 e.button == 0 && track.Contains(e.mousePosition))
@@ -454,7 +466,7 @@ namespace SpellDuel
                 replayScrubbing = true;
                 replayScrubControl=scrubControl;
                 GUIUtility.hotControl=scrubControl;
-                replayScrubExtent = ViewportExtent(trace);
+                replayScrubExtent = BarExtent(trace);
                 replayScrubLastX=e.mousePosition.x;
                 replayScrubFactor=1f;
                 float cursorPixel=track.x+track.width*Mathf.Clamp01(CursorTime(trace)/Mathf.Max(1f/ArenaSimulation.TickRate,replayScrubExtent));
@@ -476,14 +488,21 @@ namespace SpellDuel
             }
             float actualEnd = RecordedReplayEnd(trace);
             replayKnownExtent=ViewportExtent(trace);
-            float extent=replayScrubbing?replayScrubExtent:replayKnownExtent;
+            float extent=replayScrubbing?replayScrubExtent:BarExtent(trace);
             float visibleTime=DisplayedReplayTime(replaySeconds,trace);
             float cursorTime=CursorTime(trace);
+            if (!advancedHud)
+            {
+                DrawSimpleTimeline(trace, baseBar, track, extent, cursorTime, actualEnd);
+                if (IsSelectedPause) DrawSelectedReplayMarker(trace, track, extent);
+                return;
+            }
             float denominator = Mathf.Max(1f / ArenaSimulation.TickRate, extent);
             float endX = track.x + track.width * Mathf.Clamp01(actualEnd / denominator);
             float cursor = track.x + track.width * Mathf.Clamp01(cursorTime / denominator);
-            Fill(new Rect(track.x,track.center.y-2,track.width,4),new Color(.33f,.33f,.34f));
-            Fill(new Rect(track.x, track.center.y - 2, endX - track.x, 4), new Color(.64f,.48f,.27f));
+            Rounded(new Rect(track.x,track.center.y-3,track.width,6),new Color(.02f,.014f,.012f,.75f),3f);
+            if (endX > track.x + 1f) Rounded(new Rect(track.x, track.center.y - 3, endX - track.x, 6), new Color(.42f,.31f,.18f), 3f);
+            if (cursor > track.x + 1f) Rounded(new Rect(track.x, track.center.y - 3, Mathf.Min(cursor,endX) - track.x, 6), accent, 3f);
             for (int i = 0; i <= 4; i++)
             {
                 float fraction = i / 4f, x = Mathf.Lerp(track.x, track.xMax, fraction);
@@ -522,10 +541,13 @@ namespace SpellDuel
                 Fill(new Rect(cursor-1,track.center.y-5,2,10),new Color(.20f,.20f,.20f));
                 RequestHudTooltip(new Rect(cursor-6,track.center.y-9,12,18),"Запрошенный кадр · ещё рассчитывается");
             }
-            else Fill(new Rect(cursor-3,track.center.y-8,6,16),accent);
-            Label(new Rect(baseBar.xMax-129,baseBar.y+2,78,17),
+            else
+            {
+                DrawBead(new Vector2(cursor,track.center.y),18f,true);
+            }
+            Label(new Rect(baseBar.xMax-129,baseBar.y+7,78,17),
                 $"{cursorTime:0.0} / {extent:0.0} с",10,Parchment,TextAnchor.MiddleCenter);
-            Label(new Rect(baseBar.xMax-129,baseBar.y+19,78,16),
+            Label(new Rect(baseBar.xMax-129,baseBar.y+24,78,16),
                 seekToFinish?"→ финал":FrameCounterText(trace,replayScrubbing?ReplayStepIndex(replaySeconds,0,trace.Frames.Count):renderedFrame,pendingPreviewTick),9,pending?Muted:Parchment,TextAnchor.MiddleCenter);
         }
 
@@ -533,6 +555,7 @@ namespace SpellDuel
         internal static Rect ReplaySpeedPopup(Rect rect) => new(rect.x,rect.yMin-36,rect.width,32);
         private bool OverReplaySpeed(Vector2 pointer,float left,float wide,float height)
         {
+            if(!advancedHud)return false;
             var r=ReplaySpeedPanelRect(left,wide,height);
             return r.Contains(pointer)||replaySpeedMenuOpen&&ReplaySpeedPopup(r).Contains(pointer);
         }

@@ -87,6 +87,63 @@ Shader "Order/URP Arena"
                 return saturate(.92+.16*(baseTone-.5)-.105*latewood*antiAlias+.11*(fibers-.5)-.055*pores);
             }
             float _OrderAmbient;
+            static const half3 Brass = half3(.80h, .56h, .24h);
+            static const half3 BlueSide = half3(.20h, .62h, .95h), AmberSide = half3(1.0h, .58h, .16h);
+            half Cover(float d) { return saturate(.5 - d / max(fwidth(d), 1e-5)); }
+            // The same corner plates, frame and rune as on the card picture, measured in metres,
+            // so a compressed or grown cube keeps even plates.
+            void CubeOrnament(float3 metres, float3 normalOS, inout half3 albedo, inout half finish, inout half polish)
+            {
+                float3 dims = _WoodDimensions.xyz, a = abs(normalOS);
+                float size = min(dims.x, min(dims.y, dims.z));
+                float2 uv, reach;
+                if (a.x >= a.y && a.x >= a.z) { uv = metres.zy; reach = dims.zy; }
+                else if (a.y >= a.z) { uv = metres.xz; reach = dims.xz; }
+                else { uv = metres.xy; reach = dims.xy; }
+                float2 gap = (reach * .5 - abs(uv)) / size, at = uv / size;
+                float r = length(at);
+                half frame = Cover(abs(min(gap.x, gap.y) - .085) - .008);
+                half ring = Cover(abs(r - .245) - .014);
+                float2 arm = float2(abs(at.x), at.y);
+                half glyph = Cover(max(arm.x - .013, abs(at.y) - .165));
+                glyph = max(glyph, Cover(max(abs(arm.x - (at.y - .01)) * .7071 - .013, max(-at.y + .01, at.y - .125))));
+                finish *= 1 - .45h * frame;
+                albedo = lerp(albedo, _TeamInk.rgb * 1.05h, max(ring, glyph) * .88h);
+                finish = lerp(finish, 1.25h, max(ring, glyph));
+                float corner = max(gap.x, gap.y);
+                half plate = Cover(corner - .225), lip = Cover(.196 - corner) * plate;
+                half rivet = Cover(length(gap - .105) - .036), seat = Cover(length(gap - .105) - .054);
+                albedo = lerp(albedo, Brass * (1 - .50h * lip) * (1 - .42h * seat * (1 - rivet)) * (1 + .22h * rivet), plate);
+                finish = lerp(finish, 1, plate);
+                polish = max(polish, plate);
+            }
+            // A brass belt with four enamel seals in the colour of the owner.
+            void SphereOrnament(float3 p, inout half3 albedo, inout half finish, inout half polish)
+            {
+                half outside = step(.46, length(p));
+                float belt = abs(p.y);
+                half band = Cover(belt - .046) * outside, lip = Cover(.034 - belt) * band;
+                albedo = lerp(albedo, Brass * (1 - .45h * lip), band);
+                finish = lerp(finish, 1, band); polish = max(polish, band);
+                float2 seal = abs(p.z) > abs(p.x) ? p.xy : p.zy;
+                float r = length(seal);
+                half disc = Cover(r - .135) * outside, ink = Cover(r - .098) * outside;
+                albedo = lerp(albedo, Brass, disc);
+                albedo = lerp(albedo, _TeamInk.rgb * 1.1h, ink);
+                finish = lerp(finish, 1, disc); polish = max(polish, disc * (1 - .5h * ink));
+            }
+            // Inlaid lines along the rim say whose half of the table it is.
+            void TableInlay(float2 xz, half3 n, inout half3 shaded, half3 light)
+            {
+                float2 t = float2(abs(xz.x), abs(xz.y - .6));
+                float rim = min(min(7.71 - t.x, 2.89 - t.y), (6.3975 - t.x * .45 - t.y * 1.2) / 1.2816);
+                half lines = max(Cover(abs(rim - .235) - .021), .75h * Cover(abs(rim - .315) - .007));
+                half middle = Cover(abs(xz.x) - .011) * step(.315, rim) * step(.93, length(xz - float2(0, .15)));
+                half top = step(.9h, n.y);
+                half3 owner = lerp(Brass, xz.x < 0 ? BlueSide : AmberSide, .72h);
+                shaded = lerp(shaded, owner * (light + .10h), lines * top * .70h);
+                shaded = lerp(shaded, Brass * (light + .05h), middle * top * .45h);
+            }
             half4 Frag(Varyings i) : SV_Target
             {
                 Light sun = GetMainLight();
@@ -106,7 +163,12 @@ Shader "Order/URP Arena"
                 float fine = sin(phase * 299 + sin(position.x * 4.7) * 2.0);
                 float join = 1 - smoothstep(.015, .048, min(frac(course), 1 - frac(course)));
                 float wood = (.74 + plankTint * .24 + fiber * .067 + fine * .025) * (1 - join * .56);
-                half3 shaded = _BaseColor.rgb * (_OrderAmbient + .50h * sun.color * diffuse);
+                half3 fill = _OrderAmbient + .50h * sun.color * diffuse;
+                half3 albedo = _BaseColor.rgb;
+                half piece = saturate(_WoodBlock + _Marble), polish = 0;
+                // Only the pieces themselves are lifted out of the dark; the table and the room are not.
+                fill *= 1 + .75h * piece;
+                half3 shaded = fill;
                 shaded *= lerp(1, wood, _Deck);
                 float2 gritPick = i.positionWS.xz + i.positionWS.y * float2(.63, .93);
                 float grain = frac(sin(dot(floor(gritPick * 91 + .5), float2(87.3, 31.7))) * 43758.54);
@@ -145,11 +207,16 @@ Shader "Order/URP Arena"
                         if(w.z>.001)woodFinish+=w.z*WoodGrain(float3(m.x,y,m.y));
                     }
                 }
-                shaded *= woodFinish;
+                if (_WoodBlock > .5h) CubeOrnament(p * _WoodDimensions.xyz, normalize(i.normalOS), albedo, woodFinish, polish);
+                if (_Marble > .5h) SphereOrnament(p, albedo, stoneFinish, polish);
+                shaded *= albedo * woodFinish;
                 shaded = lerp(shaded, _TeamInk.rgb * .58h, _WoodBlock * edge * .19h);
                 shaded *= lerp(1, stoneFinish, _Marble);
                 shaded = lerp(shaded, _TeamInk.rgb * .62h, _Marble * edge * .12h);
                 shaded += half3(.65h, .42h, .23h) * edge * .035h;
+                shaded += piece * edge * lerp(_TeamInk.rgb, 1, .30h) * .20h;
+                shaded += polish * pow(saturate(dot(n, h)), 26) * sun.color * .8h;
+                half3 candles = 0;
                 #if defined(_ADDITIONAL_LIGHTS)
                 InputData inputData = (InputData)0;
                 inputData.positionWS = i.positionWS;
@@ -158,10 +225,33 @@ Shader "Order/URP Arena"
                 LIGHT_LOOP_BEGIN(lightCount)
                     Light candle = GetAdditionalLight(lightIndex, i.positionWS, half4(1,1,1,1), true);
                     half lit = saturate(dot(n, candle.direction)) * candle.distanceAttenuation * candle.shadowAttenuation;
-                    shaded += _BaseColor.rgb * candle.color * lit * .92h * woodFinish;
+                    shaded += albedo * candle.color * lit * .92h * woodFinish;
+                    candles += candle.color * lit * .92h;
+                    half glint = pow(saturate(dot(n, normalize(candle.direction + view))), 34);
+                    shaded += polish * glint * candle.color * candle.distanceAttenuation * candle.shadowAttenuation * half3(1, .82h, .52h) * .55h;
                 LIGHT_LOOP_END
                 #endif
-                shaded += sheen * sun.color * .35h + _BaseColor.rgb * _Glow * 1.4h;
+                if (_Deck > .5h) TableInlay(position, n, shaded, fill + candles);
+                shaded += sheen * sun.color * .35h;
+                if (piece > .5h && _Glow > .001h)
+                {
+                    // A heated piece chars and glows through its cracks instead of turning into a flat orange shape.
+                    float3 q = p * 4.6 + .22 * sin(p.yzx * 9 + p.zxy * 5) + 3.7, cell = floor(q), f = frac(q);
+                    float f1 = 9, f2 = 9, own = 0;
+                    [unroll] for (int gz = -1; gz <= 1; gz++) [unroll] for (int gy = -1; gy <= 1; gy++) [unroll] for (int gx = -1; gx <= 1; gx++)
+                    {
+                        float3 g = float3(gx, gy, gz), c = cell + g;
+                        float3 at = frac(sin(float3(dot(c, float3(12.7, 31.1, 7.4)), dot(c, float3(26.9, 18.3, 24.6)), dot(c, float3(11.3, 27.1, 12.4)))) * 4375.85);
+                        float3 r = g + at - f;
+                        float far = dot(r, r);
+                        if (far < f1) { f2 = f1; f1 = far; own = at.x; } else f2 = min(f2, far);
+                    }
+                    float gap = sqrt(f2) - sqrt(f1);
+                    half vein = smoothstep(.13h, .015h, gap) * (.45h + .55h * own), warm = exp(-gap * 5.5) * .9h + .22h * own;
+                    shaded *= lerp(1, half3(.86h, .56h, .44h), _Glow);
+                    shaded += _Glow * (half3(1, .24h, .035h) * (.16h + .30h * warm + .30h * edge) + half3(1, .60h, .18h) * vein * .95h);
+                }
+                else shaded += _BaseColor.rgb * _Glow * 1.4h;
                 return half4(shaded, 1);
             }
             ENDHLSL
