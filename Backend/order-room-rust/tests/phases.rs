@@ -11,6 +11,7 @@ impl ScenarioValidator for Validator {
 
 impl DeterministicEngine for Engine {
     fn versions(&self) -> Versions { Versions::new(3,"7.0","7.0",1,1).unwrap() }
+    fn initial_snapshot(&self) -> Result<Vec<u8>,Error> { Ok(b"zero".to_vec()) }
     fn resolve(&self, base: &[u8], turns: [&[u8]; 2], horizon: u32) -> Result<Resolution, Error> {
         assert_eq!(horizon, 10);
         if turns[0] == b"win" { return Ok(Resolution::Won(Winner::Blue)); }
@@ -24,7 +25,7 @@ fn start() -> Room {
     let versions=Versions::new(3,"7.0","7.0",1,1).unwrap();
     let mut rules=Rules::legacy(DeckMode::All);
     rules.checkpoint_steps=Some(10);
-    Room::start_with_engine(versions,rules,b"zero".to_vec(),[vec![],vec![]],&Engine).unwrap()
+    Room::start_with_engine(versions,rules,[vec![],vec![]],&Engine).unwrap()
 }
 #[test]
 fn same_phase_concurrent_seats_and_retry_freeze_history() {
@@ -59,7 +60,7 @@ fn engine_support_is_required_and_version_cannot_change_mid_room() {
     rules.checkpoint_steps=Some(10);
     assert_eq!(Room::start(v.clone(),rules.clone(),b"zero".to_vec(),[vec![],vec![]]),Err(Error::UnsupportedEngine));
     let wrong=Versions::new(3,"7.0","8.0",1,1).unwrap();
-    assert_eq!(Room::start_with_engine(wrong,rules,b"zero".to_vec(),[vec![],vec![]],&Engine),Err(Error::VersionMismatch));
+    assert_eq!(Room::start_with_engine(wrong,rules,[vec![],vec![]],&Engine),Err(Error::VersionMismatch));
 }
 #[test]
 fn private_hands_remain_seat_specific_and_commits_hidden() {
@@ -97,7 +98,7 @@ fn card_budget_respects_custom_pool_and_consumes_only_when_phase_freezes() {
     rules.allowed.remove("Fire");
     rules.checkpoint_steps=Some(10);
     let hand=vec!["CreateCube","CreateSphere","Push","Pause","Grow","Split","Anchor"];
-    let room=Room::start_with_engine(v,rules,b"zero".to_vec(),[hand.clone(),hand.clone()],&Engine).unwrap();
+    let room=Room::start_with_engine(v,rules,[hand.clone(),hand.clone()],&Engine).unwrap();
     assert_eq!(room.submit(Seat::Blue,0,room.revision(),b"fire".to_vec(),&Validator),Err(Error::CardUnavailable));
     let a=room.submit(Seat::Blue,0,room.revision(),b"push".to_vec(),&Validator).unwrap();
     assert_eq!(a.view(Seat::Blue).own_hand,hand);
