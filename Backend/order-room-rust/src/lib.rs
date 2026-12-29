@@ -7,9 +7,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 pub mod http;
 pub mod legacy;
+mod player;
 pub mod scenario;
 pub mod storage;
-mod player;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube",

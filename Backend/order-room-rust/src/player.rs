@@ -2,120 +2,296 @@
 //! Only the SDK adapter may create a SessionKey or open/close it. A caller
 //! supplied session id, challenge, bearer token or origin is never authority.
 //! Both HTTP and player adapters must share the same Registry instance.
-use crate::{legacy::{Registry,Failure},CREATOR_KINDS,MAX_SCENARIO,SHELF};
-use base64::{Engine as _,engine::general_purpose::URL_SAFE_NO_PAD};
-use serde_json::{Value,json};
-use std::collections::{BTreeMap,VecDeque};
-use std::sync::{Arc,Mutex};
+use crate::{
+    legacy::{Failure, Registry},
+    CREATOR_KINDS, MAX_SCENARIO, SHELF,
+};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::{Arc, Mutex};
 
-pub const MAX_SESSIONS:usize=32;
-pub const SESSION_IDLE_MS:u64=120_000;
-pub const SESSION_MAX_AGE_MS:u64=30*60*1000;
-pub const MAX_REQUESTS:usize=30;
-pub const REQUEST_WINDOW_MS:u64=10_000;
-const GRANT_SECONDS:u64=120;
+pub const MAX_SESSIONS: usize = 32;
+pub const SESSION_IDLE_MS: u64 = 120_000;
+pub const SESSION_MAX_AGE_MS: u64 = 30 * 60 * 1000;
+pub const MAX_REQUESTS: usize = 30;
+pub const REQUEST_WINDOW_MS: u64 = 10_000;
+const GRANT_SECONDS: u64 = 120;
 
 /// Opaque SDK-owned identity. This is not a JSON request argument.
 /// The integration must construct it only from the actual SDK session handle
 /// and call close on session destruction; transport admission is separate.
-#[derive(Clone,Eq,PartialEq,Ord,PartialOrd)]
+#[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct SessionKey(String);
-impl SessionKey{
-    pub(crate) fn from_sdk(id:&str)->Result<Self,PlayerError>{
-        if id.is_empty()||id.len()>256||id.chars().any(char::is_control){return Err(PlayerError::InvalidSession);}
+impl SessionKey {
+    pub(crate) fn from_sdk(id: &str) -> Result<Self, PlayerError> {
+        if id.is_empty() || id.len() > 256 || id.chars().any(char::is_control) {
+            return Err(PlayerError::InvalidSession);
+        }
         Ok(Self(id.into()))
     }
 }
-#[derive(Clone,Debug,Eq,PartialEq)]
-pub(crate) enum PlayerError{InvalidSession,Capacity,Expired,RateLimited,AlreadyHasSeat,NoSeat,InvalidJoin,DuplicateChallenge,Registry(u16,&'static str),Unavailable}
-impl From<Failure> for PlayerError{fn from(f:Failure)->Self{Self::Registry(f.0,f.1)}}
-/// All bearer tokens are private to the authenticated session; no Debug.
-struct SeatCapability{room_code:String,token:String}
-struct Session{
-    created:u64,touched:u64,requests:VecDeque<u64>,challenge:String,seat:Option<SeatCapability>,expired:bool
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) enum PlayerError {
+    InvalidSession,
+    Capacity,
+    Expired,
+    RateLimited,
+    AlreadyHasSeat,
+    NoSeat,
+    InvalidJoin,
+    DuplicateChallenge,
+    Registry(u16, &'static str),
+    Unavailable,
 }
-struct Sessions{sessions:BTreeMap<SessionKey,Session>}
-impl Sessions{
-    fn new()->Self{Self{sessions:BTreeMap::new()}}
-    fn open(&mut self,key:&SessionKey,now:u64,entropy:[u8;32])->Result<(),PlayerError>{
-        if self.sessions.contains_key(key){return Err(PlayerError::InvalidSession);}
-        if self.sessions.len()>=MAX_SESSIONS{return Err(PlayerError::Capacity);}
-        let challenge=URL_SAFE_NO_PAD.encode(entropy);
-        if self.sessions.values().any(|s|s.challenge==challenge){return Err(PlayerError::DuplicateChallenge);}
-        self.sessions.insert(key.clone(),Session{created:now,touched:now,requests:VecDeque::new(),challenge,seat:None,expired:false});
+impl From<Failure> for PlayerError {
+    fn from(f: Failure) -> Self {
+        Self::Registry(f.0, f.1)
+    }
+}
+/// All bearer tokens are private to the authenticated session; no Debug.
+struct SeatCapability {
+    room_code: String,
+    token: String,
+}
+struct Session {
+    created: u64,
+    touched: u64,
+    requests: VecDeque<u64>,
+    challenge: String,
+    seat: Option<SeatCapability>,
+    expired: bool,
+}
+struct Sessions {
+    sessions: BTreeMap<SessionKey, Session>,
+}
+impl Sessions {
+    fn new() -> Self {
+        Self {
+            sessions: BTreeMap::new(),
+        }
+    }
+    fn open(&mut self, key: &SessionKey, now: u64, entropy: [u8; 32]) -> Result<(), PlayerError> {
+        if self.sessions.contains_key(key) {
+            return Err(PlayerError::InvalidSession);
+        }
+        if self.sessions.len() >= MAX_SESSIONS {
+            return Err(PlayerError::Capacity);
+        }
+        let challenge = URL_SAFE_NO_PAD.encode(entropy);
+        if self.sessions.values().any(|s| s.challenge == challenge) {
+            return Err(PlayerError::DuplicateChallenge);
+        }
+        self.sessions.insert(
+            key.clone(),
+            Session {
+                created: now,
+                touched: now,
+                requests: VecDeque::new(),
+                challenge,
+                seat: None,
+                expired: false,
+            },
+        );
         Ok(())
     }
-    fn close(&mut self,key:&SessionKey){self.sessions.remove(key);}
-    fn touch(&mut self,key:&SessionKey,now:u64)->Result<&mut Session,PlayerError>{
-        let s=self.sessions.get_mut(key).ok_or(PlayerError::InvalidSession)?;
-        if s.expired{return Err(PlayerError::Expired);}
-        if now<s.touched||now<s.created{return Err(PlayerError::InvalidSession);}
-        if now-s.created>=SESSION_MAX_AGE_MS||now-s.touched>=SESSION_IDLE_MS{
-            // Preserve expired identity as unusable until actual SDK close.
-            s.seat=None;s.expired=true;return Err(PlayerError::Expired);
+    fn close(&mut self, key: &SessionKey) {
+        self.sessions.remove(key);
+    }
+    fn touch(&mut self, key: &SessionKey, now: u64) -> Result<&mut Session, PlayerError> {
+        let s = self
+            .sessions
+            .get_mut(key)
+            .ok_or(PlayerError::InvalidSession)?;
+        if s.expired {
+            return Err(PlayerError::Expired);
         }
-        while s.requests.front().is_some_and(|t|now-*t>=REQUEST_WINDOW_MS){s.requests.pop_front();}
-        if s.requests.len()>=MAX_REQUESTS{return Err(PlayerError::RateLimited);}
-        s.requests.push_back(now);s.touched=now;Ok(s)
+        if now < s.touched || now < s.created {
+            return Err(PlayerError::InvalidSession);
+        }
+        if now - s.created >= SESSION_MAX_AGE_MS || now - s.touched >= SESSION_IDLE_MS {
+            // Preserve expired identity as unusable until actual SDK close.
+            s.seat = None;
+            s.expired = true;
+            return Err(PlayerError::Expired);
+        }
+        while s
+            .requests
+            .front()
+            .is_some_and(|t| now - *t >= REQUEST_WINDOW_MS)
+        {
+            s.requests.pop_front();
+        }
+        if s.requests.len() >= MAX_REQUESTS {
+            return Err(PlayerError::RateLimited);
+        }
+        s.requests.push_back(now);
+        s.touched = now;
+        Ok(s)
     }
 }
 
 /// I/O boundary owns one shared registry; private SDK session state is
 /// serialized by the caller. No second room registry is created here.
-pub(crate) struct PlayerHub{
-    registry:Arc<Mutex<Registry>>,sessions:Sessions
+pub(crate) struct PlayerHub {
+    registry: Arc<Mutex<Registry>>,
+    sessions: Sessions,
 }
-impl PlayerHub{
-    pub(crate) fn new(registry:Arc<Mutex<Registry>>)->Self{Self{registry,sessions:Sessions::new()}}
+impl PlayerHub {
+    pub(crate) fn new(registry: Arc<Mutex<Registry>>) -> Self {
+        Self {
+            registry,
+            sessions: Sessions::new(),
+        }
+    }
     /// Entropy must be freshly generated by SDK adapter CSPRNG, never supplied
     /// from MCP tool arguments. Synthetic tests provide explicit fixtures.
-    pub(crate) fn open(&mut self,key:&SessionKey,monotonic_ms:u64,entropy:[u8;32])->Result<(),PlayerError>{self.sessions.open(key,monotonic_ms,entropy)}
-    pub(crate) fn close(&mut self,key:&SessionKey){self.sessions.close(key);}
-    fn version(protocol:u16,engine:&str,physics:&str)->Value{json!({"protocol":protocol,"engineVersion":engine,"physicsVersion":physics})}
-    pub(crate) fn list_rooms(&mut self,key:&SessionKey,mono:u64,wall:u64,protocol:u16,engine:&str,physics:&str)->Result<Value,PlayerError>{
-        self.sessions.touch(key,mono)?;
-        Ok(self.registry.lock().map_err(|_|PlayerError::Unavailable)?.list(&Self::version(protocol,engine,physics),wall)?)
+    pub(crate) fn open(
+        &mut self,
+        key: &SessionKey,
+        monotonic_ms: u64,
+        entropy: [u8; 32],
+    ) -> Result<(), PlayerError> {
+        self.sessions.open(key, monotonic_ms, entropy)
     }
-    pub(crate) fn get_rules(&mut self,key:&SessionKey,mono:u64)->Result<Value,PlayerError>{
-        self.sessions.touch(key,mono)?;
-        let mut kinds=SHELF.to_vec();kinds.push("Function");kinds.sort_unstable();
-        let mut creators=CREATOR_KINDS.to_vec();creators.sort_unstable();
-        Ok(json!({"protocol":2,"planningSeconds":60,"ownerGrantSeconds":GRANT_SECONDS,
+    pub(crate) fn close(&mut self, key: &SessionKey) {
+        self.sessions.close(key);
+    }
+    fn version(protocol: u16, engine: &str, physics: &str) -> Value {
+        json!({"protocol":protocol,"engineVersion":engine,"physicsVersion":physics})
+    }
+    pub(crate) fn list_rooms(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+        wall: u64,
+        protocol: u16,
+        engine: &str,
+        physics: &str,
+    ) -> Result<Value, PlayerError> {
+        self.sessions.touch(key, mono)?;
+        Ok(self
+            .registry
+            .lock()
+            .map_err(|_| PlayerError::Unavailable)?
+            .list(&Self::version(protocol, engine, physics), wall)?)
+    }
+    pub(crate) fn get_rules(&mut self, key: &SessionKey, mono: u64) -> Result<Value, PlayerError> {
+        self.sessions.touch(key, mono)?;
+        let mut kinds = SHELF.to_vec();
+        kinds.push("Function");
+        kinds.sort_unstable();
+        let mut creators = CREATOR_KINDS.to_vec();
+        creators.sort_unstable();
+        Ok(
+            json!({"protocol":2,"planningSeconds":60,"ownerGrantSeconds":GRANT_SECONDS,
         "cardKinds":kinds,"cardModifiers":["AimAtVial","AxisX","AxisY","AxisZ","None"],"scenarioVersion":1,
         "maxRows":8,"maxCardsPerRow":64,"maxCardsTotal":128,"creatorKinds":creators,
         "maxFunctionNodes":48,"maxAbsScalar":100000,"maxScenarioBytes":MAX_SCENARIO,
         "scenario":"JSON string with engineVersion, physicsVersion, tick=0 and rows. Each row identity is [your side, contiguous slot starting at 0], max 8 rows. A nonempty row begins with exactly one creator. Cards are validated by the room service.",
-        "resultAuthority":"The server validates and reveals the common transcript, not Unity physics."}))
+        "resultAuthority":"The server validates and reveals the common transcript, not Unity physics."}),
+        )
     }
-    pub(crate) fn get_join_challenge(&mut self,key:&SessionKey,mono:u64)->Result<Value,PlayerError>{
-        let s=self.sessions.touch(key,mono)?;
-        if s.seat.is_some(){return Err(PlayerError::AlreadyHasSeat);}
+    pub(crate) fn get_join_challenge(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+    ) -> Result<Value, PlayerError> {
+        let s = self.sessions.touch(key, mono)?;
+        if s.seat.is_some() {
+            return Err(PlayerError::AlreadyHasSeat);
+        }
         Ok(json!({"sessionChallenge":s.challenge,"side":1,"ownerGrantSeconds":GRANT_SECONDS}))
     }
-    pub(crate) fn join_room(&mut self,key:&SessionKey,mono:u64,wall:u64,room_code:&str,grant:&str,protocol:u16,engine:&str,physics:&str)->Result<Value,PlayerError>{
-        let s=self.sessions.touch(key,mono)?;
-        if s.seat.is_some(){return Err(PlayerError::AlreadyHasSeat);}
-        if room_code.len()!=10||!room_code.bytes().all(|b|b.is_ascii_digit()||(b'A'..=b'F').contains(&b))||grant.is_empty()||grant.len()>256{return Err(PlayerError::InvalidJoin);}
-        let joined=self.registry.lock().map_err(|_|PlayerError::Unavailable)?.join_mcp(room_code,&Self::version(protocol,engine,physics),grant,&s.challenge,wall)?;
-        let token=joined["token"].as_str().ok_or(PlayerError::Unavailable)?;
-        s.seat=Some(SeatCapability{room_code:room_code.into(),token:token.into()});
+    pub(crate) fn join_room(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+        wall: u64,
+        room_code: &str,
+        grant: &str,
+        protocol: u16,
+        engine: &str,
+        physics: &str,
+    ) -> Result<Value, PlayerError> {
+        let s = self.sessions.touch(key, mono)?;
+        if s.seat.is_some() {
+            return Err(PlayerError::AlreadyHasSeat);
+        }
+        if room_code.len() != 10
+            || !room_code
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'A'..=b'F').contains(&b))
+            || grant.is_empty()
+            || grant.len() > 256
+        {
+            return Err(PlayerError::InvalidJoin);
+        }
+        let joined = self
+            .registry
+            .lock()
+            .map_err(|_| PlayerError::Unavailable)?
+            .join_mcp(
+                room_code,
+                &Self::version(protocol, engine, physics),
+                grant,
+                &s.challenge,
+                wall,
+            )?;
+        let token = joined["token"].as_str().ok_or(PlayerError::Unavailable)?;
+        s.seat = Some(SeatCapability {
+            room_code: room_code.into(),
+            token: token.into(),
+        });
         Ok(json!({"side":1,"state":joined["state"]}))
     }
-    pub(crate) fn get_match(&mut self,key:&SessionKey,mono:u64,wall:u64)->Result<Value,PlayerError>{
-        let s=self.sessions.touch(key,mono)?;
-        let seat=s.seat.as_ref().ok_or(PlayerError::NoSeat)?;
-        let state=self.registry.lock().map_err(|_|PlayerError::Unavailable)?.get(&seat.room_code,&seat.token,wall)?;
+    pub(crate) fn get_match(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+        wall: u64,
+    ) -> Result<Value, PlayerError> {
+        let s = self.sessions.touch(key, mono)?;
+        let seat = s.seat.as_ref().ok_or(PlayerError::NoSeat)?;
+        let state = self
+            .registry
+            .lock()
+            .map_err(|_| PlayerError::Unavailable)?
+            .get(&seat.room_code, &seat.token, wall)?;
         Ok(json!({"side":1,"state":state}))
     }
-    pub(crate) fn submit_turn(&mut self,key:&SessionKey,mono:u64,wall:u64,revision:u64,scenario:&str)->Result<Value,PlayerError>{
-        let s=self.sessions.touch(key,mono)?;
-        let seat=s.seat.as_ref().ok_or(PlayerError::NoSeat)?;
-        let state=self.registry.lock().map_err(|_|PlayerError::Unavailable)?.submit(&seat.room_code,&seat.token,&json!({"revision":revision,"scenario":scenario}),wall)?;
+    pub(crate) fn submit_turn(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+        wall: u64,
+        revision: u64,
+        scenario: &str,
+    ) -> Result<Value, PlayerError> {
+        let s = self.sessions.touch(key, mono)?;
+        let seat = s.seat.as_ref().ok_or(PlayerError::NoSeat)?;
+        let state = self
+            .registry
+            .lock()
+            .map_err(|_| PlayerError::Unavailable)?
+            .submit(
+                &seat.room_code,
+                &seat.token,
+                &json!({"revision":revision,"scenario":scenario}),
+                wall,
+            )?;
         Ok(json!({"side":1,"state":state}))
     }
-    pub(crate) fn get_result(&mut self,key:&SessionKey,mono:u64,wall:u64)->Result<Value,PlayerError>{
-        let matched=self.get_match(key,mono,wall)?;
-        let s=&matched["state"];
-        Ok(json!({"status":s["status"],"transcriptHash":s["transcriptHash"],"resultState":s["resultState"],"result":s["result"],"serverAuthoritative":false}))
+    pub(crate) fn get_result(
+        &mut self,
+        key: &SessionKey,
+        mono: u64,
+        wall: u64,
+    ) -> Result<Value, PlayerError> {
+        let matched = self.get_match(key, mono, wall)?;
+        let s = &matched["state"];
+        Ok(
+            json!({"status":s["status"],"transcriptHash":s["transcriptHash"],"resultState":s["resultState"],"result":s["result"],"serverAuthoritative":false}),
+        )
     }
 }

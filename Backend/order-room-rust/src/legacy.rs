@@ -5,7 +5,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap,BTreeSet};
+use std::collections::{BTreeMap, BTreeSet};
 mod durable;
 use durable::DurableState;
 use subtle::ConstantTimeEq;
@@ -205,8 +205,8 @@ impl Entry {
 pub struct Registry {
     rooms: BTreeMap<String, Entry>,
     draining: bool,
-    occupied:BTreeSet<String>,
-    durable:Option<DurableState>,
+    occupied: BTreeSet<String>,
+    durable: Option<DurableState>,
 }
 impl Registry {
     fn cleanup(&mut self, now: u64) {
@@ -226,7 +226,9 @@ impl Registry {
         Ok(r)
     }
     pub fn create(&mut self, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(None,now,|r|r.create(data,now));}
+        if self.durable.is_some() {
+            return self.transaction(None, now, |r| r.create(data, now));
+        }
         let v = versions(data)?;
         let m = mode(data)?;
         let listed = match data.get("isPublic") {
@@ -263,7 +265,7 @@ impl Registry {
             return Err(fail(503, "room capacity reached"));
         }
         let mut code = room_code();
-        while self.rooms.contains_key(&code)||self.occupied.contains(&code) {
+        while self.rooms.contains_key(&code) || self.occupied.contains(&code) {
             code = room_code();
         }
         let t = token();
@@ -301,7 +303,9 @@ impl Registry {
         Ok(reply)
     }
     pub fn list(&mut self, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(None,now,|r|r.list(data,now));}
+        if self.durable.is_some() {
+            return self.transaction(None, now, |r| r.list(data, now));
+        }
         let v = versions(data)?;
         let m = mode(data)?;
         self.cleanup(now);
@@ -316,20 +320,26 @@ impl Registry {
         )
     }
     pub fn join(&mut self, code: &str, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.join(code,data,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.join(code, data, now));
+        }
         let v = versions(data)?;
         let m = mode(data)?;
         self.load(code, now)?.join(v, m, now)
     }
     pub fn get(&mut self, code: &str, t: &str, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.get(code,t,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.get(code, t, now));
+        }
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         r.touched = now;
         Ok(r.public(seat, now))
     }
     pub fn submit(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.submit(code,t,data,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.submit(code, t, data, now));
+        }
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         let scenario = data["scenario"]
@@ -363,7 +373,9 @@ impl Registry {
         }
     }
     pub fn result(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.result(code,t,data,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.result(code, t, data, now));
+        }
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         let p = r
@@ -395,7 +407,9 @@ impl Registry {
         Ok(r.public(seat, now))
     }
     pub fn issue_grant(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.issue_grant(code,t,data,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.issue_grant(code, t, data, now));
+        }
         let r = self.load(code, now)?;
         if r.auth(t)? != Seat::Blue {
             return Err(fail(403, "only the room host may grant the guest seat"));
@@ -431,7 +445,9 @@ impl Registry {
         )
     }
     pub fn revoke_grant(&mut self, code: &str, t: &str, now: u64) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.revoke_grant(code,t,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| r.revoke_grant(code, t, now));
+        }
         let r = self.load(code, now)?;
         if r.auth(t)? != Seat::Blue {
             return Err(fail(403, "only the room host may grant the guest seat"));
@@ -448,7 +464,11 @@ impl Registry {
         challenge: &str,
         now: u64,
     ) -> Res<Value> {
-        if self.durable.is_some(){return self.transaction(Some(code),now,|r|r.join_mcp(code,data,grant,challenge,now));}
+        if self.durable.is_some() {
+            return self.transaction(Some(code), now, |r| {
+                r.join_mcp(code, data, grant, challenge, now)
+            });
+        }
         let refused = || fail(403, "valid room-bound MCP grant required");
         if !valid_token(grant) || !valid_token(challenge) {
             return Err(refused());
@@ -473,8 +493,11 @@ impl Registry {
         self.draining = enabled;
     }
     pub fn maintenance_status(&mut self, now: u64) -> Value {
-        if let Some(d)=self.durable.as_mut(){
-            if d.blocked||d.store.advance_time(now,true).is_err(){d.blocked=true;return json!({"draining":self.draining,"retained":self.rooms.len(),"storageUnavailable":true,"ready_for_restart":false});}
+        if let Some(d) = self.durable.as_mut() {
+            if d.blocked || d.store.advance_time(now, true).is_err() {
+                d.blocked = true;
+                return json!({"draining":self.draining,"retained":self.rooms.len(),"storageUnavailable":true,"ready_for_restart":false});
+            }
         }
         self.cleanup(now);
         let mut waiting = 0;

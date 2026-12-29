@@ -250,46 +250,95 @@ impl FileRoomStore {
     /// List retained room identities with a hard admission inventory bound.
     /// The private directory is exclusive to this store; incomplete temp files
     /// from a crash are ignored, never treated as rooms or silently deleted.
-    pub fn keys(&self, limit:usize)->Result<Vec<String>,StoreError>{
-        let _guard=self.serial.lock().map_err(|_|StoreError::Unavailable)?;
-        let mut keys=Vec::new();let mut scanned=0usize;
-        for ent in fs::read_dir(&self.directory).map_err(|_|StoreError::Unavailable)?{
-            scanned+=1;if scanned>limit.saturating_mul(2){return Err(StoreError::Capacity);}
-            let ent=ent.map_err(|_|StoreError::Unavailable)?;let name=ent.file_name();
-            let name=name.to_str().ok_or(StoreError::Corrupt)?;
-            if name=="clock.json"{if !ent.file_type().map_err(|_|StoreError::Unavailable)?.is_file(){return Err(StoreError::Corrupt);}continue;}
-            if let Some(key)=name.strip_suffix(".json"){
-                if !valid_key(key)||!ent.file_type().map_err(|_|StoreError::Unavailable)?.is_file(){return Err(StoreError::Corrupt);}
-                keys.push(key.to_owned());if keys.len()>limit{return Err(StoreError::Capacity);}
-            }else if !(name.starts_with('.')&&name.ends_with(".tmp")){return Err(StoreError::Corrupt);}
+    pub fn keys(&self, limit: usize) -> Result<Vec<String>, StoreError> {
+        let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        let mut keys = Vec::new();
+        let mut scanned = 0usize;
+        for ent in fs::read_dir(&self.directory).map_err(|_| StoreError::Unavailable)? {
+            scanned += 1;
+            if scanned > limit.saturating_mul(2) {
+                return Err(StoreError::Capacity);
+            }
+            let ent = ent.map_err(|_| StoreError::Unavailable)?;
+            let name = ent.file_name();
+            let name = name.to_str().ok_or(StoreError::Corrupt)?;
+            if name == "clock.json" {
+                if !ent
+                    .file_type()
+                    .map_err(|_| StoreError::Unavailable)?
+                    .is_file()
+                {
+                    return Err(StoreError::Corrupt);
+                }
+                continue;
+            }
+            if let Some(key) = name.strip_suffix(".json") {
+                if !valid_key(key)
+                    || !ent
+                        .file_type()
+                        .map_err(|_| StoreError::Unavailable)?
+                        .is_file()
+                {
+                    return Err(StoreError::Corrupt);
+                }
+                keys.push(key.to_owned());
+                if keys.len() > limit {
+                    return Err(StoreError::Capacity);
+                }
+            } else if !(name.starts_with('.') && name.ends_with(".tmp")) {
+                return Err(StoreError::Corrupt);
+            }
         }
-        keys.sort();Ok(keys)
+        keys.sort();
+        Ok(keys)
     }
     /// Persist the maximum wall sample before a room is exposed or expired.
     /// A restart with a regressed clock must fail closed instead of reviving
     /// previously expired room identities. This metadata may advance even
     /// if a later room transition fails; it never creates, edits or deletes a room.
-    pub fn advance_time(&self,now:u64,require_existing:bool)->Result<(),StoreError>{
-        let _guard=self.serial.lock().map_err(|_|StoreError::Unavailable)?;
-        let destination=self.directory.join("clock.json");
-        let encode=|n:u64|serde_json::to_vec(&json!({"schema":1,"wallHighWaterMs":n})).map_err(|_|StoreError::Corrupt);
-        match fs::symlink_metadata(&destination){
-            Ok(meta)=>{
-                if !meta.file_type().is_file()||meta.len()>128{return Err(StoreError::Corrupt);}
-                let bytes=fs::read(&destination).map_err(|_|StoreError::Unavailable)?;
-                let value:Value=serde_json::from_slice(&bytes).map_err(|_|StoreError::Corrupt)?;
-                let previous=value["wallHighWaterMs"].as_u64().ok_or(StoreError::Corrupt)?;
-                if encode(previous)?!=bytes||now<previous{return Err(StoreError::Conflict);}
-                if now==previous{return Ok(());}
+    pub fn advance_time(&self, now: u64, require_existing: bool) -> Result<(), StoreError> {
+        let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
+        let destination = self.directory.join("clock.json");
+        let encode = |n: u64| {
+            serde_json::to_vec(&json!({"schema":1,"wallHighWaterMs":n}))
+                .map_err(|_| StoreError::Corrupt)
+        };
+        match fs::symlink_metadata(&destination) {
+            Ok(meta) => {
+                if !meta.file_type().is_file() || meta.len() > 128 {
+                    return Err(StoreError::Corrupt);
+                }
+                let bytes = fs::read(&destination).map_err(|_| StoreError::Unavailable)?;
+                let value: Value =
+                    serde_json::from_slice(&bytes).map_err(|_| StoreError::Corrupt)?;
+                let previous = value["wallHighWaterMs"]
+                    .as_u64()
+                    .ok_or(StoreError::Corrupt)?;
+                if encode(previous)? != bytes || now < previous {
+                    return Err(StoreError::Conflict);
+                }
+                if now == previous {
+                    return Ok(());
+                }
             }
-            Err(e) if e.kind()==io::ErrorKind::NotFound&&!require_existing=>(),
-            Err(_)=>return Err(StoreError::Unavailable),
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !require_existing => (),
+            Err(_) => return Err(StoreError::Unavailable),
         }
-        let bytes=encode(now)?;let (temp,mut file)=self.temporary("clock")?;
-        let written=file.write_all(&bytes).and_then(|_|file.sync_all());drop(file);
-        if written.is_err(){let _=fs::remove_file(&temp);return Err(StoreError::Unavailable);}
-        if fs::rename(&temp,&destination).is_err(){let _=fs::remove_file(&temp);return Err(StoreError::Unavailable);}
-        File::open(&self.directory).and_then(|f|f.sync_all()).map_err(|_|StoreError::Unavailable)
+        let bytes = encode(now)?;
+        let (temp, mut file) = self.temporary("clock")?;
+        let written = file.write_all(&bytes).and_then(|_| file.sync_all());
+        drop(file);
+        if written.is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(StoreError::Unavailable);
+        }
+        if fs::rename(&temp, &destination).is_err() {
+            let _ = fs::remove_file(&temp);
+            return Err(StoreError::Unavailable);
+        }
+        File::open(&self.directory)
+            .and_then(|f| f.sync_all())
+            .map_err(|_| StoreError::Unavailable)
     }
     pub fn get(&self, key: &str) -> Result<Option<OpaqueRoomRecord>, StoreError> {
         let path = self.destination(key)?;
