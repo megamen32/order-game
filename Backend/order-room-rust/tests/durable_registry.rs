@@ -38,7 +38,7 @@ fn restart_preserves_seats_deadline_commits_results_and_replay(){
 fn corrupt_or_missing_store_fails_closed_before_room_mutation(){
     let f=Fixture::new();let mut r=f.open(1000);let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();
     fs::write(f.0.join(format!("{code}.json")),b"corrupt").unwrap();
-    assert_eq!(r.join(code,&v(),1000).unwrap_err().0,503);assert_eq!(r.create(&v(),1000).unwrap_err().0,503);
+    assert_eq!(r.list(&v(),1000).unwrap_err().0,503);assert_eq!(r.join(code,&v(),1000).unwrap_err().0,503);assert_eq!(r.create(&v(),1000).unwrap_err().0,503);
     drop(r);assert!(Registry::recover(Arc::new(FileRoomStore::open(&f.0).unwrap()),1000).is_err());
 }
 #[test]
