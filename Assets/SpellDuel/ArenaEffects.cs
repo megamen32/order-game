@@ -30,7 +30,7 @@ namespace SpellDuel
             return special;
         }
 
-        internal static BodyState[] ApplyBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick)=
+        internal static BodyState[] ApplyBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick)=>
             ApplyBatch(snapshot,lanes,tick,RequiresSpecialBatch(snapshot,lanes,tick));
 
         // Prefix must follow the exact path of the full batch, including when a
