@@ -9,6 +9,7 @@ pub mod http;
 pub mod legacy;
 mod player;
 pub mod scenario;
+pub mod settings;
 pub mod storage;
 
 pub const SHELF: [&str; 22] = [
