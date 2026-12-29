@@ -190,3 +190,31 @@ fn live_archive_identity_loss_blocks_new_room_admission() {
     assert_eq!(r.create(&v(), 1000).unwrap_err().0, 503);
     assert!(Registry::recover(store, 1000).is_err());
 }
+
+#[test]
+fn byte_budget_refuses_before_moving_a_room() {
+    let f = Fixture::new();
+    let store = f.store(8, 1);
+    let mut r = Registry::recover(store.clone(), 1000).unwrap();
+    let host = r.create(&v(), 1000).unwrap();
+    let code = host["state"]["code"].as_str().unwrap();
+    let path = f.0.join(format!("{code}.json"));
+    let original = fs::read(&path).unwrap();
+    assert_eq!(
+        r.archive_expired(1000 + 31 * 60 * 1000, 1).unwrap_err().0,
+        503
+    );
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(store.archive_summary().unwrap().records, 0);
+}
+
+#[test]
+fn default_store_does_not_enable_archive_or_change_retention() {
+    let f = Fixture::new();
+    // This is a newly created synthetic empty directory, not actual room data.
+    fs::remove_dir(f.0.join("cold-archive")).unwrap();
+    let store = Arc::new(FileRoomStore::open(&f.0).unwrap());
+    assert!(!store.archive_enabled());
+    let mut r = Registry::recover(store, 1000).unwrap();
+    assert_eq!(r.archive_expired(1000, 1).unwrap_err().0, 409);
+}
