@@ -30,6 +30,11 @@ namespace SpellDuel
         }
         private bool replayPlaying, replayScrubbing, replayLoop;
         private bool lazyPreview, resumeAfterPendingSeek, replayBuffering,seekToFinish;
+        private AdaptiveReplayClock.State adaptiveReplayState;
+        private RoundTrace adaptiveReplayTrace;
+        private float adaptiveReplayLastSeconds,effectiveReplaySpeed=1f;
+        private bool adaptiveReplayLoop;
+        private int adaptiveReplayIn,adaptiveReplayOut;
         private int replayKeyDirection, pendingPreviewTick = -1;
         private float replayKeyCountdown;
         private RoundTrace CurrentReplay => cast ?? (gizmoDragging?gizmoDraftVisible:null) ?? shadow;
@@ -50,6 +55,7 @@ namespace SpellDuel
 
         private void StartReplay(float knownExtent=0)
         {
+            ResetAdaptiveReplay();
             CancelManualTransition();
             replayKnownExtent=knownExtent;
             seekToFinish=false;
@@ -69,11 +75,31 @@ namespace SpellDuel
             return (next, !complete || next < end || (loop && end > 0f));
         }
 
-        internal static bool NeedsReplayBuffer(bool complete,float seconds,float end,bool buffering,float speed=1f)
+        private void ResetAdaptiveReplay()
         {
-            if(complete)return false;
-            float lead=Mathf.Max(0,end-seconds);
-            return lead<(buffering?.22f:.025f)*Mathf.Clamp(speed,.25f,4f);
+            adaptiveReplayState=default;adaptiveReplayTrace=null;effectiveReplaySpeed=replaySpeed;
+        }
+
+        private void BindAdaptiveReplay(RoundTrace trace)
+        {
+            // A new trace, manual cursor change or changed loop is a fresh
+            // display clock. Never carry buffer/speed state across a seek.
+            if(!ReferenceEquals(trace,adaptiveReplayTrace)||adaptiveReplayLoop!=replayLoop||
+                adaptiveReplayIn!=loopInTick||adaptiveReplayOut!=loopOutTick||
+                Mathf.Abs(replaySeconds-adaptiveReplayLastSeconds)>.00001f)adaptiveReplayState=default;
+            adaptiveReplayTrace=trace;adaptiveReplayLoop=replayLoop;
+            adaptiveReplayIn=loopInTick;adaptiveReplayOut=loopOutTick;
+        }
+
+        private AdaptiveReplayClock.Sample SampleAdaptiveReplay(float dt,float pace,float end,bool complete)
+        {
+            var sample=AdaptiveReplayClock.Step(adaptiveReplayState,dt,replaySpeed,
+                end-replaySeconds,complete,smoothPlaybackRecovery,pace);
+            adaptiveReplayState=sample.State;replayBuffering=sample.Buffering;
+            // Interpolate actual display motion, not the requested multiplier.
+            // ReplayPoseSample still consumes only two already-recorded frames.
+            effectiveReplaySpeed=dt>0?sample.Advance/dt:replaySpeed*pace*sample.State.Rate;
+            return sample;
         }
 
         private double ReplayGenerationBudget()
@@ -85,37 +111,45 @@ namespace SpellDuel
             return replayBuffering||RecordedReplayEnd(trace)-replaySeconds<.28f?10:6;
         }
 
-        private void AdvanceReplay(float dt)
+        private void AdvanceReplay(float dt,float pace)
         {
             var trace = CurrentReplay;
-            if (trace == null) return;
+            if (trace == null || trace.Frames.Count==0) { ResetAdaptiveReplay(); return; }
             NormalizeLoopRegion(trace);
-            if (replayPlaying&&replayLoop&&HasLoopRegion)
+            if(!replayPlaying)
+            {
+                ResetAdaptiveReplay();UpdateReplayFrame();return;
+            }
+            BindAdaptiveReplay(trace);
+            if (replayLoop&&HasLoopRegion)
             {
                 float start=loopInTick/(float)ArenaSimulation.TickRate,end=loopOutTick/(float)ArenaSimulation.TickRate;
                 float available=RecordedReplayEnd(trace);
                 if(replaySeconds<start||replaySeconds>end)
-                {if(!EnsureLoopPlaybackStart(trace)){UpdateReplayFrame();return;}}
-                bool ready=available>=end;
-                replayBuffering=NeedsReplayBuffer(ready||trace.Complete,replaySeconds,Mathf.Min(end,available),replayBuffering,replaySpeed);
-                if(!replayBuffering)
                 {
-                    if(ready||trace.Complete)replaySeconds=AdvanceLoopClock(replaySeconds,dt,start,Mathf.Min(end,available),replaySpeed);
-                    else replaySeconds=Mathf.Min(available,replaySeconds+dt*replaySpeed);
+                    ResetAdaptiveReplay();
+                    if(!EnsureLoopPlaybackStart(trace)){UpdateReplayFrame();return;}
+                    BindAdaptiveReplay(trace);
                 }
+                bool ready=available>=end||trace.Complete;
+                float availableEnd=Mathf.Min(end,available);
+                var sample=SampleAdaptiveReplay(dt,pace,availableEnd,ready);
+                if(ready)replaySeconds=AdvanceLoopClock(replaySeconds,sample.Advance,start,availableEnd,1f);
+                else replaySeconds=Mathf.Min(availableEnd,replaySeconds+sample.Advance);
             }
-            else if (replayPlaying)
+            else
             {
-                replayBuffering=NeedsReplayBuffer(trace.Complete,replaySeconds,RecordedReplayEnd(trace),replayBuffering,replaySpeed);
-                if(!replayBuffering)
-                    (replaySeconds, replayPlaying) = AdvanceReplayClock(replaySeconds, dt,
-                        RecordedReplayEnd(trace), trace.Complete, replayLoop,replaySpeed);
+                float available=RecordedReplayEnd(trace);
+                var sample=SampleAdaptiveReplay(dt,pace,available,trace.Complete);
+                (replaySeconds,replayPlaying)=AdvanceReplayClock(replaySeconds,sample.Advance,available,trace.Complete,replayLoop,1f);
             }
+            adaptiveReplayLastSeconds=replaySeconds;
             UpdateReplayFrame();
         }
 
         private void SeekReplay(float seconds,bool smoothAdjacent=false)
         {
+            ResetAdaptiveReplay();
             var trace=CurrentReplay;
             int from=trace==null?0:ReplayStepIndex(DisplayedReplayTime(replaySeconds,trace),0,trace.Frames.Count);
             int target=trace==null?0:ReplayStepIndex(seconds,0,trace.Frames.Count);
@@ -133,6 +167,7 @@ namespace SpellDuel
 
         private void SeekReplayEnd()
         {
+            ResetAdaptiveReplay();
             CancelManualTransition();
             var trace=CurrentReplay;
             if(trace==null)return;
@@ -154,6 +189,7 @@ namespace SpellDuel
 
         private void PreservePreviewTick(int tick, bool resume = false)
         {
+            ResetAdaptiveReplay();
             CancelManualTransition();
             DelayBackgroundPreview();
             seekToFinish=false;
@@ -253,6 +289,7 @@ namespace SpellDuel
 
         private void ToggleReplay()
         {
+            ResetAdaptiveReplay();
             CancelManualTransition();
             if (CurrentReplay == null) return;
             seekToFinish=false;
@@ -399,7 +436,7 @@ namespace SpellDuel
             if (trace == null) return;
             replayKnownExtent=ViewportExtent(trace);
             var (frame,fraction)=replayScrubbing?ScrubPoseSample(replayScrubTime,trace.Frames.Count):
-                ReplayPoseSample(replaySeconds,trace.Frames.Count,replayPlaying,replaySpeed,Application.targetFrameRate);
+                ReplayPoseSample(replaySeconds,trace.Frames.Count,replayPlaying,effectiveReplaySpeed,Application.targetFrameRate);
             if (cast != null && !reveal && ((trace.DecisionTick>=0&&frame>=trace.DecisionTick) ||
                 (trace.Complete&&frame==trace.Frames.Count-1)))
             {

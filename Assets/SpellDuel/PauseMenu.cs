@@ -14,6 +14,26 @@ namespace SpellDuel
         private bool candleLighting = true;
         private int displayWidth = 1440, displayHeight = 900;
         private const string DisplayPrefix = "Order.Display.v1.";
+        private const string SmoothPlaybackRecoveryKey = DisplayPrefix+"SmoothPlaybackRecovery";
+        // Slowing for insufficient computed frames is mandatory; only recovery is optional.
+        private bool smoothPlaybackRecovery = true;
+
+        private static bool ReadSmoothPlaybackRecovery(Func<string,int,int> getInt) =>
+            getInt(SmoothPlaybackRecoveryKey, 1) != 0;
+
+        private void SetSmoothPlaybackRecovery(bool value)
+        {
+            smoothPlaybackRecovery = value;
+            PlayerPrefs.SetInt(SmoothPlaybackRecoveryKey, value ? 1 : 0);
+            PlayerPrefs.Save();
+        }
+
+        // Exercise the real load path with synthetic preference values; never touch a player's prefs.
+        internal static bool VerifySmoothPlaybackRecoveryPreference() =>
+            ReadSmoothPlaybackRecovery((key, fallback) => key == SmoothPlaybackRecoveryKey ? fallback : 0) &&
+            !ReadSmoothPlaybackRecovery((key, fallback) => 0) &&
+            ReadSmoothPlaybackRecovery((key, fallback) => 1);
+
         private static readonly Vector2Int[] ResolutionChoices =
             {new(1280,800), new(1440,900), new(1600,1000), new(1920,1200)};
 
@@ -467,6 +487,7 @@ namespace SpellDuel
             backgroundPreview=PlayerPrefs.GetInt(DisplayPrefix+"BackgroundPreview",1)!=0;
             combatEffects=PlayerPrefs.GetInt(DisplayPrefix+"CombatEffects",1)!=0;
             liveGizmoPreview=PlayerPrefs.GetInt(DisplayPrefix+"LiveGizmoPreview",1)!=0;
+            smoothPlaybackRecovery = ReadSmoothPlaybackRecovery(PlayerPrefs.GetInt);
             if (!PlayerPrefs.HasKey(DisplayPrefix+"Width") && !PlayerPrefs.HasKey(DisplayPrefix+"Fullscreen")) return;
             bool explicitSize = CommandLineHas("-screen-width") || CommandLineHas("-screen-height");
             bool explicitMode = CommandLineHas("-screen-fullscreen") || CommandLineHas("-window-mode");
@@ -523,6 +544,7 @@ namespace SpellDuel
             if (Toggle(ref y, x, w, "Тени от свечей", "Красивее, но нагружает видеокарту", candleShadows, CandleShadowsSupported)) { SetCandleShadows(!candleShadows); Remember("CandleShadows",candleShadows); }
             if (Toggle(ref y, x, w, "Карты на столе", "Объёмные карты рядом с предметами", showWorldCards)) { SetWorldCardsEnabled(!showWorldCards); Remember("WorldCards",showWorldCards); }
             if (Toggle(ref y, x, w, "Расчёт заранее", "Считает бой, пока ты думаешь", backgroundPreview)) { backgroundPreview=!backgroundPreview; DelayBackgroundPreview(); Remember("BackgroundPreview",backgroundPreview); }
+            if (Toggle(ref y, x, w, "Плавное восстановление скорости", "Замедление при нехватке кадров всегда включено", smoothPlaybackRecovery)) SetSmoothPlaybackRecovery(!smoothPlaybackRecovery);
             if (Toggle(ref y, x, w, "Путь при перемещении", "Показывает полёт, пока двигаешь предмет", liveGizmoPreview)) { liveGizmoPreview=!liveGizmoPreview; Remember("LiveGizmoPreview",liveGizmoPreview); }
             if (Toggle(ref y, x, w, "Диагностика", "Счётчик кадров и расчёта, клавиша F3", diagnosticsVisible)) ToggleDiagnostics();
             if (Button(new Rect(x, panel.yMax - 50f, w, 36f), Icon.Left, "Назад", Tile, Parchment, true)) SwitchMenuPage(settingsReturn);

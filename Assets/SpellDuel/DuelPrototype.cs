@@ -360,7 +360,7 @@ namespace SpellDuel
             ApplyPendingPreviewSeek();
             if (!CameraMenuCapturesInput) UpdateReplayKeys(Time.unscaledDeltaTime);
             else { replayKeyDirection = 0; replayKeyCountdown = 0f; }
-            AdvanceReplay(Time.unscaledDeltaTime * RoundPace());
+            AdvanceReplay(Time.unscaledDeltaTime, RoundPace());
             ShakeCamera();
             if(TryManualTransitionVisual(renderedTrace,renderedFrame,out int visualFrame,out float visualFraction))
                 RenderActiveSprings(renderedTrace,visualFrame,visualFraction);
