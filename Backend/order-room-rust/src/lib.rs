@@ -8,6 +8,7 @@ use std::collections::{BTreeMap,BTreeSet};
 pub mod scenario;
 pub mod legacy;
 pub mod http;
+pub mod storage;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube", "CreateSphere", "Push", "Split", "Compress", "Grow",
@@ -221,6 +222,17 @@ impl Room {
     pub fn phase(&self)->u32 { self.phase }
     pub fn base_snapshot(&self)->&[u8] { &self.base }
     pub fn history(&self)->&[SealedPhase] { &self.history }
+    /// Internal durable replay view includes the final committed phase too.
+    /// No private inventory or uncommitted scenarios leave this boundary.
+    pub fn completed_archive(&self)->Vec<SealedPhase> {
+        let mut archive=self.history.clone();
+        if matches!(self.status,Status::Finished(_)) {
+            if let (Some(blue),Some(amber))=(&self.turns[0],&self.turns[1]) {
+                archive.push(SealedPhase{phase:self.phase,base:self.base.clone(),turns:[blue.clone(),amber.clone()]});
+            }
+        }
+        archive
+    }
     pub fn status(&self)->Status { self.status }
     pub fn view(&self,seat:Seat)->View {
         let own=seat.index(); let opponent=1-own;
