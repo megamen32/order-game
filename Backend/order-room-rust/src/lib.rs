@@ -124,6 +124,7 @@ pub enum Resolution { Won(Winner), Checkpoint(Vec<u8>) }
 /// The HTTP adapter must never accept this result or a snapshot from a player.
 pub trait DeterministicEngine {
     fn versions(&self) -> Versions;
+    fn initial_snapshot(&self) -> Result<Vec<u8>,Error>;
     fn resolve(&self, base: &[u8], turns: [&[u8]; 2], horizon: u32) -> Result<Resolution, Error>;
 }
 
@@ -175,8 +176,10 @@ impl Room {
         if rules.checkpoint_steps.is_some() { return Err(Error::UnsupportedEngine); }
         Self::start_validated(versions,rules,base,hands)
     }
-    pub fn start_with_engine(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2], engine:&impl DeterministicEngine) -> Result<Self,Error> {
+    pub fn start_with_engine(versions: Versions, rules: Rules, hands:[Vec<&'static str>;2], engine:&impl DeterministicEngine) -> Result<Self,Error> {
         if engine.versions()!=versions {return Err(Error::VersionMismatch);}
+        rules.compatible(&versions,&versions)?;
+        let base=engine.initial_snapshot()?;
         Self::start_validated(versions,rules,base,hands)
     }
     fn start_validated(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2]) -> Result<Self,Error> {
