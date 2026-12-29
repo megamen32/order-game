@@ -302,11 +302,17 @@ async fn pod_host_and_browser_cors_are_exact() {
 
 #[tokio::test]
 async fn grant_revoke_accepts_bodyless_post_as_legacy_does() {
-    let app=router(false);
-    let (_,host)=request(&app,"POST","/v1/rooms",Some(version("all")),None).await;
-    let code=host["state"]["code"].as_str().unwrap();
-    let token=host["token"].as_str().unwrap();
-    let path=format!("/v1/rooms/{code}/mcp-grant-revoke");
-    assert_eq!(request(&app,"POST",&path,None,Some(token)).await,(200,json!({"revoked":true})));
-    assert_eq!(request(&app,"POST","/unrecognized",None,None).await.0,404);
+    let app = router(false);
+    let (_, host) = request(&app, "POST", "/v1/rooms", Some(version("all")), None).await;
+    let code = host["state"]["code"].as_str().unwrap();
+    let token = host["token"].as_str().unwrap();
+    let path = format!("/v1/rooms/{code}/mcp-grant-revoke");
+    assert_eq!(
+        request(&app, "POST", &path, None, Some(token)).await,
+        (200, json!({"revoked":true}))
+    );
+    assert_eq!(
+        request(&app, "POST", "/unrecognized", None, None).await.0,
+        404
+    );
 }

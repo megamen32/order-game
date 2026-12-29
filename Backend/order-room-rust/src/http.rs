@@ -66,7 +66,7 @@ fn err(f: Failure, approved: bool) -> Response<Body> {
 }
 fn directory(query: &str) -> Result<Value, Failure> {
     let invalid = || Failure(422, "invalid room query");
-    if query.len() > 256 {
+    if query.len() > 256 || query.split('&').any(|p| !p.contains('=')) {
         return Err(invalid());
     }
     let decoded: Vec<(String, String)> =
@@ -176,7 +176,15 @@ async fn dispatch(State(app): State<App>, request: Request<Body>) -> Response<Bo
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.strip_prefix("Bearer "))
         .unwrap_or("");
-    let data = if method == "POST" {
+    let body_required = matches!(
+        (method, path.as_slice()),
+        ("POST", ["v1", "rooms"])
+            | (
+                "POST",
+                ["v1", "rooms", _, "join" | "turn" | "result" | "mcp-grant"]
+            )
+    );
+    let data = if body_required {
         let size = h
             .get(header::CONTENT_LENGTH)
             .and_then(|v| v.to_str().ok())
@@ -194,6 +202,7 @@ async fn dispatch(State(app): State<App>, request: Request<Body>) -> Response<Bo
             };
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(v) if v.is_object() => v,
+            Ok(_) => return err(Failure(400, "invalid request"), approved),
             _ => return err(Failure(400, "invalid JSON"), approved),
         }
     } else {
