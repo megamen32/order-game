@@ -247,8 +247,40 @@ async fn stateful_sdk_marker_reaches_real_handler_and_close_revokes_player_state
         ))
         .await;
     assert_eq!(ping.status(), StatusCode::OK);
+    // Legacy stateful SDK responses use an SSE stream even with the
+    // modern stateless JSON option enabled. Require the exact ping response,
+    // not merely HTTP 200 or the SDK's empty stream priming event.
+    let content_type = ping
+        .headers()
+        .get("content-type")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(content_type.starts_with("text/event-stream"));
     let ping_body = to_bytes(Body::new(ping.into_body()), 32_768).await.unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&ping_body).unwrap();
+    let text = std::str::from_utf8(&ping_body)
+        .unwrap()
+        .replace("\r\n", "\n");
+    let messages: Vec<serde_json::Value> = text
+        .split("\n\n")
+        .filter_map(|event| {
+            let data = event
+                .lines()
+                .filter_map(|line| line.strip_prefix("data:"))
+                .map(|line| line.strip_prefix(' ').unwrap_or(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            if data.trim().is_empty() {
+                None // SDK priming event or SSE comment, not a JSON-RPC response.
+            } else {
+                Some(serde_json::from_str(&data).expect("SDK JSON event"))
+            }
+        })
+        .collect();
+    assert_eq!(messages.len(), 1);
+    let json = &messages[0];
+    assert_eq!(json["jsonrpc"], "2.0");
+    assert_eq!(json["id"], 2);
     assert!(
         json.get("result").is_some(),
         "actual SDK handler receives typed marker"
