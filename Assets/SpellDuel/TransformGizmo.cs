@@ -10,7 +10,8 @@ namespace SpellDuel
         private float3 gizmoEuler;
         private static Card WithEulerField(Card card,int axis,float value)
         {var euler=card.SpawnEuler;euler[axis]=value;return card.WithSpawnEuler(euler);}
-        private float RingRadius()=>GizmoLength()*1.28f;
+        private float RingRadius(Vector3 origin, int axis) =>
+            ArenaGizmoSizing.RingRadius(orbitCamera, origin, AxisVector((axis+1)%3), AxisVector((axis+2)%3), BaseGizmoLength()*1.28f);
         internal static Vector3 RingPoint(int axis,float radians)
         {
             var u=AxisVector((axis+1)%3);
@@ -33,29 +34,35 @@ namespace SpellDuel
             }
             for(int i=0;i<3;i++)
             {
-                var ring=rotationRings[i];ring.gameObject.SetActive(visible);
-                if(!visible)continue;
-                ring.transform.position=origin;ring.transform.localScale=Vector3.one*RingRadius();
-                ring.widthMultiplier=Mathf.Max(.012f,GizmoLength()*.018f);
+                var ring=rotationRings[i];
+                float radius=visible?RingRadius(origin, i):0f;
+                ring.gameObject.SetActive(radius>0f);
+                if(radius<=0f)continue;
+                ring.transform.position=origin;ring.transform.localScale=Vector3.one*radius;
+                float baseWidth=Mathf.Max(.012f,BaseGizmoLength()*.018f);
+                ring.widthMultiplier=ArenaGizmoSizing.Diameter(orbitCamera, origin, baseWidth,
+                    ArenaGizmoSizing.RingStrokePixels, radius*.08f);
                 ring.sharedMaterial.SetFloat("_Glow",gizmoDragging&&gizmoAxis==RotationHandleFirst+i?.9f:.35f);
             }
         }
         private bool TryRotationRing(Vector2 pointer,Vector3 origin,float scale,out int handle)
         {
-            handle=-1;float best=Mathf.Max(8f,11f*scale);
-            float radius=RingRadius();
+            handle=-1;float best=Mathf.Max(12f,11f*scale);
+            if(!ArenaGizmoSizing.Project(orbitCamera,origin,out _,true)||!orbitCamera.pixelRect.Contains(pointer))return false;
             for(int axis=0;axis<3;axis++)
             {
-                Vector3 last=orbitCamera.WorldToScreenPoint(origin+RingPoint(axis,0)*radius);
+                float radius=RingRadius(origin, axis);
+                if(radius<=0f)continue;
+                bool lastValid=ArenaGizmoSizing.Project(orbitCamera,origin+RingPoint(axis,0)*radius,out Vector3 last);
                 for(int j=1;j<=RotationSegments;j++)
                 {
-                    Vector3 next=orbitCamera.WorldToScreenPoint(origin+RingPoint(axis,j*Mathf.PI*2/RotationSegments)*radius);
-                    if(last.z>0&&next.z>0)
+                    bool nextValid=ArenaGizmoSizing.Project(orbitCamera,origin+RingPoint(axis,j*Mathf.PI*2/RotationSegments)*radius,out Vector3 next);
+                    if(lastValid&&nextValid)
                     {
                         var hit=ProjectedSegment(pointer,last,next);
                         if(hit.Distance<best){best=hit.Distance;handle=RotationHandleFirst+axis;}
                     }
-                    last=next;
+                    last=next;lastValid=nextValid;
                 }
             }
             return handle>=RotationHandleFirst;
@@ -95,7 +102,7 @@ namespace SpellDuel
             for(int a=0;a<3;a++)
                 for(int j=0;j<RotationSegments;j++)
                 {
-                    var screen=orbitCamera.WorldToScreenPoint(origin+RingPoint(a,j*Mathf.PI*2/RotationSegments)*RingRadius());
+                    var screen=orbitCamera.WorldToScreenPoint(origin+RingPoint(a,j*Mathf.PI*2/RotationSegments)*RingRadius(origin, a));
                     if(screen.z>0&&TryRotationRing(screen,origin,1,out int handle)&&handle>=RotationHandleFirst)hit=true;
                 }
             selected=-1;DrawParameterGizmo();

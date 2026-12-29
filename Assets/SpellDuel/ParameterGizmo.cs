@@ -723,7 +723,37 @@ namespace SpellDuel
         }
 
         private static Vector3 AxisVector(int axis) => axis == 0 ? Vector3.right : axis == 1 ? Vector3.up : Vector3.forward;
-        private float GizmoLength() => Mathf.Clamp(zoom * .24f, .52f, 1.8f);
+        private float BaseGizmoLength() => Mathf.Clamp(zoom * .24f, .52f, 1.8f);
+        private float AxisGizmoLength(Vector3 origin, int axis) =>
+            ArenaGizmoSizing.AxisLength(orbitCamera, origin, AxisVector(axis), BaseGizmoLength());
+        private float WaveMarkerBaseline() => Mathf.Clamp(BaseGizmoLength()*.17f,.12f,.24f);
+
+        private void SetAxisGizmoGeometry(int axis, Vector3 origin, float length)
+        {
+            var root = gizmo[axis].transform;
+            root.position = origin;
+            root.localScale = Vector3.one * length;
+            if (length <= 0f) return;
+            Vector3 direction = AxisVector(axis);
+            float shaft = ArenaGizmoSizing.Diameter(orbitCamera, origin + direction * length * .45f,
+                .045f * length, ArenaGizmoSizing.ShaftPixels, length * .25f) / length;
+            float head = ArenaGizmoSizing.Diameter(orbitCamera, origin + direction * length * .81f,
+                .22f * length, ArenaGizmoSizing.HeadPixels, length * .65f) / length;
+            root.GetChild(0).localScale = new Vector3(shaft, .76f, shaft);
+            root.GetChild(1).localScale = new Vector3(head, .19f, head);
+        }
+
+        private void SetDirectionArrowThickness(Vector3 anchor, Vector3 delta)
+        {
+            // The gold arrow still ends at the exact edited vector; only its
+            // visual shaft and head width are adapted to the screen.
+            float shaft = ArenaGizmoSizing.Diameter(orbitCamera, anchor + delta * .43f,
+                .045f, ArenaGizmoSizing.ShaftPixels, .8f);
+            float head = ArenaGizmoSizing.Diameter(orbitCamera, anchor + delta * .82f,
+                .19f, ArenaGizmoSizing.HeadPixels, 1.2f);
+            vectorArrow.transform.GetChild(0).localScale = new Vector3(shaft, .84f, shaft);
+            vectorArrow.transform.GetChild(1).localScale = new Vector3(head, .18f, head);
+        }
 
         private bool TryGizmoHit(Vector2 pointer, out int axis, out Vector3 origin)
         {
@@ -744,7 +774,7 @@ namespace SpellDuel
             {
                 var center=WaveIsEmitter(card)?Point(EditablePosition(card)):VectorPushAnchor();
                 origin=center+WaveHandleDirection(center)*card.Radius;
-                if(TryWaveHandle(orbitCamera,pointer,origin,scale)){axis=RadiusHandleAxis;return true;}
+                if(TryWaveHandle(orbitCamera,pointer,origin,scale,WaveMarkerBaseline())){axis=RadiusHandleAxis;return true;}
                 if(WaveIsEmitter(card)){origin=center;return TryGizmoGeometry(pointer,origin,scale,out axis);}
                 return false; // Only the handle owns pointer input, never the circle itself.
             }
@@ -762,10 +792,13 @@ namespace SpellDuel
             Vector2 z=orbitCamera.WorldToScreenPoint(center+Vector3.forward);
             return (x-c).sqrMagnitude>=(z-c).sqrMagnitude?Vector3.right:Vector3.forward;
         }
-        internal static bool TryWaveHandle(Camera camera,Vector2 pointer,Vector3 handle,float scale)
+        internal static bool TryWaveHandle(Camera camera,Vector2 pointer,Vector3 handle,float scale,float baseline=.16f)
         {
-            var screen=camera.WorldToScreenPoint(handle);
-            return screen.z>0&&Vector2.Distance(pointer,screen)<=Mathf.Max(12,15*scale);
+            if (!ArenaGizmoSizing.Project(camera, handle, out var screen, true) || !camera.pixelRect.Contains(pointer)) return false;
+            float diameter = ArenaGizmoSizing.WaveDiameter(camera, handle, baseline);
+            float units = ArenaGizmoSizing.WorldUnitsForPixels(camera, handle, 1f);
+            float visibleRadius = units > 0f ? diameter / (2f * units) : 0f;
+            return Vector2.Distance(pointer,screen)<=Mathf.Max(Mathf.Max(12,15*scale),visibleRadius + 2f);
         }
 
         // Test the same rendered arrow meshes before any world geometry. A perspective
@@ -773,15 +806,17 @@ namespace SpellDuel
         private bool TryGizmoGeometry(Vector2 pointer, Vector3 origin, float scale, out int axis)
         {
             axis = -1;
-            var start = orbitCamera.WorldToScreenPoint(origin);
-            if (start.z <= 0) return false;
+            if (!ArenaGizmoSizing.Project(orbitCamera, origin, out var start, true)) return false;
             float best = float.PositiveInfinity;
             if (gizmo != null)
             {
                 Ray ray = orbitCamera.ScreenPointToRay(pointer);
                 for (int i = 0; i < gizmo.Length; i++)
                 {
-                    if (!gizmo[i].activeSelf) continue;
+                    float length = AxisGizmoLength(origin, i);
+                    gizmo[i].SetActive(length > 0f);
+                    if (length <= 0f) continue;
+                    SetAxisGizmoGeometry(i, origin, length);
                     foreach (Transform piece in gizmo[i].transform)
                     {
                         if (TryMeshHit(ray, piece.gameObject, BodyShape.Box, out float hit) && hit < best)
@@ -798,8 +833,8 @@ namespace SpellDuel
             best = Mathf.Max(12f, 15f * scale);
             for (int i = 0; i < 3; i++)
             {
-                var end = orbitCamera.WorldToScreenPoint(origin + AxisVector(i) * GizmoLength());
-                if (end.z <= 0) continue;
+                float length = AxisGizmoLength(origin, i);
+                if (length <= 0 || !ArenaGizmoSizing.Project(orbitCamera, origin + AxisVector(i) * length, out var end)) continue;
                 Vector2 line = (Vector2)end - (Vector2)start;
                 if (line.sqrMagnitude < .01f) continue;
                 float t = Mathf.Clamp(Vector2.Dot(pointer - (Vector2)start, line) / line.sqrMagnitude, .07f, 1f);
@@ -990,7 +1025,7 @@ namespace SpellDuel
             DrawParameterGizmo();
             for (int i = 0; i < 3; i++)
             {
-                var point3 = center + AxisVector(i) * GizmoLength() * .88f;
+                var point3 = center + AxisVector(i) * AxisGizmoLength(center, i) * .88f;
                 Vector2 pointer = camera.WorldToScreenPoint(point3);
                 if (!TryGizmoHit(pointer, out _, out _)) continue;
                 // Put another actual pickable cube directly in front of this visible handle.
@@ -1203,12 +1238,15 @@ namespace SpellDuel
             Vector3 delta=force?PointForceArrow(card.Kind,anchor,target):target-anchor;
             if(vectorArrow!=null)
             {
-                bool show=visible&&(IsVectorPush(card)||force&&card.Strength>0)&&delta.sqrMagnitude>1e-8f;
+                bool show=visible&&(IsVectorPush(card)||force&&card.Strength>0)&&delta.sqrMagnitude>1e-8f &&
+                    ArenaGizmoSizing.Project(orbitCamera, anchor, out _) &&
+                    ArenaGizmoSizing.Project(orbitCamera, anchor + delta, out _);
                 vectorArrow.SetActive(show);
                 if(show)
                 {
                     vectorArrow.transform.SetPositionAndRotation(anchor,Quaternion.FromToRotation(Vector3.up,delta));
                     vectorArrow.transform.localScale=new Vector3(1,delta.magnitude,1);
+                    SetDirectionArrowThickness(anchor, delta);
                 }
             }
             if(pointForceGuide!=null)
@@ -1224,9 +1262,9 @@ namespace SpellDuel
                     float radius=gizmoDragging&&gizmoAxis==RadiusHandleAxis?gizmoRadius:card.Radius;
                     waveGuide.transform.position=anchor;waveGuide.transform.localScale=Vector3.one*radius;
                     waveHandle.transform.position=anchor+WaveHandleDirection(anchor)*radius;
-                    waveHandle.transform.localScale=Vector3.one*Mathf.Clamp(GizmoLength()*.17f,.12f,.24f);
+                    waveHandle.transform.localScale=Vector3.one*ArenaGizmoSizing.WaveDiameter(orbitCamera,waveHandle.transform.position,WaveMarkerBaseline());
                 }
-                waveHandle.SetActive(wave);
+                waveHandle.SetActive(wave && ArenaGizmoSizing.Project(orbitCamera,waveHandle.transform.position,out _,true));
             }
             if(linkGuide!=null)
             {
@@ -1242,10 +1280,10 @@ namespace SpellDuel
             }
             for (int i = 0; i < gizmo.Length; i++)
             {
-                gizmo[i].SetActive(visible && !SelectedPushLocked);
-                if (!visible) continue;
-                gizmo[i].transform.position = target;
-                gizmo[i].transform.localScale = Vector3.one * GizmoLength();
+                float length = visible && !SelectedPushLocked ? AxisGizmoLength(target, i) : 0f;
+                gizmo[i].SetActive(length > 0f);
+                if (length <= 0f) continue;
+                SetAxisGizmoGeometry(i, target, length);
                 float glow = gizmoDragging && gizmoAxis == i ? .85f : .45f;
                 gizmoShafts[i].SetFloat("_Glow", glow);
                 gizmoHeads[i].SetFloat("_Glow", glow);
