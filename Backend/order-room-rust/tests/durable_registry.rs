@@ -49,3 +49,19 @@ fn grant_recovery_still_requires_exact_live_session_challenge(){
     assert_eq!(r.join_mcp(code,&v(),g,&challenge,2000).unwrap()["side"],1);drop(r);
     let mut r=f.open(3000);assert_eq!(r.join_mcp(code,&v(),g,&challenge,3000).unwrap_err().0,403);
 }
+
+#[test]
+fn persisted_clock_watermark_prevents_expired_room_revival_after_restart(){
+    let f=Fixture::new();let mut r=f.open(1000);
+    let host=r.create(&v(),1000).unwrap();
+    let code=host["state"]["code"].as_str().unwrap();
+    let t=host["token"].as_str().unwrap();
+    let late=1000+31*60*1000;
+    assert_eq!(r.list(&v(),late).unwrap()["rooms"],json!([]));
+    drop(r);
+    // Wall time moved back, but still later than the room's creation time.
+    let store=Arc::new(FileRoomStore::open(&f.0).unwrap());
+    assert!(Registry::recover(store,2000).is_err());
+    let mut r=f.open(late);
+    assert_eq!(r.get(code,t,late).unwrap_err().0,404);
+}
