@@ -102,15 +102,15 @@ async fn dispatch(State(app): State<App>, request: Request<Body>) -> Response<Bo
     let (parts, body) = request.into_parts();
     let h = &parts.headers;
     let origins: Vec<_> = h.get_all(header::ORIGIN).iter().collect();
-    let approved = origins.len() == 1 && origins[0].to_str() == Ok(ORIGIN);
+    let approved = origins.len() == 1 && origins[0].to_str().ok() == Some(ORIGIN);
     if !origins.is_empty() && !approved {
         return err(Failure(403, "origin not allowed"), false);
     }
     if app.pod_host {
         let hosts: Vec<_> = h.get_all(header::HOST).iter().collect();
         if hosts.len() != 1
-            || !(hosts[0].to_str() == Ok(HOST)
-                || hosts[0].to_str() == Ok("order.bezrabotnyi.com:443"))
+            || !(hosts[0].to_str().ok() == Some(HOST)
+                || hosts[0].to_str().ok() == Some("order.bezrabotnyi.com:443"))
         {
             return err(Failure(403, "host or origin not allowed"), approved);
         }
