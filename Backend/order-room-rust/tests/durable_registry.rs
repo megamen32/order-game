@@ -299,7 +299,11 @@ fn canonical_digit_corruption_of_clock_watermark_refuses_recovery() {
     let mut clock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     // A lower integer is still syntactically valid canonical JSON; retaining
     // the old checksum must fail closed even when now exceeds both values.
-    clock["record"]["wallHighWaterMs"] = json!(1500);
+    if clock.get("record").is_some() {
+        clock["record"]["wallHighWaterMs"] = json!(1500);
+    } else {
+        clock["wallHighWaterMs"] = json!(1500);
+    }
     fs::write(&path, serde_json::to_vec(&clock).unwrap()).unwrap();
     assert_eq!(r.list(&v(), 3000).unwrap_err().0, 503);
     drop(r);
