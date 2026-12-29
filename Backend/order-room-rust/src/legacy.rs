@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use subtle::ConstantTimeEq;
+use unicode_general_category::{get_general_category, GeneralCategory};
 
 const TTL: u64 = 30 * 60 * 1000;
 const GRANT_TTL: u64 = 120000;
@@ -233,7 +234,18 @@ impl Registry {
                 .as_str()
                 .ok_or_else(|| fail(422, "invalid room visibility or name"))?,
         };
-        if name.chars().count() > 40 || name.chars().any(|c| c.is_control()) {
+        if name.chars().count() > 40
+            || name.chars().any(|c| {
+                matches!(
+                    get_general_category(c),
+                    GeneralCategory::Control
+                        | GeneralCategory::Format
+                        | GeneralCategory::PrivateUse
+                        | GeneralCategory::Surrogate
+                        | GeneralCategory::Unassigned
+                )
+            })
+        {
             return Err(fail(422, "invalid room visibility or name"));
         }
         self.cleanup(now);

@@ -318,13 +318,23 @@ async fn grant_revoke_accepts_bodyless_post_as_legacy_does() {
 }
 
 #[test]
-fn legacy_room_names_reject_unicode_other_categories(){
-    let mut r=Registry::default();
-    for invalid in ["line\nfeed","format\u{200b}","private\u{e000}","unassigned\u{0378}"]{
-        let mut v=version("all");v["roomName"]=json!(invalid);
-        assert_eq!(r.create(&v,1000).unwrap_err().0,422);
+fn legacy_room_names_reject_unicode_other_categories() {
+    let mut r = Registry::default();
+    for invalid in [
+        "line\nfeed",
+        "format\u{200b}",
+        "private\u{e000}",
+        "unassigned\u{0378}",
+    ] {
+        let mut v = version("all");
+        v["roomName"] = json!(invalid);
+        assert_eq!(r.create(&v, 1000).unwrap_err().0, 422);
     }
-    let mut v=version("all");v["roomName"]=json!("Дуэль На Луне 月");
-    assert_eq!(r.create(&v,1000).unwrap()["state"]["status"],"waiting");
-    assert_eq!(r.list(&version("all"),1000).unwrap()["rooms"][0]["name"],"Дуэль На Луне 月");
+    let mut v = version("all");
+    v["roomName"] = json!("Дуэль На Луне 月");
+    assert_eq!(r.create(&v, 1000).unwrap()["state"]["status"], "waiting");
+    assert_eq!(
+        r.list(&version("all"), 1000).unwrap()["rooms"][0]["name"],
+        "Дуэль На Луне 月"
+    );
 }
