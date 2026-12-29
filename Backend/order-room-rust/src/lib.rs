@@ -6,6 +6,7 @@
 //! This is an intermediate source candidate, not an HTTP server.
 use std::collections::{BTreeMap,BTreeSet};
 pub mod scenario;
+pub mod legacy;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube", "CreateSphere", "Push", "Split", "Compress", "Grow",
