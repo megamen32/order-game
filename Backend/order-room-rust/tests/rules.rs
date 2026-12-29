@@ -47,3 +47,11 @@ fn invalid_rule_settings_do_not_silently_change() {
     bad.checkpoint_steps = Some(0);
     assert_eq!(bad.validate(), Err(Error::InvalidRules));
 }
+
+#[test]
+fn start_refuses_fabricated_random_hand() {
+    let v=Versions::new(2,"7.0","7.0",1,1).unwrap();
+    let r=Rules::legacy(DeckMode::Random);
+    let valid=r.starting_hand(&[1,2,3,4,5]).unwrap();
+    assert_eq!(Room::start(v,r,vec![],[vec!["Push";7],valid]),Err(Error::InvalidHand));
+}
