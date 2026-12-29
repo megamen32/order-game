@@ -123,6 +123,7 @@ pub enum Resolution { Won(Winner), Checkpoint(Vec<u8>) }
 /// Only implemented by a server-trusted, version-pinned deterministic engine.
 /// The HTTP adapter must never accept this result or a snapshot from a player.
 pub trait DeterministicEngine {
+    fn versions(&self) -> Versions;
     fn resolve(&self, base: &[u8], turns: [&[u8]; 2], horizon: u32) -> Result<Resolution, Error>;
 }
 
@@ -160,6 +161,14 @@ pub struct Room {
 }
 impl Room {
     pub fn start(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2]) -> Result<Self,Error> {
+        if rules.checkpoint_steps.is_some() { return Err(Error::UnsupportedEngine); }
+        Self::start_validated(versions,rules,base,hands)
+    }
+    pub fn start_with_engine(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2], engine:&impl DeterministicEngine) -> Result<Self,Error> {
+        if engine.versions()!=versions {return Err(Error::VersionMismatch);}
+        Self::start_validated(versions,rules,base,hands)
+    }
+    fn start_validated(versions: Versions, rules: Rules, base:Vec<u8>, hands:[Vec<&'static str>;2]) -> Result<Self,Error> {
         rules.compatible(&versions,&versions)?;
         if base.len() > MAX_SNAPSHOT { return Err(Error::OversizedSnapshot); }
         for hand in &hands {
@@ -208,6 +217,7 @@ impl Room {
     /// version. The immutable prefix and next zero-frame snapshot are atomic.
     pub fn resolve(&self,engine:&impl DeterministicEngine)->Result<Self,Error> {
         if self.status!=Status::Committed {return Err(Error::NotReady);}
+        if engine.versions()!=self.versions {return Err(Error::VersionMismatch);}
         let horizon=self.rules.checkpoint_steps.ok_or(Error::UnsupportedEngine)?;
         let blue=self.turns[0].as_ref().ok_or(Error::NotReady)?;
         let amber=self.turns[1].as_ref().ok_or(Error::NotReady)?;
