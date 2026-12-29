@@ -171,7 +171,7 @@ namespace SpellDuel
             if (orbitCamera == null) PrepareArenaCamera(camera);
             var before = EditHistory.Copy(Lanes());
             bool ready = presetReady;
-            bool detailed = advancedHud;
+            bool detailed = detailedInterface;
             presetReady = false;
             try
             {
@@ -179,7 +179,7 @@ namespace SpellDuel
                     new Card(CardKind.Push, strength: .8f).WithDirection(new float3(0, 0, 1)),
                     new Card(CardKind.Push) }),
                     new Lane(1, 0, System.Array.Empty<Card>()) });
-                SelectLane(sideLanes[0][0]); selected = 2; advancedHud = false; Refresh(); ResetParameterEditor();
+                SelectLane(sideLanes[0][0]); selected = 2; detailedInterface = false; Refresh(); ResetParameterEditor();
                 var initial = cards[lane][selected];
                 AimSelectedPush();
                 if (!cards[lane][selected].Equals(initial) || string.IsNullOrEmpty(CurrentPushPlanningNotice)) return false;
@@ -219,7 +219,7 @@ namespace SpellDuel
             }
             finally
             {
-                ClearPushPlanningLock(); advancedHud = detailed;
+                ClearPushPlanningLock(); detailedInterface = detailed;
                 ApplySavedRows(before); Refresh(); ResetParameterEditor(); presetReady = ready;
             }
         }
