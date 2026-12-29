@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub mod http;
 pub mod legacy;
 mod player;
-#[cfg(test)]
-mod player_sdk_contract;
+mod player_sdk;
+pub use player_sdk::serve_local_player;
 pub mod scenario;
 pub mod settings;
 pub mod storage;
