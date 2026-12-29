@@ -1,0 +1,51 @@
+use order_room_core::{legacy::Registry,storage::FileRoomStore};
+use serde_json::{json,Value};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64,Ordering};
+static SEQ:AtomicU64=AtomicU64::new(0);
+struct Fixture(PathBuf);
+impl Fixture {
+    fn new()->Self{
+        let p=std::env::temp_dir().join(format!("order-room-durable-test-{}-{}",std::process::id(),SEQ.fetch_add(1,Ordering::Relaxed)));
+        fs::create_dir(&p).unwrap();
+        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt;fs::set_permissions(&p,fs::Permissions::from_mode(0o700)).unwrap(); }
+        Self(p)
+    }
+    fn open(&self,now:u64)->Registry {Registry::recover(Arc::new(FileRoomStore::open(&self.0).unwrap()),now).unwrap()}
+}
+impl Drop for Fixture{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+fn v()->Value{json!({"protocol":2,"engineVersion":"7.0","physicsVersion":"7.0"})}
+fn scene(side:i64)->String{json!({"version":1,"title":"Online","engineVersion":"7.0","physicsVersion":"7.0","tick":0,"hasLoopRegion":false,"loopInTick":-1,"loopOutTick":-1,"rows":[{"identity":[side,0],"cards":[]}]}).to_string()}
+#[test]
+fn restart_preserves_seats_deadline_commits_results_and_replay(){
+    let f=Fixture::new();let mut r=f.open(1000);
+    let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();let a=host["token"].as_str().unwrap();
+    let guest=r.join(code,&v(),1000).unwrap();let b=guest["token"].as_str().unwrap();
+    r.submit(code,a,&json!({"revision":2,"scenario":scene(-1)}),1001).unwrap();
+    drop(r);
+    let mut r=f.open(2000);
+    let past=r.get(code,b,2000).unwrap();assert_eq!(past["revision"],3);assert_eq!(past["deadlineUnixMs"],61000);assert_eq!(past["blue"],"");
+    let done=r.submit(code,b,&json!({"revision":2,"scenario":scene(1)}),2001).unwrap();
+    let hash=done["transcriptHash"].clone();r.result(code,a,&json!({"transcriptHash":hash,"verdict":"LeftWins"}),2002).unwrap();drop(r);
+    let mut r=f.open(3000);assert_eq!(r.get(code,a,3000).unwrap()["transcriptHash"],hash);
+    assert_eq!(r.result(code,b,&json!({"transcriptHash":hash,"verdict":"LeftWins"}),3001).unwrap()["resultState"],"agreed");
+    drop(r);let raw=FileRoomStore::open(&f.0).unwrap().get(code).unwrap().unwrap();
+    assert_eq!(raw.replay_prefix.len(),1);let active=String::from_utf8(raw.active).unwrap();assert!(!active.contains(a));assert!(!active.contains(b));
+}
+#[test]
+fn corrupt_or_missing_store_fails_closed_before_room_mutation(){
+    let f=Fixture::new();let mut r=f.open(1000);let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();
+    fs::write(f.0.join(format!("{code}.json")),b"corrupt").unwrap();
+    assert_eq!(r.join(code,&v(),1000).unwrap_err().0,503);assert_eq!(r.create(&v(),1000).unwrap_err().0,503);
+    drop(r);assert!(Registry::recover(Arc::new(FileRoomStore::open(&f.0).unwrap()),1000).is_err());
+}
+#[test]
+fn grant_recovery_still_requires_exact_live_session_challenge(){
+    let f=Fixture::new();let mut r=f.open(1000);let host=r.create(&v(),1000).unwrap();let code=host["state"]["code"].as_str().unwrap();let a=host["token"].as_str().unwrap();
+    let challenge="A".repeat(43);let grant=r.issue_grant(code,a,&json!({"confirm":true,"side":1,"sessionChallenge":challenge}),1000).unwrap();let g=grant["grant"].as_str().unwrap();drop(r);
+    let mut r=f.open(2000);assert_eq!(r.join_mcp(code,&v(),g,&"B".repeat(43),2000).unwrap_err().0,403);
+    assert_eq!(r.join_mcp(code,&v(),g,&challenge,2000).unwrap()["side"],1);drop(r);
+    let mut r=f.open(3000);assert_eq!(r.join_mcp(code,&v(),g,&challenge,3000).unwrap_err().0,403);
+}
