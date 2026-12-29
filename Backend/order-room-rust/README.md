@@ -1,9 +1,9 @@
-# Order room replacement: functional core (stage 1)
+# Order room replacement: functional core and local protocol-2 candidate
 
-This crate is source-only and not yet the HTTP room server. The current Python
+This crate contains a local-only HTTP room candidate and pure Rust core. The current Python
 service remains the only production room route until an isolated Rust adapter
 passes the entire protocol-2 contract suite and the deployer drains existing
-rooms. Do not mount this crate as an alternate production service.
+rooms. Do not mount this crate as an alternate production service. Run the candidate on loopback with `cargo run --manifest-path Backend/order-room-rust/Cargo.toml`, after hosted tests pass.
 
 ## Rules and versions
 
@@ -50,16 +50,16 @@ Synthetic engines in tests prove state transitions, not gameplay physics.
 
 ## Replacement milestones before activation
 
-1. **This stage:** pure version/deck/phase/consumption/visibility transitions.
+1. **Implemented candidate:** pure version/deck/phase/consumption/visibility transitions.
    Source tests specify version mismatch, custom cards, private inventory,
    concurrent planning revision, retries, winner/no-winner and bounded immutable
    history. Hosted Rust test workflow is path-scoped; no cluster build.
-2. **Protocol 2 implementation:** a bounded Rust JSON validator with the
+2. **Protocol 2 candidate, proof pending:** a bounded Rust JSON validator with the
    existing canonical serialization, scenario topology and expanded function
    counts, exact legacy wire responses, room directory/version matching, two
    bearer seats and current grant semantics, 60s timeout with preserved commits,
    idempotent verdict agreement, TLS/CORS/Host and request-size protections.
-   Port current Python test fixtures and verify cross-implementation wire
+   Port all remaining Python test fixtures and verify cross-implementation wire
    compatibility including canonical transcript SHA-256. Do not conflate
    peer verdict agreement with authoritative physics.
 3. **Storage/effect boundary:** bounded repository interface and transaction
@@ -80,5 +80,4 @@ Synthetic engines in tests prove state transitions, not gameplay physics.
    deployment authorization. Remove legacy runtime only after that proof.
 
 A shared settings schema is preferable to treating presets as separate game
-modes. This source candidate intentionally contains no network endpoints,
-credentials, production configuration, storage writes or deployment.
+modes. The candidate includes the local HTTP endpoints, a synthetic registry, and a storage compare-and-swap interface; it intentionally contains no production configuration, production credentials, durable-storage activation or deployment. Private MCP player dual-port hosting remains to be ported or integrated with this same registry before replacement of that optional host. The wire validator rejects malformed inputs conservatively; compare exact error text and floating-point canonicalization across real protocol-2 fixtures before switching production. The old production Python deployment remains unchanged.

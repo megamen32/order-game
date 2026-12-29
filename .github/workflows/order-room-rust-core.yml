@@ -14,3 +14,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --manifest-path Backend/order-room-rust/Cargo.toml
+      - run: cargo +stable build --manifest-path Backend/order-room-rust/Cargo.toml
+      - run: python3 Backend/order-room-rust/tests/wire_compare.py Backend/order-room-rust/target/debug/order-room-core
