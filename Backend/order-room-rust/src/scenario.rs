@@ -2,6 +2,41 @@ use crate::{DeckMode,Error,ScenarioValidator,Seat,ValidatedScenario,Versions,SHE
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,BTreeSet};
 
+
+// Python legacy contract uses sorted keys, compact Unicode JSON and
+// Python's exponent thresholds. Ordinary serde JSON differs for floats.
+pub fn canonical(value:&Value)->Vec<u8>{
+    fn write(value:&Value,out:&mut String){
+        match value{
+            Value::Null=>out.push_str("null"),
+            Value::Bool(v)=>out.push_str(if *v{"true"}else{"false"}),
+            Value::String(s)=>out.push_str(&serde_json::to_string(s).expect("string")),
+            Value::Number(n)=>{
+                if n.is_f64(){
+                    let f=n.as_f64().expect("finite JSON float");
+                    if f!=0. && (f.abs()<0.0001||f.abs()>=1e16){
+                        let exp=format!("{f:e}");
+                        let (mantissa,exponent)=exp.split_once('e').expect("scientific formatting");
+                        let exponent=exponent.parse::<i32>().expect("bounded float exponent");
+                        out.push_str(mantissa);out.push('e');out.push(if exponent<0{'-'}else{'+'});
+                        out.push_str(&format!("{:02}",exponent.unsigned_abs()));
+                    }else{
+                        let decimal=f.to_string();out.push_str(&decimal);
+                        if !decimal.contains('.') {out.push_str(".0");}
+                    }
+                }else{out.push_str(&n.to_string());}
+            }
+            Value::Array(values)=>{
+                out.push('[');for (i,v) in values.iter().enumerate(){if i>0{out.push(',');}write(v,out);}out.push(']');
+            }
+            Value::Object(values)=>{
+                out.push('{');for(i,(k,v))in values.iter().enumerate(){if i>0{out.push(',');}out.push_str(&serde_json::to_string(k).expect("key"));out.push(':');write(v,out);}out.push('}');
+            }
+        }
+    }
+    let mut out=String::new();write(value,&mut out);out.into_bytes()
+}
+
 pub struct LegacyValidator { pub mode:DeckMode }
 fn bad()->Error {Error::InvalidScenario}
 fn kind(card:&Value)->Result<&str,Error>{card.get("kind").and_then(Value::as_str).ok_or_else(bad)}
@@ -63,7 +98,7 @@ fn expand(root:&Value, counts:&mut BTreeMap<&'static str,u16>)->Result<(),Error>
     Ok(())
 }
 pub fn empty(side:Seat,versions:&Versions)->Vec<u8>{
-    serde_json::to_vec(&json!({"version":1,"title":"Online","engineVersion":versions.engine(),"physicsVersion":versions.physics(),"tick":0,"hasLoopRegion":false,"loopInTick":-1,"loopOutTick":-1,"rows":[{"identity":[if side==Seat::Blue{-1}else{1},0],"cards":[]}]})).expect("fixed empty scenario")
+    canonical(&json!({"version":1,"title":"Online","engineVersion":versions.engine(),"physicsVersion":versions.physics(),"tick":0,"hasLoopRegion":false,"loopInTick":-1,"loopOutTick":-1,"rows":[{"identity":[if side==Seat::Blue{-1}else{1},0],"cards":[]}]}))
 }
 impl ScenarioValidator for LegacyValidator {
     fn validate(&self,versions:&Versions,side:Seat,_:&[u8],scenario:&[u8])->Result<ValidatedScenario,Error>{
@@ -85,6 +120,6 @@ impl ScenarioValidator for LegacyValidator {
             if !cards.is_empty()&&(!CREATOR_KINDS.contains(&kind(&cards[0])?)||creators!=1){return Err(bad());}
         }
         if slots.iter().copied().ne(0..rows.len() as u64){return Err(bad());}
-        Ok(ValidatedScenario{canonical:serde_json::to_vec(&value).map_err(|_|bad())?,spent})
+        Ok(ValidatedScenario{canonical:canonical(&value),spent})
     }
 }
