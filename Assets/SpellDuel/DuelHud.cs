@@ -220,14 +220,14 @@ namespace SpellDuel
                     var (upper, lower) = HudClearBands(width, height, orbitCamera.rect);
                     DrawTableEdges(upper, lower);
                 }
-                HandleCardViewer(width, height);
-                if (MenuIsOpen) DrawPauseMenu(width, height);
+                if (!CameraMenuCapturesInput) HandleCardViewer(width, height);
+                if (MenuIsOpen) { TryCloseCameraMenu(); ReleaseCameraMenuPointer(); DrawPauseMenu(width, height); }
                 else
                 {
                     DrawHud(width, height);
                     DrawDiagnostics(width,height);
                 }
-                DrawCardHint(width, height);
+                if (!CameraMenuCapturesInput) DrawCardHint(width, height);
                 DrawCardViewer(width, height);
             }
             finally
@@ -263,6 +263,9 @@ namespace SpellDuel
         private void DrawHud(float width, float height)
         {
             hudTooltip = null;
+            float left = HudHorizontalMargin(width);
+            float wide = width - 2 * left;
+            DrawCameraMenu(left, wide);
             bool editing = cast == null;
             Event e = Event.current;
             if (e.button == 0 && ((gizmoPointerOwned && (e.type == EventType.MouseDown ||
@@ -275,8 +278,6 @@ namespace SpellDuel
                 CancelCardDrag();
                 e.Use();
             }
-            float left = HudHorizontalMargin(width);
-            float wide = width - 2 * left;
             float top = height - 151;
             var sideColor = (hotseatMode ? localTurn.Side : laneSides[lane]) == 0 ? Blue : Gold;
             HandleInspectorGesture(left,width,height);

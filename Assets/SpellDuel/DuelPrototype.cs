@@ -314,7 +314,7 @@ namespace SpellDuel
 
         private void OnApplicationFocus(bool focused)
         {
-            if (!focused) { CancelLoopDrag(true);linkPickMode=false; CancelPauseTimeline(); CancelReplayScrub(); CancelCardDrag(); CancelFlatScroll(); CancelCardLayout(true); CancelInspectorGesture(true); CancelParameterDrag(); ResetParameterEditor(); FinishReplaySpeedText(cancel:true); bodyClickPending = false; }
+            if (!focused) { TryCloseCameraMenu(); cameraMenuDismissPointer=false; CancelLoopDrag(true);linkPickMode=false; CancelPauseTimeline(); CancelReplayScrub(); CancelCardDrag(); CancelFlatScroll(); CancelCardLayout(true); CancelInspectorGesture(true); CancelParameterDrag(); ResetParameterEditor(); FinishReplaySpeedText(cancel:true); bodyClickPending = false; }
             if (Application.isPlaying) SetDisplayRate(focused);
         }
 
@@ -325,7 +325,7 @@ namespace SpellDuel
             DrainRetiredCalculations();
             TickOnline();
             PollMatchArchiveImport();
-            if(Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
+            if(!CameraMenuCapturesInput&&Input.GetKeyDown(KeyCode.F3)&&!DraggingCard&&!gizmoDragging&&!parameterTextFocused&&!presetTextFocused)
                 ToggleDiagnostics();
             if (HandlePauseMenuInput() || MenuIsOpen)
             {
@@ -339,11 +339,14 @@ namespace SpellDuel
                 return;
             }
             TickLocalTurn(Time.unscaledDeltaTime);
-            UpdateHistoryKeys();
-            UpdateParameterGizmo();
-            UpdateTrajectoryPointer();
-            UpdateBodySelection();
-            if (!gizmoDragging&&!replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0) UpdateArenaCamera();
+            if (!CameraMenuCapturesInput)
+            {
+                UpdateHistoryKeys();
+                UpdateParameterGizmo();
+                UpdateTrajectoryPointer();
+                UpdateBodySelection();
+                if (!gizmoDragging&&!replayScrubbing&&!pauseTimelineDragging&&loopDragBound==0) UpdateArenaCamera();
+            }
             DrawParameterGizmo();
             AnimateCandles(Time.unscaledTime);
             bool profile=FrameProfilingEnabled;
@@ -355,7 +358,8 @@ namespace SpellDuel
             latePhysicsMs=0;
             long replayStart=profile?System.Diagnostics.Stopwatch.GetTimestamp():0;
             ApplyPendingPreviewSeek();
-            UpdateReplayKeys(Time.unscaledDeltaTime);
+            if (!CameraMenuCapturesInput) UpdateReplayKeys(Time.unscaledDeltaTime);
+            else { replayKeyDirection = 0; replayKeyCountdown = 0f; }
             AdvanceReplay(Time.unscaledDeltaTime * RoundPace());
             ShakeCamera();
             if(TryManualTransitionVisual(renderedTrace,renderedFrame,out int visualFrame,out float visualFraction))
