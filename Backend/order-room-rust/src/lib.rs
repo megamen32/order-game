@@ -9,6 +9,7 @@ pub mod http;
 pub mod legacy;
 pub mod scenario;
 pub mod storage;
+mod player;
 
 pub const SHELF: [&str; 22] = [
     "CreateCube",

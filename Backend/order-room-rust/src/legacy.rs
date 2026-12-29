@@ -5,7 +5,9 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use rand::{rngs::OsRng, RngCore};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,BTreeSet};
+mod durable;
+use durable::DurableState;
 use subtle::ConstantTimeEq;
 use unicode_general_category::{get_general_category, GeneralCategory};
 
@@ -102,11 +104,13 @@ fn convert(e: Error) -> Failure {
         _ => fail(409, "invalid room transition"),
     }
 }
+#[derive(Clone)]
 struct Grant {
     token: [u8; 32],
     challenge: [u8; 32],
     expires: u64,
 }
+#[derive(Clone)]
 struct Entry {
     code: String,
     versions: Versions,
@@ -201,6 +205,8 @@ impl Entry {
 pub struct Registry {
     rooms: BTreeMap<String, Entry>,
     draining: bool,
+    occupied:BTreeSet<String>,
+    durable:Option<DurableState>,
 }
 impl Registry {
     fn cleanup(&mut self, now: u64) {
@@ -220,6 +226,7 @@ impl Registry {
         Ok(r)
     }
     pub fn create(&mut self, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(None,|r|r.create(data,now));}
         let v = versions(data)?;
         let m = mode(data)?;
         let listed = match data.get("isPublic") {
@@ -256,7 +263,7 @@ impl Registry {
             return Err(fail(503, "room capacity reached"));
         }
         let mut code = room_code();
-        while self.rooms.contains_key(&code) {
+        while self.rooms.contains_key(&code)||self.occupied.contains(&code) {
             code = room_code();
         }
         let t = token();
@@ -294,6 +301,7 @@ impl Registry {
         Ok(reply)
     }
     pub fn list(&mut self, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(None,|r|r.list(data,now));}
         let v = versions(data)?;
         let m = mode(data)?;
         self.cleanup(now);
@@ -308,17 +316,20 @@ impl Registry {
         )
     }
     pub fn join(&mut self, code: &str, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.join(code,data,now));}
         let v = versions(data)?;
         let m = mode(data)?;
         self.load(code, now)?.join(v, m, now)
     }
     pub fn get(&mut self, code: &str, t: &str, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.get(code,t,now));}
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         r.touched = now;
         Ok(r.public(seat, now))
     }
     pub fn submit(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.submit(code,t,data,now));}
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         let scenario = data["scenario"]
@@ -352,6 +363,7 @@ impl Registry {
         }
     }
     pub fn result(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.result(code,t,data,now));}
         let r = self.load(code, now)?;
         let seat = r.auth(t)?;
         let p = r
@@ -383,6 +395,7 @@ impl Registry {
         Ok(r.public(seat, now))
     }
     pub fn issue_grant(&mut self, code: &str, t: &str, data: &Value, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.issue_grant(code,t,data,now));}
         let r = self.load(code, now)?;
         if r.auth(t)? != Seat::Blue {
             return Err(fail(403, "only the room host may grant the guest seat"));
@@ -418,6 +431,7 @@ impl Registry {
         )
     }
     pub fn revoke_grant(&mut self, code: &str, t: &str, now: u64) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.revoke_grant(code,t,now));}
         let r = self.load(code, now)?;
         if r.auth(t)? != Seat::Blue {
             return Err(fail(403, "only the room host may grant the guest seat"));
@@ -434,6 +448,7 @@ impl Registry {
         challenge: &str,
         now: u64,
     ) -> Res<Value> {
+        if self.durable.is_some(){return self.transaction(Some(code),|r|r.join_mcp(code,data,grant,challenge,now));}
         let refused = || fail(403, "valid room-bound MCP grant required");
         if !valid_token(grant) || !valid_token(challenge) {
             return Err(refused());

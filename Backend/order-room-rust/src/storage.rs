@@ -247,6 +247,23 @@ impl FileRoomStore {
             .map_err(|_| StoreError::Unavailable)?;
         decode_record(key, &bytes).map(Some)
     }
+    /// List retained room identities with a hard admission inventory bound.
+    /// The private directory is exclusive to this store; incomplete temp files
+    /// from a crash are ignored, never treated as rooms or silently deleted.
+    pub fn keys(&self, limit:usize)->Result<Vec<String>,StoreError>{
+        let _guard=self.serial.lock().map_err(|_|StoreError::Unavailable)?;
+        let mut keys=Vec::new();let mut scanned=0usize;
+        for ent in fs::read_dir(&self.directory).map_err(|_|StoreError::Unavailable)?{
+            scanned+=1;if scanned>limit.saturating_mul(2){return Err(StoreError::Capacity);}
+            let ent=ent.map_err(|_|StoreError::Unavailable)?;let name=ent.file_name();
+            let name=name.to_str().ok_or(StoreError::Corrupt)?;
+            if let Some(key)=name.strip_suffix(".json"){
+                if !valid_key(key)||!ent.file_type().map_err(|_|StoreError::Unavailable)?.is_file(){return Err(StoreError::Corrupt);}
+                keys.push(key.to_owned());if keys.len()>limit{return Err(StoreError::Capacity);}
+            }else if !(name.starts_with('.')&&name.ends_with(".tmp")){return Err(StoreError::Corrupt);}
+        }
+        keys.sort();Ok(keys)
+    }
     pub fn get(&self, key: &str) -> Result<Option<OpaqueRoomRecord>, StoreError> {
         let path = self.destination(key)?;
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;

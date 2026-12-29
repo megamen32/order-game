@@ -20,8 +20,11 @@ struct App {
     pod_host: bool,
 }
 pub fn router(pod_host: bool) -> Router {
+    router_with_registry(pod_host,Arc::new(Mutex::new(Registry::default())))
+}
+pub fn router_with_registry(pod_host:bool,registry:Arc<Mutex<Registry>>)->Router{
     Router::new().fallback(dispatch).with_state(App {
-        registry: Arc::new(Mutex::new(Registry::default())),
+        registry,
         slots: Arc::new(Semaphore::new(32)),
         pod_host,
     })
