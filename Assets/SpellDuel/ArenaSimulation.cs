@@ -354,6 +354,63 @@ namespace SpellDuel
             }
             return best;
         }
+        // CurrentReplay.Frames[tick] is after every same-tick action. The editor
+        // uses the retained exact pre-batch checkpoint plus canonical batch prefix.
+        internal static bool TryResolvePlannedPush(RoundTrace trace,IReadOnlyList<Lane> lanes,
+            int side,int slot,int cardIndex,out Card replacement)
+        {
+            replacement=default;
+            if(trace?.Schedule==null || trace.Opening==null || lanes==null || (side!=-1 && side!=1))return false;
+            Lane selected=default;bool found=false;
+            foreach(var lane in lanes)if(lane.Side==side && lane.Slot==slot)
+            {if(found)return false;selected=lane;found=true;}
+            if(!found || cardIndex<0 || cardIndex>=selected.Whites.Count)return false;
+            var card=selected.Whites[cardIndex];replacement=card;
+            if(card.Kind!=CardKind.Push)return false;
+            var current=SpellModel.Schedule(lanes,TickRate);
+            if(current.Count!=trace.Schedule.Count)return false;
+            foreach(var entry in current)
+                if(!trace.Schedule.TryGetValue(entry.Key,out var old) || !DuelPrototype.SameLanes(entry.Value,old))return false;
+            int tick=0,index=0;
+            for(int i=0;i<cardIndex;i++)
+                foreach(var prior in SpellFunctions.Expand(new[]{selected.Whites[i]}))
+                {
+                    if(prior.Kind==CardKind.Pause){tick+=SpellModel.PauseTicks(prior,TickRate);index=0;}
+                    else index++;
+                }
+            if(tick>=Horizon || trace.Frames.Count<=tick || trace.DecisionTick>=0 && trace.DecisionTick<=tick ||
+                !trace.Schedule.TryGetValue(tick,out var batch))return false;
+            BodyState[] before;
+            if(tick==0)before=SpellModel.Compose(trace.Opening,System.Array.Empty<Lane>());
+            else if(trace.Checkpoints.TryGetValue(tick,out var checkpoint))before=(BodyState[])checkpoint.Bodies.Clone();
+            else return false;
+            var prefix=new List<Lane>();bool matched=false;
+            foreach(var lane in batch)
+            {
+                if(lane.Side!=side || lane.Slot!=slot){prefix.Add(lane);continue;}
+                if(index>=lane.Whites.Count || !lane.Whites[index].Equals(card))return false;
+                if(index>0)
+                {
+                    var cards=new Card[index];for(int i=0;i<index;i++)cards[i]=lane.Whites[i];
+                    prefix.Add(new Lane(side,slot,cards));
+                }
+                matched=true;break;
+            }
+            if(!matched)return false;
+            before=ArenaEffects.ApplyBatchPrefix(before,batch,prefix,tick);
+            var root=new SpellContext(side,slot).ObjectId;
+            BodyState actor=default,vial=default;int actors=0,targets=0;
+            foreach(var body in before)
+            {
+                if(body.Id>=0 && SpellModel.RootId(body.Id)==root){actor=body;actors++;}
+                if(body.Id==SpellModel.VialId(-side)){vial=body;targets++;}
+            }
+            // A single editable direction cannot meaningfully promise a target
+            // for fragments, liquids, or a temporarily immobilized piece.
+            return actors==1 && targets==1 && actor.Effects.HoldUntil<=tick &&
+                SpellModel.TryResolvePushVector(card,actor,vial.Position,out replacement,Horizon-tick);
+        }
+
         internal static IEnumerable<int> Generate(IReadOnlyList<BodyState> snapshot,IReadOnlyList<Lane> lanes,RoundTrace trace,bool scheduledPhysics=false,PhysicsFence fence=null,int substepCap=DefaultSubstepCap,RoundTrace.Checkpoint resume=null)
         {
             var schedule = trace.Schedule ?? SpellModel.Schedule(lanes, TickRate);

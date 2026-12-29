@@ -20,13 +20,27 @@ namespace SpellDuel
 
     internal static class ArenaEffects
     {
-        internal static BodyState[] ApplyBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick)
+        private static bool RequiresSpecialBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick)
         {
             bool special=false;
             foreach(var lane in lanes)
                 foreach(var card in lane.Whites)
                     special |= Card.IsEffect(card.Kind);
             foreach(var body in snapshot)special|=body.Effects.HoldUntil>tick;
+            return special;
+        }
+
+        internal static BodyState[] ApplyBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick)=
+            ApplyBatch(snapshot,lanes,tick,RequiresSpecialBatch(snapshot,lanes,tick));
+
+        // Prefix must follow the exact path of the full batch, including when a
+        // later card (not yet executed in this preview) selects the effects path.
+        internal static BodyState[] ApplyBatchPrefix(BodyState[] snapshot,IReadOnlyList<Lane> batch,
+            IReadOnlyList<Lane> prefix,int tick)=>
+            ApplyBatch(snapshot,prefix,tick,RequiresSpecialBatch(snapshot,batch,tick));
+
+        private static BodyState[] ApplyBatch(BodyState[] snapshot,IReadOnlyList<Lane> lanes,int tick,bool special)
+        {
             if(!special)return SpellModel.Compose(snapshot,lanes);
             var bodies=snapshot;
             foreach(var lane in lanes)
