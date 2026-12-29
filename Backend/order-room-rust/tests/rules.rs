@@ -15,7 +15,10 @@ fn legacy_protocol_two_accepts_only_legacy_presets() {
     horizon.checkpoint_steps = Some(10);
     assert_eq!(horizon.compatible(&v2, &v2), Err(Error::UnsupportedRules));
     let different = Versions::new(2, "7.0", "7.1", 1, 1).unwrap();
-    assert_eq!(rules().compatible(&v2, &different), Err(Error::VersionMismatch));
+    assert_eq!(
+        rules().compatible(&v2, &different),
+        Err(Error::VersionMismatch)
+    );
 }
 
 #[test]
@@ -42,7 +45,10 @@ fn invalid_rule_settings_do_not_silently_change() {
     bad = rules();
     bad.allowed.retain(|c| *c != "Push");
     assert!(bad.validate().is_ok());
-    assert!(!bad.starting_hand(&[1,2,3,4,5,6,7]).unwrap().contains(&"Push"));
+    assert!(!bad
+        .starting_hand(&[1, 2, 3, 4, 5, 6, 7])
+        .unwrap()
+        .contains(&"Push"));
     bad = rules();
     bad.checkpoint_steps = Some(0);
     assert_eq!(bad.validate(), Err(Error::InvalidRules));
@@ -50,8 +56,11 @@ fn invalid_rule_settings_do_not_silently_change() {
 
 #[test]
 fn start_refuses_fabricated_random_hand() {
-    let v=Versions::new(2,"7.0","7.0",1,1).unwrap();
-    let r=Rules::legacy(DeckMode::Random);
-    let valid=r.starting_hand(&[1,2,3,4,5]).unwrap();
-    assert_eq!(Room::start(v,r,vec![],[vec!["Push";7],valid]),Err(Error::InvalidHand));
+    let v = Versions::new(2, "7.0", "7.0", 1, 1).unwrap();
+    let r = Rules::legacy(DeckMode::Random);
+    let valid = r.starting_hand(&[1, 2, 3, 4, 5]).unwrap();
+    assert_eq!(
+        Room::start(v, r, vec![], [vec!["Push"; 7], valid]),
+        Err(Error::InvalidHand)
+    );
 }
