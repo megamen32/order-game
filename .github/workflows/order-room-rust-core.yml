@@ -1,0 +1,16 @@
+name: Order room Rust core
+on:
+  pull_request:
+    paths:
+      - 'Backend/order-room-rust/**'
+      - '.github/workflows/order-room-rust-core.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  room-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable test --manifest-path Backend/order-room-rust/Cargo.toml
