@@ -160,19 +160,29 @@ namespace SpellDuel
             var trace=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(lanes,ArenaSimulation.TickRate)};
             // Deliberately publish the actual post-action frame, not the pre-action piece.
             trace.Add(ArenaEffects.ApplyBatch(opening,trace.Schedule[0],0));
-            Require(ArenaSimulation.TryResolvePlannedPush(trace,lanes,-1,0,2,out var first) && first.Direction.z<0,
+            Require(ArenaSimulation.TryResolvePlannedPush(trace,opening,lanes,-1,0,2,out var first) && first.Direction.z<0,
                 "The selected action uses preceding same-tick cards, never its post-action frame.");
+            var movedOpening=(BodyState[])opening.Clone();
+            movedOpening[1]=movedOpening[1].With(position:movedOpening[1].Position+new float3(0,0,1));
+            Require(!ArenaSimulation.TryResolvePlannedPush(trace,movedOpening,lanes,-1,0,2,out unchanged) && unchanged.Equals(card),
+                "A changed opening with the same cards is not the previous planned trace.");
+            var other=new Lane(1,0,new[]{new Card(CardKind.CreateSphere)});
+            var canonical=new[]{row,other};
+            var reordered=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(canonical,ArenaSimulation.TickRate)};
+            reordered.Add(ArenaEffects.ApplyBatch(opening,reordered.Schedule[0],0));
+            Require(ArenaSimulation.TryResolvePlannedPush(reordered,opening,new[]{other,row},-1,0,2,out var reorderedCard) &&
+                reorderedCard.Equals(first),"Presentation order cannot alter the canonical batch order.");
             var changed=new[]{new Lane(-1,0,new[]{row.Whites[0],lateral.WithDirection(new float3(0,0,-1)),card})};
-            Require(!ArenaSimulation.TryResolvePlannedPush(trace,changed,-1,0,2,out unchanged) && unchanged.Equals(card),
+            Require(!ArenaSimulation.TryResolvePlannedPush(trace,opening,changed,-1,0,2,out unchanged) && unchanged.Equals(card),
                 "A stale planned trace cannot provide a target suggestion.");
             var refreshed=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(changed,ArenaSimulation.TickRate)};
             refreshed.Add(ArenaEffects.ApplyBatch(opening,refreshed.Schedule[0],0));
-            Require(ArenaSimulation.TryResolvePlannedPush(refreshed,changed,-1,0,2,out var second) && second.Direction.z>0,
+            Require(ArenaSimulation.TryResolvePlannedPush(refreshed,opening,changed,-1,0,2,out var second) && second.Direction.z>0,
                 "Recomputing a changed combination produces the changed explicit vector.");
             var split=new[]{new Lane(-1,0,new[]{row.Whites[0],new Card(CardKind.Split),card})};
             var fragments=new RoundTrace{Opening=opening,Schedule=SpellModel.Schedule(split,ArenaSimulation.TickRate)};
             fragments.Add(ArenaEffects.ApplyBatch(opening,fragments.Schedule[0],0));
-            Require(!ArenaSimulation.TryResolvePlannedPush(fragments,split,-1,0,2,out unchanged) && unchanged.Equals(card),
+            Require(!ArenaSimulation.TryResolvePlannedPush(fragments,opening,split,-1,0,2,out unchanged) && unchanged.Equals(card),
                 "A fragment group does not get a misleading single-piece suggestion.");
         }
 

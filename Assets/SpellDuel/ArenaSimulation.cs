@@ -327,13 +327,18 @@ namespace SpellDuel
             bool scheduledPhysics=false,bool asynchronous=false,int substepCap=DefaultSubstepCap,RoundTrace previous=null)
         {
             if(!SpellFunctions.ValidLayout(lanes))throw new System.ArgumentException("Spell composition exceeds limits.");
+            return new RoundCalculation(System.Linq.Enumerable.ToArray(snapshot), OrderAndExpandLanes(lanes),captureContacts,scheduledPhysics,asynchronous,substepCap,previous);
+        }
+
+        private static Lane[] OrderAndExpandLanes(IReadOnlyList<Lane> lanes)
+        {
             // Copy the layout into immutable batches before it can be edited in another UI event.
             var ordered = new Lane[lanes.Count];
             for (int i = 0; i < lanes.Count; i++)
                 ordered[i] = new Lane(lanes[i].Side, lanes[i].Slot,
                     SpellFunctions.Expand(lanes[i].Whites));
             System.Array.Sort(ordered, (a, b) => a.Side == b.Side ? a.Slot.CompareTo(b.Slot) : a.Side.CompareTo(b.Side));
-            return new RoundCalculation(System.Linq.Enumerable.ToArray(snapshot), ordered,captureContacts,scheduledPhysics,asynchronous,substepCap,previous);
+            return ordered;
         }
 
         internal static RoundTrace.Checkpoint FindCheckpoint(RoundTrace previous,RoundTrace next)
@@ -356,18 +361,19 @@ namespace SpellDuel
         }
         // CurrentReplay.Frames[tick] is after every same-tick action. The editor
         // uses the retained exact pre-batch checkpoint plus canonical batch prefix.
-        internal static bool TryResolvePlannedPush(RoundTrace trace,IReadOnlyList<Lane> lanes,
-            int side,int slot,int cardIndex,out Card replacement)
+        internal static bool TryResolvePlannedPush(RoundTrace trace,IReadOnlyList<BodyState> currentOpening,
+            IReadOnlyList<Lane> lanes,int side,int slot,int cardIndex,out Card replacement)
         {
             replacement=default;
-            if(trace?.Schedule==null || trace.Opening==null || lanes==null || (side!=-1 && side!=1))return false;
+            if(trace?.Schedule==null || trace.Opening==null || currentOpening==null || lanes==null ||
+                (side!=-1 && side!=1) || !SpellFunctions.ValidLayout(lanes))return false;
             Lane selected=default;bool found=false;
             foreach(var lane in lanes)if(lane.Side==side && lane.Slot==slot)
             {if(found)return false;selected=lane;found=true;}
             if(!found || cardIndex<0 || cardIndex>=selected.Whites.Count)return false;
             var card=selected.Whites[cardIndex];replacement=card;
-            if(card.Kind!=CardKind.Push)return false;
-            var current=SpellModel.Schedule(lanes,TickRate);
+            if(card.Kind!=CardKind.Push || !System.Linq.Enumerable.SequenceEqual(trace.Opening,currentOpening))return false;
+            var current=SpellModel.Schedule(OrderAndExpandLanes(lanes),TickRate);
             if(current.Count!=trace.Schedule.Count)return false;
             foreach(var entry in current)
                 if(!trace.Schedule.TryGetValue(entry.Key,out var old) || !DuelPrototype.SameLanes(entry.Value,old))return false;
