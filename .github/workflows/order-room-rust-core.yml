@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --manifest-path Backend/order-room-rust/Cargo.toml
-      - run: cargo +stable build --manifest-path Backend/order-room-rust/Cargo.toml
+      - run: rustup toolchain install 1.96.1 --profile minimal
+      - run: cargo +1.96.1 test --locked --manifest-path Backend/order-room-rust/Cargo.toml
+      - run: cargo +1.96.1 build --locked --manifest-path Backend/order-room-rust/Cargo.toml
       - run: python3 Backend/order-room-rust/tests/wire_compare.py Backend/order-room-rust/target/debug/order-room-core
