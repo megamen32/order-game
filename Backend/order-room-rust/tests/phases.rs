@@ -208,3 +208,16 @@ fn terminal_phase_is_included_in_complete_archive() {
     assert_eq!(archive[0].phase(), 0);
     assert_eq!(archive[0].turns(), [b"win".as_slice(), b"b".as_slice()]);
 }
+
+#[test]
+fn debugging_room_does_not_expose_private_hand_or_commit() {
+    let v=Versions::new(2,"7.0","7.0",1,1).unwrap();
+    let rules=Rules::legacy(DeckMode::Random);
+    let hand=rules.starting_hand(&[1,2,3,4,5]).unwrap();
+    let r=Room::start(v,rules,vec![],[hand.clone(),hand]).unwrap();
+    let pending=r.submit(Seat::Blue,0,r.revision(),b"private-secret-scenario".to_vec(),&Validator).unwrap();
+    let debug=format!("{pending:?}");
+    assert!(!debug.contains("Push"));
+    assert!(!debug.contains("private-secret-scenario"));
+    assert!(!debug.contains("hands"));
+}
