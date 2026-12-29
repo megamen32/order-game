@@ -18,7 +18,9 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time",
 serde_urlencoded = "0.7"
 unicode-general-category = "1"
 
-[dev-dependencies]
-tower = { version = "0.5", features = ["util"] }
 rmcp = { version = "=3.17.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 futures-core = "0.3"
+tower = { version = "0.5", features = ["limit", "util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

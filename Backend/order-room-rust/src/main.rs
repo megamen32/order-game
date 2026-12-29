@@ -17,13 +17,20 @@ async fn main() {
     } else {
         order_room_core::legacy::Registry::default()
     };
-    axum::serve(
-        listener,
-        order_room_core::http::router_with_registry(
-            false,
-            std::sync::Arc::new(std::sync::Mutex::new(registry)),
-        ),
-    )
-    .await
-    .expect("serve");
+    let registry = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    let room = order_room_core::http::router_with_registry(false, registry.clone());
+    if std::env::args().skip(1).any(|arg| arg == "--local-player") {
+        // Explicit local profile only; bind both before starting either
+        // service and share the same room registry.
+        let player = tokio::net::TcpListener::bind("127.0.0.1:8081")
+            .await
+            .expect("private player listen");
+        tokio::try_join!(
+            async move { axum::serve(listener, room).await },
+            order_room_core::serve_local_player(player, registry),
+        )
+        .expect("serve local room and player");
+    } else {
+        axum::serve(listener, room).await.expect("serve");
+    }
 }

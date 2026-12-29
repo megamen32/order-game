@@ -157,6 +157,16 @@ impl PlayerHub {
     pub(crate) fn close(&mut self, key: &SessionKey) {
         self.sessions.close(key);
     }
+    pub(crate) fn session_is_live(&self, key: &SessionKey, now: u64) -> bool {
+        self.sessions.sessions.get(key).is_some_and(|s| {
+            !s.expired
+                && now >= s.created
+                && now >= s.touched
+                && now - s.created < SESSION_MAX_AGE_MS
+                && now - s.touched < SESSION_IDLE_MS
+        })
+    }
+
     fn version(protocol: u16, engine: &str, physics: &str) -> Value {
         json!({"protocol":protocol,"engineVersion":engine,"physicsVersion":physics})
     }
