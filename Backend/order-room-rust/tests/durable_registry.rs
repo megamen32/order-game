@@ -170,7 +170,18 @@ fn random_hands_and_idempotent_timeout_survive_restart() {
     let one = r.submit(code, a, &turn, 1001).unwrap();
     drop(r);
     let mut r = f.open(2000);
-    assert_eq!(r.get(code, a, 2000).unwrap()["hand"], host["state"]["hand"]);
+    let restored_a = r.get(code, a, 2000).unwrap();
+    assert_eq!(restored_a["hand"], host["state"]["hand"]);
+    for key in [
+        "hands",
+        "opponentHand",
+        "seats",
+        "grant",
+        "token",
+        "challenge",
+    ] {
+        assert!(restored_a.get(key).is_none());
+    }
     assert_eq!(
         r.get(code, b, 2000).unwrap()["hand"],
         guest["state"]["hand"]
@@ -181,6 +192,18 @@ fn random_hands_and_idempotent_timeout_survive_restart() {
     );
     let state = r.get(code, b, 61000).unwrap();
     assert_eq!(state["status"], "finished");
+    assert_eq!(state["blue"], scene(-1));
+    assert_eq!(state["amber"], scene(1));
+    for key in [
+        "hands",
+        "opponentHand",
+        "seats",
+        "grant",
+        "token",
+        "challenge",
+    ] {
+        assert!(state.get(key).is_none());
+    }
     let hash = state["transcriptHash"].clone();
     assert_eq!(
         r.result(

@@ -96,8 +96,10 @@ hashed authority in private files; public HTTP views never include them.
 Each room transition is staged, CAS-persisted with immutable replay prefix
 and directory fsync, then published. Unknown CAS outcome blocks the registry
 until recovery verifies exact retained records and directory durability;
-visibility is not proof of durable acknowledgement. A failed operation may
-advance wall-clock metadata only (no room state is partially published).
+visibility is not proof of durable acknowledgement. A refused client mutation
+may still durably commit independent wall-clock metadata or the normal timeout
+transition (auto-committing an empty turn). This never acknowledges or partially
+publishes the rejected client mutation.
 The persisted wall-clock high-water prevents old expired records reviving
 after a backward clock adjustment/restart. This initial candidate intentionally
 keeps expired records for operator archival: 128 simultaneous active rooms,

@@ -300,21 +300,29 @@ impl FileRoomStore {
         let _guard = self.serial.lock().map_err(|_| StoreError::Unavailable)?;
         let destination = self.directory.join("clock.json");
         let encode = |n: u64| {
-            serde_json::to_vec(&json!({"schema":1,"wallHighWaterMs":n}))
+            let record = json!({"schema":1,"wallHighWaterMs":n});
+            let body = serde_json::to_vec(&record).map_err(|_| StoreError::Corrupt)?;
+            let checksum = STANDARD.encode(Sha256::digest(&body));
+            serde_json::to_vec(&json!({"record":record,"sha256":checksum}))
                 .map_err(|_| StoreError::Corrupt)
         };
         match fs::symlink_metadata(&destination) {
             Ok(meta) => {
-                if !meta.file_type().is_file() || meta.len() > 128 {
+                if !meta.file_type().is_file() || meta.len() > 256 {
                     return Err(StoreError::Corrupt);
                 }
                 let bytes = fs::read(&destination).map_err(|_| StoreError::Unavailable)?;
                 let value: Value =
                     serde_json::from_slice(&bytes).map_err(|_| StoreError::Corrupt)?;
-                let previous = value["wallHighWaterMs"]
+                let previous = value["record"]["wallHighWaterMs"]
                     .as_u64()
                     .ok_or(StoreError::Corrupt)?;
-                if encode(previous)? != bytes || now < previous {
+                // Checksum plus exact encoding covers canonical digit changes,
+                // wrong schema and unexpected fields, not just malformed JSON.
+                if encode(previous)? != bytes {
+                    return Err(StoreError::Corrupt);
+                }
+                if now < previous {
                     return Err(StoreError::Conflict);
                 }
                 if now == previous {
