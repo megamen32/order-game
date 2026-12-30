@@ -323,6 +323,78 @@ namespace SpellDuel
                 Label(new Rect(r.x,r.yMax+2,300,24),archiveMessage,11,Parchment);
         }
 
+        // The archive stores actual stock at each step. Only the exact
+        // initial, fully visible, unseeded local/AI stock can seed a NEW
+        // local custom match. Never reconstruct it from a random seed, later
+        // step, hidden/online hand or today's unrestricted sandbox.
+        private static bool TryArchivedLocalStartingHand(MatchArchive.Imported archive,out int[] stock,out bool artificial)
+        {
+            stock=null;artificial=false;
+            var file=archive?.File;
+            if(file==null||file.hasSeed||(file.mode!="local"&&file.mode!="ai")||
+                file.history==null||file.history.Length==0)return false;
+            var first=file.history[0];
+            if(first==null||first.phase!="start"||first.turn!=1||first.revision!=0||
+                first.visibleSides!=MatchArchive.Both||
+                !ValidLocalStartingStock(first.blueHand)||!ValidLocalStartingStock(first.amberHand)||
+                !System.Linq.Enumerable.SequenceEqual(first.blueHand,first.amberHand))return false;
+            stock=(int[])first.blueHand.Clone();
+            artificial=file.mode=="ai";
+            return true;
+        }
+
+        private bool OpenArchivedLocalCustomHandSetup()
+        {
+            if(menuPage!=MenuPage.MatchArchive||hotseatMode||lessonOpen||onlineMode||
+                !TryArchivedLocalStartingHand(importedMatch,out var stock,out var artificial))return false;
+            localCustomHandDraft=stock;
+            localCustomHandReturn=MenuPage.MatchArchive;
+            localCustomHandArtificial=artificial;
+            SwitchMenuPage(MenuPage.LocalCustomHandSetup);
+            return true;
+        }
+
+        // Synthetic decoded archive from the existing runtime smoke, never a
+        // real archive read. Verify copied stock and refusal of ambiguous modes.
+        private static bool VerifyArchivedLocalStartingHand(MatchArchive.Imported archive,int[] expected)
+        {
+            if(!TryArchivedLocalStartingHand(archive,out var restored,out var artificial)||
+                !artificial||!System.Linq.Enumerable.SequenceEqual(restored,expected))return false;
+            restored[(int)CardKind.Push]++;
+            if(!TryArchivedLocalStartingHand(archive,out var unchanged,out _)||
+                !System.Linq.Enumerable.SequenceEqual(unchanged,expected))return false;
+            var file=archive.File;
+            var first=file.history[0];
+            var originalAmber=first.amberHand;
+            var originalCurrent=file.current.blueHand;
+            var originalHistory=file.history;
+            try
+            {
+                file.current.blueHand=LocalStartingHandPreset(true);
+                if(!TryArchivedLocalStartingHand(archive,out var fromStart,out _)||
+                    !System.Linq.Enumerable.SequenceEqual(fromStart,expected))return false;
+                file.hasSeed=true;
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.hasSeed=false;
+                file.mode="online";
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.mode="ai";
+                file.history=Array.Empty<MatchArchive.Step>();
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.history=originalHistory;
+                first.amberHand=LocalStartingHandPreset(true);
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                first.amberHand=originalAmber;
+                first.visibleSides=MatchArchive.Blue;
+                return !TryArchivedLocalStartingHand(archive,out _,out _);
+            }
+            finally
+            {
+                file.hasSeed=false;file.mode="ai";file.history=originalHistory;first.visibleSides=MatchArchive.Both;
+                first.amberHand=originalAmber;file.current.blueHand=originalCurrent;
+            }
+        }
+
         private void DrawMatchArchiveMenu(Rect panel)
         {
             MenuTitle(panel,"История матча");
@@ -331,7 +403,11 @@ namespace SpellDuel
             matchArchivePath=TextBox(new Rect(panel.x+20,panel.y+58,panel.width-40,30),matchArchivePath,512,12);
 #endif
             if(Button(new Rect(panel.x+20,panel.y+94,panel.width-40,34),Icon.Folder,"Открыть файл",Lively,Letter,true,14))PickMatchArchive();
-            var viewport=new Rect(panel.x+20,panel.y+134,panel.width-40,Mathf.Max(36,panel.height-200));
+            bool canRepeat=TryArchivedLocalStartingHand(importedMatch,out _,out _);
+            if(canRepeat&&Button(new Rect(panel.x+20,panel.y+134,panel.width-40,34),
+                "Повторить стартовую руку",Tile,Parchment,true)&&OpenArchivedLocalCustomHandSetup())return;
+            float listTop=canRepeat?174f:134f;
+            var viewport=new Rect(panel.x+20,panel.y+listTop,panel.width-40,Mathf.Max(36,panel.height-listTop-66f));
             if(importedMatch==null)Label(viewport,"Здесь появятся ходы сохранённого матча",12,Muted,TextAnchor.MiddleCenter);
             else
             {

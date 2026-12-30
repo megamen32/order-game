@@ -387,7 +387,8 @@ namespace SpellDuel
                     ReferenceEquals(dealtHands[0],dealtHands[1]))return false;
                 var customOver=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(new Card(CardKind.Push),custom[(int)CardKind.Push]+1));
                 if(CanUseScenarioCards(1,new[]{new Lane(1,0,customOver)})||
-                    !MatchArchive.TryDecode(CurrentMatchArchive(),out var customArchive)||customArchive.File.hasSeed)return false;
+                    !MatchArchive.TryDecode(CurrentMatchArchive(),out var customArchive)||customArchive.File.hasSeed||
+                    !VerifyArchivedLocalStartingHand(customArchive,custom))return false;
                 ReturnToSandbox();
                 if(localCustomHandMode)return false;
                 foreach(int seat in new[]{-1,1})
