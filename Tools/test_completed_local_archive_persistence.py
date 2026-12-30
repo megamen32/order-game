@@ -41,6 +41,14 @@ class CompletedLocalArchivePersistence(unittest.TestCase):
         self.assertIn('ValidLocalStartingStock', save)
         self.assertIn('onlineMode', save)
 
+    def test_archive_repeat_restores_selected_slot_name_without_loading_its_hand(self):
+        source=(S / 'MatchArchivePersistence.cs').read_text()
+        body=method(source, 'private bool OpenArchivedLocalCustomHandSetup()')
+        self.assertIn('localCustomPresetName=ReadLocalCustomPresetName(localCustomPresetSlot);', body)
+        self.assertIn('localCustomHandDraft=stock;', body)
+        self.assertNotIn('LoadLocalCustomPreset()', body)
+        self.assertLess(body.index('localCustomPresetName=ReadLocalCustomPresetName'),body.index('SwitchMenuPage(MenuPage.LocalCustomHandSetup)'))
+
     def test_named_slot_rows_fit_below_card_grid(self):
         import re
         menu=(S / 'PauseMenu.cs').read_text()

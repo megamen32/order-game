@@ -401,6 +401,8 @@ namespace SpellDuel
             if(menuPage!=MenuPage.MatchArchive||hotseatMode||lessonOpen||onlineMode||
                 !TryArchivedLocalStartingHand(importedMatch,out var stock,out var artificial))return false;
             localCustomHandDraft=stock;
+            // Preserve the saved slot label without replacing the archived hand.
+            localCustomPresetName=ReadLocalCustomPresetName(localCustomPresetSlot);
             localCustomPresetNotice="Рука из архива · не сохранена";
             localCustomHandReturn=MenuPage.MatchArchive;
             localCustomHandArtificial=artificial;
@@ -409,7 +411,7 @@ namespace SpellDuel
         }
 
         // Editor smoke only. Exercise the same real local spend, archive,
-        // import, setup and new-match path as the user, without files/prefs.
+        // import, setup and new-match path as the user, without writing files/prefs.
         private bool VerifyArchivedLocalRepeatAfterSpend()
         {
             var previousImport=importedMatch;
