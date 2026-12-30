@@ -89,6 +89,50 @@ namespace SpellDuel
                 draft[(int)CardKind.Push]>=1&&draft[(int)CardKind.Pause]>=1;
         }
 
+        private enum LocalPresetReadState { Missing, Invalid, Saved }
+
+        // Stable named card kinds rather than enum positions. Only a valid
+        // exact local starting stock can become a persisted preset.
+        private static string EncodeLocalCustomPreset(int[] draft)
+        {
+            if(!ValidLocalStartingStock(draft))return null;
+            var parts=new List<string>{"v1"};
+            foreach(var kind in Shelf)
+                if(draft[(int)kind]>0)parts.Add(kind+":"+draft[(int)kind].ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(";",parts);
+        }
+
+        private static bool TryDecodeLocalCustomPreset(string value,out int[] stock)
+        {
+            stock=null;
+            if(string.IsNullOrEmpty(value)||value.Length>512)return false;
+            var parts=value.Split(';');
+            if(parts.Length<2||parts.Length>StartingHandSize+1||parts[0]!="v1")return false;
+            var candidate=new int[System.Enum.GetValues(typeof(CardKind)).Length];
+            for(int i=1;i<parts.Length;i++)
+            {
+                var pair=parts[i].Split(':');
+                if(pair.Length!=2||!Enum.TryParse<CardKind>(pair[0],out var kind)||kind.ToString()!=pair[0]||
+                    Array.IndexOf(Shelf,kind)<0||candidate[(int)kind]!=0||
+                    !int.TryParse(pair[1],System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int count)||
+                    count<=0||count>StartingHandSize||count.ToString(System.Globalization.CultureInfo.InvariantCulture)!=pair[1])return false;
+                candidate[(int)kind]=count;
+            }
+            if(!ValidLocalStartingStock(candidate))return false;
+            stock=candidate;
+            return true;
+        }
+
+        // Pure readback: absent/invalid input selects the existing Balance
+        // setup draft only. It never writes preferences or starts a match.
+        private static int[] LocalCustomPresetDraft(bool present,string value,out LocalPresetReadState state)
+        {
+            if(present&&TryDecodeLocalCustomPreset(value,out var saved))
+            {state=LocalPresetReadState.Saved;return saved;}
+            state=present?LocalPresetReadState.Invalid:LocalPresetReadState.Missing;
+            return LocalStartingHandPreset(false);
+        }
+
         private static bool TryLocalStartingHands(int[] draft,out int[][] prepared)
         {
             prepared=null;
@@ -348,6 +392,29 @@ namespace SpellDuel
             return valid&&!randomHandMode&&SameLanes(original,Lanes());
         }
 
+        private static bool VerifySavedLocalCustomPreset()
+        {
+            var power=LocalStartingHandPreset(true);
+            string encoded=EncodeLocalCustomPreset(power);
+            if(!TryDecodeLocalCustomPreset(encoded,out var decoded)||!System.Linq.Enumerable.SequenceEqual(decoded,power))return false;
+            var read=LocalCustomPresetDraft(true,encoded,out var state);
+            if(state!=LocalPresetReadState.Saved||!System.Linq.Enumerable.SequenceEqual(read,power))return false;
+            read[(int)CardKind.Push]++;
+            if(!TryDecodeLocalCustomPreset(encoded,out var fresh)||!System.Linq.Enumerable.SequenceEqual(fresh,power))return false;
+            var balance=LocalStartingHandPreset(false);
+            if(!System.Linq.Enumerable.SequenceEqual(LocalCustomPresetDraft(false,null,out state),balance)||
+                state!=LocalPresetReadState.Missing)return false;
+            foreach(string invalid in new[]{null,"","v2;Push:1","v1;Push:1;Push:2","v1;Function:1",
+                "v1;CreateCube:2;Push:1;Pause:1","v1;CreateCube:2;Push:2;Pause:1;Grow:1;Heavier:01",
+                "v1;CreateCube:2;Push:-1;Pause:1","v1;999:7"})
+            {
+                if(TryDecodeLocalCustomPreset(invalid,out _)||
+                    !System.Linq.Enumerable.SequenceEqual(LocalCustomPresetDraft(true,invalid,out state),balance)||
+                    state!=LocalPresetReadState.Invalid)return false;
+            }
+            return EncodeLocalCustomPreset(new int[1])==null;
+        }
+
         private static bool VerifyLocalCustomHands()
         {
             foreach(bool power in new[]{false,true})
@@ -369,7 +436,7 @@ namespace SpellDuel
             var original=Lanes();
             try
             {
-                if(!VerifyLocalCustomHands())return false;
+                if(!VerifyLocalCustomHands()||!VerifySavedLocalCustomPreset())return false;
                 StartHotseat(artificial:true,randomHand:true);
                 if(!randomHandMode||!aiMode||HandRemaining(0)!=StartingHandSize||
                     HandRemaining(1)!=StartingHandSize)return false;

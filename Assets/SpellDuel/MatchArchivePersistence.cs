@@ -348,6 +348,7 @@ namespace SpellDuel
             if(menuPage!=MenuPage.MatchArchive||hotseatMode||lessonOpen||onlineMode||
                 !TryArchivedLocalStartingHand(importedMatch,out var stock,out var artificial))return false;
             localCustomHandDraft=stock;
+            localCustomPresetNotice="Рука из архива · не сохранена";
             localCustomHandReturn=MenuPage.MatchArchive;
             localCustomHandArtificial=artificial;
             SwitchMenuPage(MenuPage.LocalCustomHandSetup);

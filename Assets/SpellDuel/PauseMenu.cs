@@ -14,6 +14,8 @@ namespace SpellDuel
         private int[] localCustomHandDraft;
         private MenuPage localCustomHandReturn;
         private bool localCustomHandArtificial;
+        private string localCustomPresetNotice="";
+        private const string LocalCustomPresetKey="Order.LocalCustomStartingHand.v1";
 
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
         private bool candleLighting = true;
@@ -88,7 +90,7 @@ namespace SpellDuel
         private void ClosePauseMenu()
         {
             menuPage = MenuPage.Closed;
-            localCustomHandDraft=null;localCustomHandArtificial=false;
+            localCustomHandDraft=null;localCustomHandArtificial=false;localCustomPresetNotice="";
             replayPlaying = resumeAfterMenu;
             presetTextFocused = false;
             clearMenuFocus = true;
@@ -96,7 +98,7 @@ namespace SpellDuel
 
         private void SwitchMenuPage(MenuPage page)
         {
-            if(menuPage==MenuPage.LocalCustomHandSetup&&page!=menuPage){localCustomHandDraft=null;localCustomHandArtificial=false;}
+            if(menuPage==MenuPage.LocalCustomHandSetup&&page!=menuPage){localCustomHandDraft=null;localCustomHandArtificial=false;localCustomPresetNotice="";}
             if(menuPage==MenuPage.OnlineSetup&&page!=MenuPage.OnlineSetup&&!onlineMode)StopOnlineSession();
             if (page == MenuPage.Closed) { ClosePauseMenu(); return; }
             if (page == MenuPage.Settings) settingsReturn = menuPage == MenuPage.Main ? MenuPage.Main : MenuPage.Pause;
@@ -534,13 +536,40 @@ namespace SpellDuel
             SaveDisplayPreferences(fullscreen);
         }
 
+        private void LoadLocalCustomPreset()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||
+                (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup&&menuPage!=MenuPage.LocalCustomHandSetup))return;
+            bool present=PlayerPrefs.HasKey(LocalCustomPresetKey);
+            localCustomHandDraft=LocalCustomPresetDraft(present,present?PlayerPrefs.GetString(LocalCustomPresetKey,""):null,out var state);
+            localCustomPresetNotice=state switch
+            {
+                LocalPresetReadState.Saved=>"Сохранённая рука загружена",
+                LocalPresetReadState.Invalid=>"Сохранённая рука повреждена · набор Баланс",
+                _=>"Нет сохранённой руки · набор Баланс"
+            };
+        }
+
+        private void SaveLocalCustomPreset()
+        {
+            if(menuPage!=MenuPage.LocalCustomHandSetup||onlineMode||hotseatMode||lessonOpen||
+                !ValidLocalStartingStock(localCustomHandDraft))return;
+            string encoded=EncodeLocalCustomPreset(localCustomHandDraft);
+            if(encoded==null)return;
+            PlayerPrefs.SetString(LocalCustomPresetKey,encoded);
+            PlayerPrefs.Save();
+            localCustomPresetNotice="Рука сохранена";
+        }
+
+        private void MarkLocalCustomPresetEdited() => localCustomPresetNotice="Изменения не сохранены";
+
         private void OpenLocalCustomHandSetup()
         {
             if(onlineMode||hotseatMode||lessonOpen||
                 (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup))return;
             localCustomHandReturn=menuPage;
             localCustomHandArtificial=menuPage==MenuPage.AiSetup;
-            localCustomHandDraft=LocalStartingHandPreset(false);
+            LoadLocalCustomPreset();
             SwitchMenuPage(MenuPage.LocalCustomHandSetup);
         }
 
@@ -554,8 +583,10 @@ namespace SpellDuel
             MenuTitle(panel,"Своя стартовая рука",localCustomHandReturn==MenuPage.MatchArchive?
                 "Новая локальная игра, рука из архива":"Локально: одинаковые 7 карт каждому");
             float x=panel.x+18f,w=panel.width-36f,half=(w-10f)*.5f,y=panel.y+82f;
-            if(Button(new Rect(x,y,half,32f),"Набор: баланс",Tile,Parchment,true))localCustomHandDraft=LocalStartingHandPreset(false);
-            if(Button(new Rect(x+half+10f,y,half,32f),"Набор: сила",Tile,Parchment,true))localCustomHandDraft=LocalStartingHandPreset(true);
+            if(Button(new Rect(x,y,half,32f),"Набор: баланс",Tile,Parchment,true))
+            {localCustomHandDraft=LocalStartingHandPreset(false);MarkLocalCustomPresetEdited();}
+            if(Button(new Rect(x+half+10f,y,half,32f),"Набор: сила",Tile,Parchment,true))
+            {localCustomHandDraft=LocalStartingHandPreset(true);MarkLocalCustomPresetEdited();}
             y+=38f;
             int total=System.Linq.Enumerable.Sum(localCustomHandDraft);
             Label(new Rect(x,y,w,24f),$"Карты: {total}/{StartingHandSize} · 2 куба/сферы, толчок, пауза",13,Parchment,TextAnchor.MiddleCenter);
@@ -568,15 +599,20 @@ namespace SpellDuel
                 int index=(int)kind,count=localCustomHandDraft[index];
                 Label(new Rect(col,row,half-94f,28f),CardLabel(kind),12,Parchment);
                 if(Button(new Rect(col+half-92f,row,28f,28f),"−",Tile,Parchment,count>0))
-                {localCustomHandDraft[index]--;total--;}
+                {localCustomHandDraft[index]--;total--;MarkLocalCustomPresetEdited();}
                 Label(new Rect(col+half-63f,row,30f,28f),localCustomHandDraft[index].ToString(),13,Parchment,TextAnchor.MiddleCenter);
                 if(Button(new Rect(col+half-30f,row,28f,28f),"+",Tile,Parchment,total<StartingHandSize))
-                {localCustomHandDraft[index]++;total++;}
+                {localCustomHandDraft[index]++;total++;MarkLocalCustomPresetEdited();}
             }
             bool valid=ValidLocalStartingStock(localCustomHandDraft);
-            Label(new Rect(x,panel.yMax-110f,w,24f),
+            float presetY=y+rows*30f+2f;
+            if(Button(new Rect(x,presetY,half,28f),"Сохранить руку",Tile,Parchment,valid))SaveLocalCustomPreset();
+            if(Button(new Rect(x+half+10f,presetY,half,28f),"Загрузить сохранённую",Tile,Parchment,true))
+            {LoadLocalCustomPreset();valid=ValidLocalStartingStock(localCustomHandDraft);}
+            Label(new Rect(x,panel.yMax-110f,w,18f),
                 valid?"Новые карты — случайные, как в режиме руки":"Нужно ровно 7 карт и обязательные позиции",
                 12,valid?Muted:DropDanger,TextAnchor.MiddleCenter);
+            Label(new Rect(x,panel.yMax-92f,w,16f),localCustomPresetNotice,11,Muted,TextAnchor.MiddleCenter);
             if(Button(new Rect(x,panel.yMax-76f,half,40f),localCustomHandReturn==MenuPage.MatchArchive?"Новая игра":"Начать",Lively,Letter,valid))
                 StartLocalCustomHotseat(localCustomHandArtificial,localCustomHandDraft);
             if(Button(new Rect(x+half+10f,panel.yMax-76f,half,40f),"Назад",Tile,Parchment,true))
