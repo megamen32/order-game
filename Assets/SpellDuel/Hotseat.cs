@@ -457,7 +457,7 @@ namespace SpellDuel
                     !MatchArchive.TryDecode(CurrentMatchArchive(),out var customArchive)||customArchive.File.hasSeed||
                     !VerifyArchivedLocalStartingHand(customArchive,custom))return false;
                 ReturnToSandbox();
-                if(localCustomHandMode)return false;
+                if(localCustomHandMode||!VerifyArchivedLocalRepeatAfterSpend())return false;
                 foreach(int seat in new[]{-1,1})
                 {
                     StartHotseat();

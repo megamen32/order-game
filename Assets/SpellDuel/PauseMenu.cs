@@ -457,7 +457,7 @@ namespace SpellDuel
             bool valid = MenuIsOpen && !replayPlaying && ReferenceEquals(trace, CurrentReplay);
             SwitchMenuPage(MenuPage.Settings);
             valid &= menuPage == MenuPage.Settings && !replayPlaying;
-            valid &= VerifyResolutionDropdownState();
+            valid &= VerifyResolutionDropdownState()&&VerifySavedResolutionAndHitTargets();
             resolutionDropdownOpen = true;
             SwitchMenuPage(EscapeMenuDestination(menuPage));
             valid &= menuPage == MenuPage.Pause && !resolutionDropdownOpen && !resolutionDropdownDismissPointer;
@@ -492,6 +492,21 @@ namespace SpellDuel
         internal static bool SupportsResolution(Vector2Int resolution, Vector2Int desktop) =>
             resolution.x > 0 && resolution.y > 0 && resolution.x <= desktop.x && resolution.y <= desktop.y;
 
+        private static Vector2Int RestoredDisplaySize(Vector2Int wanted,Vector2Int desktop) =>
+            SupportsResolution(wanted,desktop)?wanted:new Vector2Int(1280,800);
+
+        private static Vector2Int ReadSavedDisplaySize(Func<string,int,int> read,Vector2Int desktop)
+        {
+            var wanted=new Vector2Int(read(DisplayPrefix+"Width",1440),read(DisplayPrefix+"Height",900));
+            return RestoredDisplaySize(wanted,desktop);
+        }
+
+        private static void WriteSavedDisplaySize(Action<string,int> write,Vector2Int size)
+        {
+            write(DisplayPrefix+"Width",size.x);
+            write(DisplayPrefix+"Height",size.y);
+        }
+
         private static bool CommandLineHas(string flag)
         {
             foreach (string arg in Environment.GetCommandLineArgs())
@@ -517,11 +532,9 @@ namespace SpellDuel
             if (!PlayerPrefs.HasKey(DisplayPrefix+"Width") && !PlayerPrefs.HasKey(DisplayPrefix+"Fullscreen")) return;
             bool explicitSize = CommandLineHas("-screen-width") || CommandLineHas("-screen-height");
             bool explicitMode = CommandLineHas("-screen-fullscreen") || CommandLineHas("-window-mode");
-            displayWidth = PlayerPrefs.GetInt(DisplayPrefix+"Width",1440);
-            displayHeight = PlayerPrefs.GetInt(DisplayPrefix+"Height",900);
             var desktop = new Vector2Int(Screen.currentResolution.width,Screen.currentResolution.height);
-            var wanted = new Vector2Int(displayWidth,displayHeight);
-            if (!SupportsResolution(wanted,desktop)) { displayWidth=1280;displayHeight=800; }
+            var restored=ReadSavedDisplaySize(PlayerPrefs.GetInt,desktop);
+            displayWidth=restored.x;displayHeight=restored.y;
             var mode = explicitMode ? Screen.fullScreenMode :
                 PlayerPrefs.GetInt(DisplayPrefix+"Fullscreen",0)!=0 ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             if (!explicitSize || !explicitMode)
@@ -531,8 +544,7 @@ namespace SpellDuel
 
         private void SaveDisplayPreferences(bool fullscreen)
         {
-            PlayerPrefs.SetInt(DisplayPrefix+"Width",displayWidth);
-            PlayerPrefs.SetInt(DisplayPrefix+"Height",displayHeight);
+            WriteSavedDisplaySize(PlayerPrefs.SetInt,new Vector2Int(displayWidth,displayHeight));
             PlayerPrefs.SetInt(DisplayPrefix+"Fullscreen",fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(DisplayPrefix+"CandleLighting",candleLighting ? 1 : 0);
             PlayerPrefs.Save();
@@ -633,7 +645,7 @@ namespace SpellDuel
             MenuTitle(panel, "Настройки");
             bool full = Screen.fullScreen;
             float x = panel.x + 22f, w = panel.width - 44f, half = (w - 10f) * .5f, y = panel.y + 60f;
-            var anchor = new Rect(x, y + 40f, w, 30f);
+            var anchor = ResolutionDropdownAnchor(panel);
             var popup = ResolutionDropdownPopup(anchor);
             bool resolutionDropdownCapturesInput = CaptureResolutionDropdownInput(anchor, popup, Event.current);
             bool enabledBefore = GUI.enabled;
@@ -686,6 +698,9 @@ namespace SpellDuel
             ResetResolutionDropdown();
             return true;
         }
+
+        private static Rect ResolutionDropdownAnchor(Rect panel) =>
+            new Rect(panel.x+22f,panel.y+100f,panel.width-44f,30f);
 
         private static Rect ResolutionDropdownPopup(Rect anchor) =>
             new Rect(anchor.x, anchor.yMax + 4f, anchor.width, 12f + ResolutionChoices.Length * 34f);
@@ -770,6 +785,38 @@ namespace SpellDuel
                 !localCustomHandArtificial&&localCustomPresetNotice=="";
             SwitchMenuPage(MenuPage.Pause);
             return valid&&!resolutionDropdownOpen&&!resolutionDropdownDismissPointer;
+        }
+
+        // Logical hit target and saved-size roundtrip contract used by the
+        // real HUD scale and settings geometry. No Screen or PlayerPrefs IO.
+        private bool VerifySavedResolutionAndHitTargets()
+        {
+            if(menuPage!=MenuPage.Settings)return false;
+            var desktop=ResolutionChoices[ResolutionChoices.Length-1];
+            foreach(var size in ResolutionChoices)
+            {
+                var saved=new System.Collections.Generic.Dictionary<string,int>();
+                WriteSavedDisplaySize((key,value)=>saved[key]=value,size);
+                // Fresh read callback represents reload without touching real
+                // preferences. It uses the same keys/defaults as production.
+                var restored=ReadSavedDisplaySize((key,fallback)=>saved.TryGetValue(key,out var value)?value:fallback,desktop);
+                if(saved.Count!=2||restored!=size)return false;
+                float scale=HudScaleForSize(restored.x,restored.y);
+                var panel=MenuPanelRect(size.x/scale,size.y/scale);
+                var popup=ResolutionDropdownPopup(ResolutionDropdownAnchor(panel));
+                if(popup.xMin<0||popup.yMin<0||popup.xMax*scale>size.x||popup.yMax*scale>size.y)return false;
+                for(int i=0;i<ResolutionChoices.Length;i++)
+                {
+                    var row=ResolutionDropdownRow(popup,i);
+                    var pixel=row.center*scale;
+                    var click=pixel/scale;
+                    if(!row.Contains(row.center)||!row.Contains(click))return false;
+                    for(int j=0;j<ResolutionChoices.Length;j++)
+                        if(j!=i&&ResolutionDropdownRow(popup,j).Contains(click))return false;
+                }
+            }
+            return RestoredDisplaySize(new Vector2Int(-1,900),desktop)==ResolutionChoices[0]&&
+                RestoredDisplaySize(new Vector2Int(9999,900),desktop)==ResolutionChoices[0];
         }
 
         private bool VerifyResolutionDropdownState()

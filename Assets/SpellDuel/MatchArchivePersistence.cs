@@ -355,6 +355,52 @@ namespace SpellDuel
             return true;
         }
 
+        // Editor smoke only. Exercise the same real local spend, archive,
+        // import, setup and new-match path as the user, without files/prefs.
+        private bool VerifyArchivedLocalRepeatAfterSpend()
+        {
+            var previousImport=importedMatch;
+            bool previousBackup=archiveBackupDone;
+            var previousScroll=matchArchiveScroll;
+            try
+            {
+                var initial=LocalStartingHandPreset(false);
+                if(!StartLocalCustomHotseat(false,initial)||aiMode||onlineMode)return false;
+                string originalToken=turnToken;
+                int blue=sideLanes[0][0];
+                var kind=AvailableCardCount(0,CardKind.CreateCube)>0?CardKind.CreateCube:CardKind.CreateSphere;
+                if(!InsertAt(blue,0,new Card(kind))||HandRemaining(0)!=StartingHandSize-1)return false;
+                EndLocalTurn();
+                string saved=CurrentMatchArchive();
+                if(!MatchArchive.TryDecode(saved,out var spent)||spent.File.history.Length!=2||
+                    spent.File.history[0].phase!="start"||spent.File.history[1].phase!="committed"||
+                    spent.Scenarios[1].Lanes.Single(l=>l.Side==-1).Whites.Count!=1||
+                    spent.File.hasSeed||localTurn.Number!=2)return false;
+                ReturnToSandbox();
+                if(!ParseMatchArchive(saved))return false;
+                SwitchMenuPage(MenuPage.MatchArchive);
+                if(!OpenArchivedLocalCustomHandSetup()||menuPage!=MenuPage.LocalCustomHandSetup||
+                    localCustomHandReturn!=MenuPage.MatchArchive||localCustomHandArtificial||
+                    !System.Linq.Enumerable.SequenceEqual(localCustomHandDraft,initial))return false;
+                if(!StartLocalCustomHotseat(localCustomHandArtificial,localCustomHandDraft))return false;
+                return hotseatMode&&localCustomHandMode&&!aiMode&&!onlineMode&&!MenuIsOpen&&
+                    localTurn.Number==1&&localTurn.Side==0&&turnToken!=originalToken&&
+                    HandRemaining(0)==StartingHandSize&&HandRemaining(1)==StartingHandSize&&
+                    System.Linq.Enumerable.SequenceEqual(dealtHands[0],initial)&&
+                    System.Linq.Enumerable.SequenceEqual(dealtHands[1],initial)&&
+                    !ReferenceEquals(dealtHands[0],dealtHands[1])&&
+                    System.Linq.Enumerable.All(Lanes(),l=>l.Whites.Count==0)&&
+                    MatchArchive.TryDecode(CurrentMatchArchive(),out var fresh)&&
+                    !fresh.File.hasSeed&&fresh.File.history.Length==1&&fresh.File.history[0].phase=="start";
+            }
+            finally
+            {
+                if(hotseatMode)ReturnToSandbox();
+                if(MenuIsOpen)ClosePauseMenu();
+                importedMatch=previousImport;archiveBackupDone=previousBackup;matchArchiveScroll=previousScroll;
+            }
+        }
+
         // Synthetic decoded archive from the existing runtime smoke, never a
         // real archive read. Verify copied stock and refusal of ambiguous modes.
         private static bool VerifyArchivedLocalStartingHand(MatchArchive.Imported archive,int[] expected)

@@ -198,11 +198,14 @@ namespace SpellDuel
             return text;
 #endif
         }
+        private static float HudScaleForSize(float width,float height) =>
+            Mathf.Min(width / 1120f, height / 730f);
+
         private void OnGUI()
         {
             if(workerProfileMode&&Event.current.type==EventType.Repaint)workerProfileRepaints++;
             if (!hudReady || shadow == null) return;
-            float scale = Mathf.Min(Screen.width / 1120f, Screen.height / 730f);
+            float scale = HudScaleForSize(Screen.width,Screen.height);
             if (scale <= 0) return;
             float width = Screen.width / scale, height = Screen.height / scale;
             var saved = GUI.matrix;
