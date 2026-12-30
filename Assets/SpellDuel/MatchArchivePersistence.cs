@@ -14,8 +14,18 @@ namespace SpellDuel
         private string matchArchiveMode;
         private int matchArchiveSeed,matchArchiveBytes;
         private bool matchArchiveFault,matchArchiveFinal;
+        private const string CompletedLocalArchiveKey="Order.CompletedLocalCustomArchive.v1";
+        // Keep comfortably below the WebGL PlayerPrefs storage limit.
+        private const int CompletedLocalArchiveMaxBytes=384*1024;
         private MatchArchive.Imported importedMatch;
         private Vector2 matchArchiveScroll;
+        // Imported local archive view state only. It never writes the board,
+        // replays a scenario, creates a backup, or edits the imported document.
+        private int archivePreviewIndex=-1;
+        private string[] archivePreviewLines=Array.Empty<string>();
+        private Vector2 archivePreviewScroll;
+        private bool HasLocalArchivePreview => importedMatch!=null&&
+            (importedMatch.File.mode=="local"||importedMatch.File.mode=="ai");
         private string matchArchivePath="";
         private bool archiveBackupDone;
         private string archiveMessage="";
@@ -98,6 +108,48 @@ namespace SpellDuel
         {
             if(!hotseatMode||!reveal||verdict==RoundVerdict.Pending||matchArchiveFinal)return;
             EnsureMatchArchive();CaptureMatchArchive("final");matchArchiveFinal=true;
+            RememberCompletedLocalCustomArchive();
+        }
+
+        private static bool TryCompletedLocalCustomArchive(string json,out MatchArchive.Imported archive)
+        {
+            archive=null;
+            if(string.IsNullOrEmpty(json)||Encoding.UTF8.GetByteCount(json)>CompletedLocalArchiveMaxBytes||
+                !MatchArchive.TryDecode(json,out var decoded)||!TryArchivedLocalStartingHand(decoded,out _,out _))return false;
+            if(!(decoded.File.current.phase=="final"))return false;
+            archive=decoded;
+            return true;
+        }
+
+        private void RememberCompletedLocalCustomArchive()
+        {
+            if(onlineMode||!localCustomHandMode||!matchArchiveFinal||matchArchiveFault||presetTestFolder!=null)return;
+            try
+            {
+                string json=CurrentMatchArchive();
+                // The exact initial and final archive steps are enough to repeat the hand.
+                // Large histories remain available through the normal archive export.
+                if(Encoding.UTF8.GetByteCount(json)>CompletedLocalArchiveMaxBytes)
+                    json=MatchArchive.Encode(new MatchArchive.Document{
+                        mode=ArchiveMode,hasSeed=false,seed=0,
+                        history=new[]{matchArchiveHistory[0]},current=SnapshotMatchArchive("final")});
+                if(!TryCompletedLocalCustomArchive(json,out _))
+                {ArchiveNotice("Не удалось запомнить последний матч. Можно сохранить файл.");return;}
+                PlayerPrefs.SetString(CompletedLocalArchiveKey,json);
+                PlayerPrefs.Save();
+                ArchiveNotice("Последний локальный матч сохранён на устройстве.");
+            }
+            catch(Exception ex)
+            {ArchiveNotice("Не удалось запомнить последний матч. Можно сохранить файл.");Debug.LogWarning("Order local archive: "+ex.GetType().Name);}
+        }
+
+        private bool OpenRememberedLocalCustomArchive()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||menuPage!=MenuPage.MatchArchive)return false;
+            string json=PlayerPrefs.GetString(CompletedLocalArchiveKey,"");
+            if(!TryCompletedLocalCustomArchive(json,out _))
+            {ArchiveNotice("Нет подходящего завершённого локального матча.");return false;}
+            return ParseMatchArchive(json);
         }
 
         private string CurrentMatchArchive()
@@ -107,8 +159,8 @@ namespace SpellDuel
             // draft, change the replay or touch the room API.
             bool final=cast!=null&&reveal&&verdict!=RoundVerdict.Pending;
             return MatchArchive.Encode(new MatchArchive.Document{
-                mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode,
-                seed=!onlineMode&&randomHandMode?matchArchiveSeed:0,
+                mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode&&!localCustomHandMode,
+                seed=!onlineMode&&randomHandMode&&!localCustomHandMode?matchArchiveSeed:0,
                 history=matchArchiveMode==ArchiveMode?matchArchiveHistory.ToArray():Array.Empty<MatchArchive.Step>(),
                 current=SnapshotMatchArchive(final?"final":"draft",true)});
         }
@@ -153,6 +205,7 @@ namespace SpellDuel
             if(hotseatMode||!MatchArchive.TryDecode(json,out var candidate))
             {ArchiveNotice("Неверный или несовместимый файл матча.");return false;}
             importedMatch=candidate;archiveBackupDone=false;matchArchiveScroll=Vector2.zero;
+            archivePreviewIndex=-1;archivePreviewLines=Array.Empty<string>();archivePreviewScroll=Vector2.zero;
             ArchiveNotice("Выбери шаг матча.");return true;
         }
 
@@ -323,6 +376,222 @@ namespace SpellDuel
                 Label(new Rect(r.x,r.yMax+2,300,24),archiveMessage,11,Parchment);
         }
 
+        // The archive stores actual stock at each step. Only the exact
+        // initial, fully visible, unseeded local/AI stock can seed a NEW
+        // local custom match. Never reconstruct it from a random seed, later
+        // step, hidden/online hand or today's unrestricted sandbox.
+        private static bool TryArchivedLocalStartingHand(MatchArchive.Imported archive,out int[] stock,out bool artificial)
+        {
+            stock=null;artificial=false;
+            var file=archive?.File;
+            if(file==null||file.hasSeed||(file.mode!="local"&&file.mode!="ai")||
+                file.history==null||file.history.Length==0)return false;
+            var first=file.history[0];
+            if(first==null||first.phase!="start"||first.turn!=1||first.revision!=0||
+                first.visibleSides!=MatchArchive.Both||
+                !ValidLocalStartingStock(first.blueHand)||!ValidLocalStartingStock(first.amberHand)||
+                !System.Linq.Enumerable.SequenceEqual(first.blueHand,first.amberHand))return false;
+            stock=(int[])first.blueHand.Clone();
+            artificial=file.mode=="ai";
+            return true;
+        }
+
+        private bool OpenArchivedLocalCustomHandSetup()
+        {
+            if(menuPage!=MenuPage.MatchArchive||hotseatMode||lessonOpen||onlineMode||
+                !TryArchivedLocalStartingHand(importedMatch,out var stock,out var artificial))return false;
+            localCustomHandDraft=stock;
+            // Preserve the saved slot label without replacing the archived hand.
+            localCustomPresetName=ReadLocalCustomPresetName(localCustomPresetSlot);
+            localCustomPresetNotice="Рука из архива · не сохранена";
+            localCustomHandReturn=MenuPage.MatchArchive;
+            localCustomHandArtificial=artificial;
+            SwitchMenuPage(MenuPage.LocalCustomHandSetup);
+            return true;
+        }
+
+        // Editor smoke only. Exercise the same real local spend, archive,
+        // import, setup and new-match path as the user, without writing files/prefs.
+        private bool VerifyArchivedLocalRepeatAfterSpend()
+        {
+            var previousImport=importedMatch;
+            bool previousBackup=archiveBackupDone;
+            var previousScroll=matchArchiveScroll;
+            int previousIndex=archivePreviewIndex;
+            var previousLines=archivePreviewLines;
+            var previousPreviewScroll=archivePreviewScroll;
+            try
+            {
+                var initial=LocalStartingHandPreset(false);
+                if(!StartLocalCustomHotseat(false,initial)||aiMode||onlineMode)return false;
+                string originalToken=turnToken;
+                int blue=sideLanes[0][0];
+                var kind=AvailableCardCount(0,CardKind.CreateCube)>0?CardKind.CreateCube:CardKind.CreateSphere;
+                if(!InsertAt(blue,0,new Card(kind))||HandRemaining(0)!=StartingHandSize-1)return false;
+                EndLocalTurn();
+                string saved=CurrentMatchArchive();
+                if(!MatchArchive.TryDecode(saved,out var spent)||spent.File.history.Length!=2||
+                    spent.File.history[0].phase!="start"||spent.File.history[1].phase!="committed"||
+                    spent.Scenarios[1].Lanes.Single(l=>l.Side==-1).Whites.Count!=1||
+                    spent.File.hasSeed||localTurn.Number!=2)return false;
+                // Synthetic completed document from the same captured archive. This tests
+                // validation and exact initial stock independently of real PlayerPrefs.
+                if(TryCompletedLocalCustomArchive(saved,out _)||!MatchArchive.TryDecode(saved,out var finished))return false;
+                finished.File.current.phase="final";finished.File.current.result="LeftWins";
+                string finishedJson=MatchArchive.Encode(finished.File);
+                if(!TryCompletedLocalCustomArchive(finishedJson,out var remembered)||
+                    !TryArchivedLocalStartingHand(remembered,out var rememberedStock,out var rememberedAi)||rememberedAi||
+                    !System.Linq.Enumerable.SequenceEqual(rememberedStock,initial))return false;
+                finished.File.hasSeed=true;
+                if(TryCompletedLocalCustomArchive(MatchArchive.Encode(finished.File),out _))return false;
+                finished.File.hasSeed=false;finished.File.mode="online";
+                if(TryCompletedLocalCustomArchive(MatchArchive.Encode(finished.File),out _))return false;
+                // Defensive mask test on the detached synthetic decoded
+                // object; never mutate an imported or current game snapshot.
+                var committed=spent.File.history[1];
+                committed.visibleSides=MatchArchive.Amber;
+                if(!TryArchivedLocalPreviewLines(spent,1,out var masked)||
+                    masked.Any(line=>line.StartsWith("Синие",StringComparison.Ordinal)))return false;
+                committed.visibleSides=MatchArchive.Both;
+                spent.File.mode="online";
+                if(TryArchivedLocalPreviewLines(spent,1,out _))return false;
+                spent.File.mode="local";
+                var activeBefore=EditHistory.Copy(Lanes());
+                var activeReplay=CurrentReplay;
+                if(SelectArchivedLocalPreview(1)||!SameLanes(activeBefore,Lanes())||
+                    !ReferenceEquals(activeReplay,CurrentReplay)||localTurn.Number!=2)return false;
+                ReturnToSandbox();
+                if(!ParseMatchArchive(saved)||archivePreviewIndex!=-1)return false;
+                SwitchMenuPage(MenuPage.MatchArchive);
+                var previewBefore=EditHistory.Copy(Lanes());
+                var previewReplay=CurrentReplay;
+                if(!SelectArchivedLocalPreview(1)||archivePreviewIndex!=1||
+                    !archivePreviewLines.Any(line=>line.EndsWith(CardLabel(kind),StringComparison.Ordinal))||
+                    !ReferenceEquals(previewReplay,CurrentReplay)||!SameLanes(previewBefore,Lanes())||
+                    archiveBackupDone||menuPage!=MenuPage.MatchArchive)return false;
+                SwitchMenuPage(MenuPage.SingleSetup);
+                SwitchMenuPage(MenuPage.MatchArchive);
+                if(archivePreviewIndex!=1||!ReferenceEquals(previewReplay,CurrentReplay)||
+                    !SameLanes(previewBefore,Lanes())||archiveBackupDone)return false;
+                if(ParseMatchArchive("invalid")||archivePreviewIndex!=1)return false;
+                if(!OpenArchivedLocalCustomHandSetup()||menuPage!=MenuPage.LocalCustomHandSetup||
+                    localCustomHandReturn!=MenuPage.MatchArchive||localCustomHandArtificial||
+                    !System.Linq.Enumerable.SequenceEqual(localCustomHandDraft,initial))return false;
+                if(!StartLocalCustomHotseat(localCustomHandArtificial,localCustomHandDraft))return false;
+                return hotseatMode&&localCustomHandMode&&!aiMode&&!onlineMode&&!MenuIsOpen&&
+                    localTurn.Number==1&&localTurn.Side==0&&turnToken!=originalToken&&
+                    HandRemaining(0)==StartingHandSize&&HandRemaining(1)==StartingHandSize&&
+                    System.Linq.Enumerable.SequenceEqual(dealtHands[0],initial)&&
+                    System.Linq.Enumerable.SequenceEqual(dealtHands[1],initial)&&
+                    !ReferenceEquals(dealtHands[0],dealtHands[1])&&
+                    System.Linq.Enumerable.All(Lanes(),l=>l.Whites.Count==0)&&
+                    MatchArchive.TryDecode(CurrentMatchArchive(),out var fresh)&&
+                    !fresh.File.hasSeed&&fresh.File.history.Length==1&&fresh.File.history[0].phase=="start";
+            }
+            finally
+            {
+                if(hotseatMode)ReturnToSandbox();
+                if(MenuIsOpen)ClosePauseMenu();
+                importedMatch=previousImport;archiveBackupDone=previousBackup;matchArchiveScroll=previousScroll;
+                archivePreviewIndex=previousIndex;archivePreviewLines=previousLines;archivePreviewScroll=previousPreviewScroll;
+            }
+        }
+
+        // Synthetic decoded archive from the existing runtime smoke, never a
+        // real archive read. Verify copied stock and refusal of ambiguous modes.
+        private static bool VerifyArchivedLocalStartingHand(MatchArchive.Imported archive,int[] expected)
+        {
+            if(!TryArchivedLocalStartingHand(archive,out var restored,out var artificial)||
+                !artificial||!System.Linq.Enumerable.SequenceEqual(restored,expected))return false;
+            restored[(int)CardKind.Push]++;
+            if(!TryArchivedLocalStartingHand(archive,out var unchanged,out _)||
+                !System.Linq.Enumerable.SequenceEqual(unchanged,expected))return false;
+            var file=archive.File;
+            var first=file.history[0];
+            var originalAmber=first.amberHand;
+            var originalCurrent=file.current.blueHand;
+            var originalHistory=file.history;
+            try
+            {
+                file.current.blueHand=LocalStartingHandPreset(true);
+                if(!TryArchivedLocalStartingHand(archive,out var fromStart,out _)||
+                    !System.Linq.Enumerable.SequenceEqual(fromStart,expected))return false;
+                file.hasSeed=true;
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.hasSeed=false;
+                file.mode="online";
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.mode="ai";
+                file.history=Array.Empty<MatchArchive.Step>();
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                file.history=originalHistory;
+                first.amberHand=LocalStartingHandPreset(true);
+                if(TryArchivedLocalStartingHand(archive,out _,out _))return false;
+                first.amberHand=originalAmber;
+                first.visibleSides=MatchArchive.Blue;
+                return !TryArchivedLocalStartingHand(archive,out _,out _);
+            }
+            finally
+            {
+                file.hasSeed=false;file.mode="ai";file.history=originalHistory;first.visibleSides=MatchArchive.Both;
+                first.amberHand=originalAmber;file.current.blueHand=originalCurrent;
+            }
+        }
+
+        // A decoded local archive exposes only its recorded visible rows.
+        // Show card names in lane order, not a simulated or modified replay.
+        private static bool TryArchivedLocalPreviewLines(MatchArchive.Imported archive,int index,out string[] lines)
+        {
+            lines=Array.Empty<string>();
+            if(archive==null||(archive.File.mode!="local"&&archive.File.mode!="ai")||
+                index<0||index>=archive.Scenarios.Length)return false;
+            var step=archive.At(index);
+            var result=new List<string>();
+            foreach(var row in archive.Scenarios[index].Lanes)
+            {
+                if((step.visibleSides&(row.Side<0?MatchArchive.Blue:MatchArchive.Amber))==0)continue;
+                string prefix=(row.Side<0?"Синие":"Янтарные")+$" · ряд {row.Slot+1}";
+                if(row.Whites.Count==0)result.Add(prefix+" · пусто");
+                for(int cardIndex=0;cardIndex<row.Whites.Count;cardIndex++)
+                {
+                    var card=row.Whites[cardIndex];
+                    string label=card.Kind==CardKind.Function&&card.Function!=null?
+                        $"ƒ {card.Function.Name} ×{card.Function.Repeat}":CardLabel(card.Kind);
+                    result.Add(prefix+$" · {cardIndex+1}. "+label);
+                }
+            }
+            lines=result.ToArray();
+            return true;
+        }
+
+        private bool SelectArchivedLocalPreview(int index)
+        {
+            if(hotseatMode||onlineMode||lessonOpen||menuPage!=MenuPage.MatchArchive||
+                !TryArchivedLocalPreviewLines(importedMatch,index,out var lines))return false;
+            archivePreviewIndex=index;
+            archivePreviewLines=lines;
+            archivePreviewScroll=Vector2.zero;
+            return true;
+        }
+
+        private void DrawArchivedLocalPreview(Rect panel)
+        {
+            float y=panel.yMax-256f;
+            Label(new Rect(panel.x+20,y,panel.width-40,22),
+                archivePreviewIndex>=0?$"Шаг {archivePreviewIndex+1} · просмотр без изменения песочницы":
+                    "Выбери шаг для просмотра",13,Parchment,TextAnchor.MiddleCenter);
+            var viewport=new Rect(panel.x+20,y+26f,panel.width-40,116f);
+            var inner=new Rect(0,0,viewport.width-16,Mathf.Max(viewport.height,archivePreviewLines.Length*21f));
+            archivePreviewScroll=GUI.BeginScrollView(viewport,archivePreviewScroll,inner);
+            int first=Mathf.Max(0,Mathf.FloorToInt(archivePreviewScroll.y/21f));
+            int end=Mathf.Min(archivePreviewLines.Length,first+Mathf.CeilToInt(viewport.height/21f)+2);
+            for(int i=first;i<end;i++)
+                Label(new Rect(0,i*21f,inner.width-2,20f),archivePreviewLines[i],12,Muted);
+            GUI.EndScrollView();
+            if(Button(new Rect(panel.x+20,y+148f,panel.width-40,34f),"Открыть в песочнице",
+                Tile,Parchment,archivePreviewIndex>=0)&&ApplyMatchArchiveStep(archivePreviewIndex))return;
+        }
+
         private void DrawMatchArchiveMenu(Rect panel)
         {
             MenuTitle(panel,"История матча");
@@ -331,7 +600,16 @@ namespace SpellDuel
             matchArchivePath=TextBox(new Rect(panel.x+20,panel.y+58,panel.width-40,30),matchArchivePath,512,12);
 #endif
             if(Button(new Rect(panel.x+20,panel.y+94,panel.width-40,34),Icon.Folder,"Открыть файл",Lively,Letter,true,14))PickMatchArchive();
-            var viewport=new Rect(panel.x+20,panel.y+134,panel.width-40,Mathf.Max(36,panel.height-200));
+            if(Button(new Rect(panel.x+20,panel.y+134,panel.width-40,34),
+                "Последний локальный матч (рука)",Tile,Parchment,PlayerPrefs.HasKey(CompletedLocalArchiveKey)))
+                OpenRememberedLocalCustomArchive();
+            bool canRepeat=TryArchivedLocalStartingHand(importedMatch,out _,out _);
+            if(canRepeat&&Button(new Rect(panel.x+20,panel.y+174,panel.width-40,34),
+                "Повторить стартовую руку",Tile,Parchment,true)&&OpenArchivedLocalCustomHandSetup())return;
+            bool localPreview=HasLocalArchivePreview;
+            float listTop=canRepeat?214f:174f;
+            var viewport=new Rect(panel.x+20,panel.y+listTop,panel.width-40,
+                Mathf.Max(36,panel.height-listTop-(localPreview?264f:66f)));
             if(importedMatch==null)Label(viewport,"Здесь появятся ходы сохранённого матча",12,Muted,TextAnchor.MiddleCenter);
             else
             {
@@ -349,13 +627,25 @@ namespace SpellDuel
                     string detail=s.phase=="final"?(s.result=="LeftWins"?"синие":s.result=="RightWins"?"янтарные":"ничья"):
                         s.visibleSides!=MatchArchive.Both?"скрыто":"";
                     string info=$"{i+1}. {phase} {s.turn}"+(detail.Length>0?" · "+detail:"");
-                    if(Button(new Rect(0,i*29,inner.width-2,27),info,Tile,Parchment,true))chosen=i;
+                    bool active=localPreview&&archivePreviewIndex==i;
+                    if(Button(new Rect(0,i*29,inner.width-2,27),info,active?Lively:Tile,
+                        active?Letter:Parchment,true))chosen=i;
                 }
                 GUI.EndScrollView();
-                if(chosen>=0&&ApplyMatchArchiveStep(chosen))return;
+                if(chosen>=0)
+                {
+                    if(localPreview)SelectArchivedLocalPreview(chosen);
+                    else if(ApplyMatchArchiveStep(chosen))return;
+                }
+            }
+            if(localPreview)
+            {
+                DrawArchivedLocalPreview(panel);
+                if(menuPage!=MenuPage.MatchArchive)return;
             }
             if(Time.unscaledTime<archiveMessageUntil)
-                Label(new Rect(panel.x+8,panel.yMax-60,panel.width-16,24),archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
+                Label(new Rect(panel.x+8,panel.yMax-(localPreview?70f:60f),panel.width-16,localPreview?20f:24f),
+                    archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
             if(Button(new Rect(panel.x+20,panel.yMax-46,panel.width-40,34),Icon.Left,"Назад",Tile,Parchment,true))SwitchMenuPage(MenuPage.SingleSetup);
         }
     }

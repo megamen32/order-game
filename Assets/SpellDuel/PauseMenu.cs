@@ -5,11 +5,37 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive, Guide, Lessons }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive, Guide, Lessons, LocalCustomHandSetup }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
         private float menuSince;
         private MenuPage settingsReturn = MenuPage.Pause;
+        // Setup draft only, never persisted or shared with online state.
+        private int[] localCustomHandDraft;
+        private MenuPage localCustomHandReturn;
+        private bool localCustomHandArtificial;
+        private string localCustomPresetNotice="";
+        private const string LocalCustomPresetKey="Order.LocalCustomStartingHand.v1";
+        private const int LocalCustomPresetSlotCount=3;
+        private const string LocalCustomPresetNameField="OrderLocalCustomPresetName";
+        private int localCustomPresetSlot;
+        private string localCustomPresetName="Мой набор 1";
+        private static string LocalCustomPresetKeyForSlot(int slot) => slot==0?LocalCustomPresetKey:LocalCustomPresetKey+"."+slot;
+        private static string LocalCustomPresetNameKeyForSlot(int slot) => LocalCustomPresetKeyForSlot(slot)+".name";
+        private static string DefaultLocalCustomPresetName(int slot) => "Мой набор "+(slot+1);
+        private static string ReadLocalCustomPresetName(int slot)
+        {
+            string name=PlayerPrefs.GetString(LocalCustomPresetNameKeyForSlot(slot),DefaultLocalCustomPresetName(slot)).Trim();
+            return string.IsNullOrWhiteSpace(name)||name.Length>24?DefaultLocalCustomPresetName(slot):name;
+        }
+        private void SelectLocalCustomPresetSlot(int slot)
+        {
+            if(slot<0||slot>=LocalCustomPresetSlotCount)return;
+            localCustomPresetSlot=slot;
+            localCustomPresetName=ReadLocalCustomPresetName(slot);
+            localCustomPresetNotice="Выбран набор · загрузить или сохранить";
+        }
+
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
         private bool candleLighting = true;
         private int displayWidth = 1440, displayHeight = 900;
@@ -34,6 +60,9 @@ namespace SpellDuel
             !ReadSmoothPlaybackRecovery((key, fallback) => 0) &&
             ReadSmoothPlaybackRecovery((key, fallback) => 1);
 
+        // Transient settings view state only; never saved or used by the game.
+        private bool resolutionDropdownOpen, resolutionDropdownDismissPointer;
+
         private static readonly Vector2Int[] ResolutionChoices =
             {new(1280,800), new(1440,900), new(1600,1000), new(1920,1200)};
 
@@ -44,6 +73,7 @@ namespace SpellDuel
             MenuPage.SingleSetup or MenuPage.MultiplayerSetup => MenuPage.Main,
             MenuPage.ConfirmNew or MenuPage.AiSetup or MenuPage.MatchArchive => MenuPage.SingleSetup,
             MenuPage.LocalSetup or MenuPage.OnlineCardSetup => MenuPage.MultiplayerSetup,
+            MenuPage.LocalCustomHandSetup => MenuPage.LocalSetup,
             MenuPage.OnlineSetup => MenuPage.OnlineCardSetup,
             MenuPage.Guide or MenuPage.Lessons => MenuPage.Main,
             _ => MenuPage.Pause
@@ -74,6 +104,7 @@ namespace SpellDuel
             bodyClickPending = false;
             replayKeyDirection = 0;
             replayKeyCountdown = 0;
+            ResetResolutionDropdown();
             menuPage = MenuPage.Pause;
             menuSince = Time.unscaledTime;
             clearMenuFocus = true;
@@ -81,7 +112,9 @@ namespace SpellDuel
 
         private void ClosePauseMenu()
         {
+            ResetResolutionDropdown();
             menuPage = MenuPage.Closed;
+            localCustomHandDraft=null;localCustomHandArtificial=false;localCustomPresetNotice="";
             replayPlaying = resumeAfterMenu;
             presetTextFocused = false;
             clearMenuFocus = true;
@@ -89,10 +122,11 @@ namespace SpellDuel
 
         private void SwitchMenuPage(MenuPage page)
         {
+            if(menuPage==MenuPage.LocalCustomHandSetup&&page!=menuPage){localCustomHandDraft=null;localCustomHandArtificial=false;localCustomPresetNotice="";}
             if(menuPage==MenuPage.OnlineSetup&&page!=MenuPage.OnlineSetup&&!onlineMode)StopOnlineSession();
             if (page == MenuPage.Closed) { ClosePauseMenu(); return; }
             if (page == MenuPage.Settings) settingsReturn = menuPage == MenuPage.Main ? MenuPage.Main : MenuPage.Pause;
-            if (menuPage != page) menuSince = Time.unscaledTime;
+            if (menuPage != page) { ResetResolutionDropdown(); menuSince = Time.unscaledTime; }
             menuPage = page;
             presetTextFocused = false;
             clearMenuFocus = true;
@@ -111,7 +145,9 @@ namespace SpellDuel
             if(CameraMenuCapturesInput){TryCloseCameraMenu();cameraMenuDismissPointer=false;return true;}
             if(CardViewerOpen){CloseCardViewer();return true;}
             if(menuPage==MenuPage.Guide){SwitchMenuPage(guideReturn);return true;}
+            if (TryCloseResolutionDropdown()) return true;
             if(menuPage==MenuPage.Settings){SwitchMenuPage(settingsReturn);return true;}
+            if(menuPage==MenuPage.LocalCustomHandSetup){if(presetTextFocused){presetTextFocused=false;clearMenuFocus=true;}else SwitchMenuPage(localCustomHandReturn);return true;}
             if(onlineAiInviteOpen&&!MenuIsOpen){onlineAiInviteOpen=false;return true;}
             if (MenuIsOpen)
             {
@@ -178,11 +214,14 @@ namespace SpellDuel
         private Rect MenuPanelRect(float width, float height)
         {
             if (menuPage == MenuPage.Guide) return GuidePanel(width, height);
-            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
+            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.MatchArchive when HasLocalArchivePreview => 510f, MenuPage.LocalCustomHandSetup => 540f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
             float tall = menuPage switch
             {
                 MenuPage.OnlineSetup => 562f,
                 MenuPage.Settings => 640f,
+                MenuPage.MatchArchive when HasLocalArchivePreview => 590f,
+                MenuPage.LocalCustomHandSetup => 690f,
+                MenuPage.AiSetup or MenuPage.LocalSetup or MenuPage.OnlineCardSetup => 395f,
                 MenuPage.Lessons => 84f + Lessons.Length * 47f + 62f,
                 MenuPage.Main => 134f + MainMenuRows * 50f + 18f,
                 MenuPage.Pause => 78f + (hotseatMode ? 4 : lessonOpen ? 5 : 6) * 47f + 30f,
@@ -306,6 +345,7 @@ namespace SpellDuel
                 return;
             }
             if (menuPage == MenuPage.Settings) { DrawDisplaySettings(panel); return; }
+            if (menuPage == MenuPage.LocalCustomHandSetup) { DrawLocalCustomHandSetup(panel); return; }
             if(menuPage==MenuPage.MatchArchive)
             {
                 if(hotseatMode){SwitchMenuPage(MenuPage.Main);return;}
@@ -333,6 +373,9 @@ namespace SpellDuel
                 Label(new Rect(panel.x+10,panel.y+131,panel.width-20,20),"Любые карты без ограничений",12,Muted,TextAnchor.MiddleCenter);
                 if (MenuButton(panel,0,"Случайные",166,43,42)) Begin(true);
                 Label(new Rect(panel.x+10,panel.y+211,panel.width-20,22),online?"По 7 карт на сторону в этом раунде":"7 карт в начале и ещё одна каждый свой ход",12,Muted,TextAnchor.MiddleCenter);
+                if(online)
+                    Label(new Rect(panel.x+10,panel.y+255,panel.width-20,30),"Собственная рука недоступна по сети",12,Muted,TextAnchor.MiddleCenter);
+                else if(MenuButton(panel,0,"Своя рука (локально)",246,43,42))OpenLocalCustomHandSetup();
                 if (MenuLine(panel,0,panel.height-60f,Icon.Left,"Назад")) SwitchMenuPage(ai?MenuPage.SingleSetup:MenuPage.MultiplayerSetup);
                 return;
             }
@@ -434,8 +477,11 @@ namespace SpellDuel
             bool valid = MenuIsOpen && !replayPlaying && ReferenceEquals(trace, CurrentReplay);
             SwitchMenuPage(MenuPage.Settings);
             valid &= menuPage == MenuPage.Settings && !replayPlaying;
+            valid &= VerifyResolutionDropdownState()&&VerifySavedResolutionAndHitTargets();
+            resolutionDropdownOpen = true;
             SwitchMenuPage(EscapeMenuDestination(menuPage));
-            valid &= menuPage == MenuPage.Pause;
+            valid &= menuPage == MenuPage.Pause && !resolutionDropdownOpen && !resolutionDropdownDismissPointer;
+            valid &= VerifyCombinedLocalMenus();
             SwitchMenuPage(MenuPage.Main);
             SwitchMenuPage(MenuPage.SingleSetup);
             SwitchMenuPage(MenuPage.ConfirmNew);
@@ -466,6 +512,21 @@ namespace SpellDuel
         internal static bool SupportsResolution(Vector2Int resolution, Vector2Int desktop) =>
             resolution.x > 0 && resolution.y > 0 && resolution.x <= desktop.x && resolution.y <= desktop.y;
 
+        private static Vector2Int RestoredDisplaySize(Vector2Int wanted,Vector2Int desktop) =>
+            SupportsResolution(wanted,desktop)?wanted:new Vector2Int(1280,800);
+
+        private static Vector2Int ReadSavedDisplaySize(Func<string,int,int> read,Vector2Int desktop)
+        {
+            var wanted=new Vector2Int(read(DisplayPrefix+"Width",1440),read(DisplayPrefix+"Height",900));
+            return RestoredDisplaySize(wanted,desktop);
+        }
+
+        private static void WriteSavedDisplaySize(Action<string,int> write,Vector2Int size)
+        {
+            write(DisplayPrefix+"Width",size.x);
+            write(DisplayPrefix+"Height",size.y);
+        }
+
         private static bool CommandLineHas(string flag)
         {
             foreach (string arg in Environment.GetCommandLineArgs())
@@ -491,11 +552,9 @@ namespace SpellDuel
             if (!PlayerPrefs.HasKey(DisplayPrefix+"Width") && !PlayerPrefs.HasKey(DisplayPrefix+"Fullscreen")) return;
             bool explicitSize = CommandLineHas("-screen-width") || CommandLineHas("-screen-height");
             bool explicitMode = CommandLineHas("-screen-fullscreen") || CommandLineHas("-window-mode");
-            displayWidth = PlayerPrefs.GetInt(DisplayPrefix+"Width",1440);
-            displayHeight = PlayerPrefs.GetInt(DisplayPrefix+"Height",900);
             var desktop = new Vector2Int(Screen.currentResolution.width,Screen.currentResolution.height);
-            var wanted = new Vector2Int(displayWidth,displayHeight);
-            if (!SupportsResolution(wanted,desktop)) { displayWidth=1280;displayHeight=800; }
+            var restored=ReadSavedDisplaySize(PlayerPrefs.GetInt,desktop);
+            displayWidth=restored.x;displayHeight=restored.y;
             var mode = explicitMode ? Screen.fullScreenMode :
                 PlayerPrefs.GetInt(DisplayPrefix+"Fullscreen",0)!=0 ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed;
             if (!explicitSize || !explicitMode)
@@ -505,8 +564,7 @@ namespace SpellDuel
 
         private void SaveDisplayPreferences(bool fullscreen)
         {
-            PlayerPrefs.SetInt(DisplayPrefix+"Width",displayWidth);
-            PlayerPrefs.SetInt(DisplayPrefix+"Height",displayHeight);
+            WriteSavedDisplaySize(PlayerPrefs.SetInt,new Vector2Int(displayWidth,displayHeight));
             PlayerPrefs.SetInt(DisplayPrefix+"Fullscreen",fullscreen ? 1 : 0);
             PlayerPrefs.SetInt(DisplayPrefix+"CandleLighting",candleLighting ? 1 : 0);
             PlayerPrefs.Save();
@@ -519,35 +577,300 @@ namespace SpellDuel
             SaveDisplayPreferences(fullscreen);
         }
 
+        private void LoadLocalCustomPreset()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||
+                (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup&&menuPage!=MenuPage.LocalCustomHandSetup))return;
+            string key=LocalCustomPresetKeyForSlot(localCustomPresetSlot);
+            bool present=PlayerPrefs.HasKey(key);
+            localCustomPresetName=ReadLocalCustomPresetName(localCustomPresetSlot);
+            localCustomHandDraft=LocalCustomPresetDraft(present,present?PlayerPrefs.GetString(key,""):null,out var state);
+            localCustomPresetNotice=state switch
+            {
+                LocalPresetReadState.Saved=>"Сохранённая рука загружена",
+                LocalPresetReadState.Invalid=>"Сохранённая рука повреждена · набор Баланс",
+                _=>"Нет сохранённой руки · набор Баланс"
+            };
+        }
+
+        private void SaveLocalCustomPreset()
+        {
+            if(menuPage!=MenuPage.LocalCustomHandSetup||onlineMode||hotseatMode||lessonOpen||
+                !ValidLocalStartingStock(localCustomHandDraft))return;
+            string encoded=EncodeLocalCustomPreset(localCustomHandDraft);
+            if(encoded==null)return;
+            string name=localCustomPresetName.Trim();
+            if(string.IsNullOrWhiteSpace(name))name=DefaultLocalCustomPresetName(localCustomPresetSlot);
+            PlayerPrefs.SetString(LocalCustomPresetKeyForSlot(localCustomPresetSlot),encoded);
+            PlayerPrefs.SetString(LocalCustomPresetNameKeyForSlot(localCustomPresetSlot),name);
+            PlayerPrefs.Save();
+            localCustomPresetName=name;
+            localCustomPresetNotice="Рука сохранена в наборе "+name;
+        }
+
+        private void MarkLocalCustomPresetEdited() => localCustomPresetNotice="Изменения не сохранены";
+
+        private void OpenLocalCustomHandSetup()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||
+                (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup))return;
+            localCustomHandReturn=menuPage;
+            localCustomHandArtificial=menuPage==MenuPage.AiSetup;
+            LoadLocalCustomPreset();
+            SwitchMenuPage(MenuPage.LocalCustomHandSetup);
+        }
+
+        private void DrawLocalCustomHandSetup(Rect panel)
+        {
+            if(localCustomHandDraft==null||(localCustomHandReturn!=MenuPage.AiSetup&&localCustomHandReturn!=MenuPage.LocalSetup&&localCustomHandReturn!=MenuPage.MatchArchive))
+            {
+                SwitchMenuPage(MenuPage.LocalSetup);
+                return;
+            }
+            MenuTitle(panel,"Своя стартовая рука",localCustomHandReturn==MenuPage.MatchArchive?
+                "Новая локальная игра, рука из архива":"Локально: одинаковые 7 карт каждому");
+            float x=panel.x+18f,w=panel.width-36f,half=(w-10f)*.5f,y=panel.y+82f;
+            if(Button(new Rect(x,y,half,32f),"Набор: баланс",Tile,Parchment,true))
+            {localCustomHandDraft=LocalStartingHandPreset(false);MarkLocalCustomPresetEdited();}
+            if(Button(new Rect(x+half+10f,y,half,32f),"Набор: сила",Tile,Parchment,true))
+            {localCustomHandDraft=LocalStartingHandPreset(true);MarkLocalCustomPresetEdited();}
+            y+=38f;
+            int total=System.Linq.Enumerable.Sum(localCustomHandDraft);
+            Label(new Rect(x,y,w,24f),$"Карты: {total}/{StartingHandSize} · 2 куба/сферы, толчок, пауза",13,Parchment,TextAnchor.MiddleCenter);
+            y+=27f;
+            int rows=(Shelf.Length+1)/2;
+            for(int i=0;i<Shelf.Length;i++)
+            {
+                var kind=Shelf[i];
+                float col=x+(i/rows)*(half+10f),row=y+(i%rows)*30f;
+                int index=(int)kind,count=localCustomHandDraft[index];
+                Label(new Rect(col,row,half-94f,28f),CardLabel(kind),12,Parchment);
+                if(Button(new Rect(col+half-92f,row,28f,28f),"−",Tile,Parchment,count>0))
+                {localCustomHandDraft[index]--;total--;MarkLocalCustomPresetEdited();}
+                Label(new Rect(col+half-63f,row,30f,28f),localCustomHandDraft[index].ToString(),13,Parchment,TextAnchor.MiddleCenter);
+                if(Button(new Rect(col+half-30f,row,28f,28f),"+",Tile,Parchment,total<StartingHandSize))
+                {localCustomHandDraft[index]++;total++;MarkLocalCustomPresetEdited();}
+            }
+            bool valid=ValidLocalStartingStock(localCustomHandDraft);
+            float presetY=y+rows*30f+2f;
+            float slotWidth=(w-12f)/LocalCustomPresetSlotCount;
+            for(int slot=0;slot<LocalCustomPresetSlotCount;slot++)
+                if(Button(new Rect(x+slot*(slotWidth+6f),presetY,slotWidth,28f),
+                    ReadLocalCustomPresetName(slot),slot==localCustomPresetSlot?Lively:Tile,Parchment,true))
+                    SelectLocalCustomPresetSlot(slot);
+            presetY+=32f;
+            GUI.SetNextControlName(LocalCustomPresetNameField);
+            localCustomPresetName=TextBox(new Rect(x,presetY,w,28f),localCustomPresetName,24,12);
+            presetTextFocused=GUI.GetNameOfFocusedControl()==LocalCustomPresetNameField;
+            presetY+=32f;
+            if(Button(new Rect(x,presetY,half,28f),"Сохранить руку",Tile,Parchment,valid))SaveLocalCustomPreset();
+            if(Button(new Rect(x+half+10f,presetY,half,28f),"Загрузить сохранённую",Tile,Parchment,true))
+            {LoadLocalCustomPreset();valid=ValidLocalStartingStock(localCustomHandDraft);}
+            Label(new Rect(x,panel.yMax-110f,w,18f),
+                valid?"Новые карты — случайные, как в режиме руки":"Нужно ровно 7 карт и обязательные позиции",
+                12,valid?Muted:DropDanger,TextAnchor.MiddleCenter);
+            Label(new Rect(x,panel.yMax-92f,w,16f),localCustomPresetNotice,11,Muted,TextAnchor.MiddleCenter);
+            if(Button(new Rect(x,panel.yMax-76f,half,40f),localCustomHandReturn==MenuPage.MatchArchive?"Новая игра":"Начать",Lively,Letter,valid))
+                StartLocalCustomHotseat(localCustomHandArtificial,localCustomHandDraft);
+            if(Button(new Rect(x+half+10f,panel.yMax-76f,half,40f),"Назад",Tile,Parchment,true))
+                SwitchMenuPage(localCustomHandReturn);
+        }
+
         private void DrawDisplaySettings(Rect panel)
         {
             MenuTitle(panel, "Настройки");
             bool full = Screen.fullScreen;
             float x = panel.x + 22f, w = panel.width - 44f, half = (w - 10f) * .5f, y = panel.y + 60f;
-            if (Button(new Rect(x, y, half, 32f), "В окне", full ? Tile : Lively, full ? Parchment : Letter, true)) ChangeDisplay(false,displayWidth,displayHeight);
-            if (Button(new Rect(x + half + 10f, y, half, 32f), "На весь экран", full ? Lively : Tile, full ? Letter : Parchment, true)) ChangeDisplay(true,displayWidth,displayHeight);
+            var anchor = ResolutionDropdownAnchor(panel);
+            var popup = ResolutionDropdownPopup(anchor);
+            bool resolutionDropdownCapturesInput = CaptureResolutionDropdownInput(anchor, popup, Event.current);
+            bool enabledBefore = GUI.enabled;
+            GUI.enabled = enabledBefore && !resolutionDropdownCapturesInput;
+            try
+            {
+                if (Button(new Rect(x, y, half, 32f), "В окне", full ? Tile : Lively, full ? Parchment : Letter, true)) ChangeDisplay(false,displayWidth,displayHeight);
+                if (Button(new Rect(x + half + 10f, y, half, 32f), "На весь экран", full ? Lively : Tile, full ? Letter : Parchment, true)) ChangeDisplay(true,displayWidth,displayHeight);
+            }
+            finally { GUI.enabled = enabledBefore; }
             y += 40f;
             var desktop=new Vector2Int(Screen.currentResolution.width,Screen.currentResolution.height);
-            float quarter = (w - 30f) / 4f;
-            for (int i=0;i<ResolutionChoices.Length;i++)
+            string sizeText = $"Размер экрана: {Screen.width} × {Screen.height}  {(resolutionDropdownOpen ? "Свернуть" : "Выбрать")}";
+            if (Button(anchor, sizeText, resolutionDropdownOpen ? Lively : Tile, Parchment, !resolutionDropdownDismissPointer))
             {
-                var res=ResolutionChoices[i];
-                bool supported=SupportsResolution(res,desktop), chosen=res.x==Screen.width && res.y==Screen.height;
-                if (Button(new Rect(x + i * (quarter + 10f), y, quarter, 30f), $"{res.x} × {res.y}", chosen ? Lively : Tile, chosen ? Letter : Parchment, supported))
-                    ChangeDisplay(full,res.x,res.y);
+                resolutionDropdownOpen = !resolutionDropdownOpen;
+                resolutionDropdownCapturesInput = true;
             }
             y += 42f;
-            void Remember(string key, bool value) { PlayerPrefs.SetInt(DisplayPrefix+key,value?1:0); PlayerPrefs.Save(); }
-            if (Toggle(ref y, x, w, "Эффекты в бою", "Вспышки, следы и волны на столе", combatEffects)) { combatEffects=!combatEffects; Remember("CombatEffects",combatEffects); }
-            if (Toggle(ref y, x, w, "Подробный интерфейс", "Точные координаты, темп, функции и ручки рядов", detailedInterface)) SetAdvancedHud(!detailedInterface);
-            if (Toggle(ref y, x, w, "Свет свечей", "Тёплый свет на столе", candleLighting)) { candleLighting=!candleLighting; SetCandleLights(candleLighting); Remember("CandleLighting",candleLighting); }
-            if (Toggle(ref y, x, w, "Тени от свечей", "Красивее, но нагружает видеокарту", candleShadows, CandleShadowsSupported)) { SetCandleShadows(!candleShadows); Remember("CandleShadows",candleShadows); }
-            if (Toggle(ref y, x, w, "Карты на столе", "Объёмные карты рядом с предметами", showWorldCards)) { SetWorldCardsEnabled(!showWorldCards); Remember("WorldCards",showWorldCards); }
-            if (Toggle(ref y, x, w, "Расчёт заранее", "Считает бой, пока ты думаешь", backgroundPreview)) { backgroundPreview=!backgroundPreview; DelayBackgroundPreview(); Remember("BackgroundPreview",backgroundPreview); }
-            if (Toggle(ref y, x, w, "Плавное восстановление скорости", "Замедление при нехватке кадров всегда включено", smoothPlaybackRecovery)) SetSmoothPlaybackRecovery(!smoothPlaybackRecovery);
-            if (Toggle(ref y, x, w, "Путь при перемещении", "Показывает полёт, пока двигаешь предмет", liveGizmoPreview)) { liveGizmoPreview=!liveGizmoPreview; Remember("LiveGizmoPreview",liveGizmoPreview); }
-            if (Toggle(ref y, x, w, "Диагностика", "Счётчик кадров и расчёта, клавиша F3", diagnosticsVisible)) ToggleDiagnostics();
-            if (Button(new Rect(x, panel.yMax - 50f, w, 36f), Icon.Left, "Назад", Tile, Parchment, true)) SwitchMenuPage(settingsReturn);
+            // Underlying controls remain visible but disabled while this
+            // dropdown owns the pointer. The popup draws above them.
+            GUI.enabled = enabledBefore && !resolutionDropdownCapturesInput;
+            try
+            {
+                void Remember(string key, bool value) { PlayerPrefs.SetInt(DisplayPrefix+key,value?1:0); PlayerPrefs.Save(); }
+                if (Toggle(ref y, x, w, "Эффекты в бою", "Вспышки, следы и волны на столе", combatEffects)) { combatEffects=!combatEffects; Remember("CombatEffects",combatEffects); }
+                if (Toggle(ref y, x, w, "Подробный интерфейс", "Точные координаты, темп, функции и ручки рядов", detailedInterface)) SetAdvancedHud(!detailedInterface);
+                if (Toggle(ref y, x, w, "Свет свечей", "Тёплый свет на столе", candleLighting)) { candleLighting=!candleLighting; SetCandleLights(candleLighting); Remember("CandleLighting",candleLighting); }
+                if (Toggle(ref y, x, w, "Тени от свечей", "Красивее, но нагружает видеокарту", candleShadows, CandleShadowsSupported)) { SetCandleShadows(!candleShadows); Remember("CandleShadows",candleShadows); }
+                if (Toggle(ref y, x, w, "Карты на столе", "Объёмные карты рядом с предметами", showWorldCards)) { SetWorldCardsEnabled(!showWorldCards); Remember("WorldCards",showWorldCards); }
+                if (Toggle(ref y, x, w, "Расчёт заранее", "Считает бой, пока ты думаешь", backgroundPreview)) { backgroundPreview=!backgroundPreview; DelayBackgroundPreview(); Remember("BackgroundPreview",backgroundPreview); }
+                if (Toggle(ref y, x, w, "Плавное восстановление скорости", "Замедление при нехватке кадров всегда включено", smoothPlaybackRecovery)) SetSmoothPlaybackRecovery(!smoothPlaybackRecovery);
+                if (Toggle(ref y, x, w, "Путь при перемещении", "Показывает полёт, пока двигаешь предмет", liveGizmoPreview)) { liveGizmoPreview=!liveGizmoPreview; Remember("LiveGizmoPreview",liveGizmoPreview); }
+                if (Toggle(ref y, x, w, "Диагностика", "Счётчик кадров и расчёта, клавиша F3", diagnosticsVisible)) ToggleDiagnostics();
+                if (Button(new Rect(x, panel.yMax - 50f, w, 36f), Icon.Left, "Назад", Tile, Parchment, true)) SwitchMenuPage(settingsReturn);
+            }
+            finally { GUI.enabled = enabledBefore; }
+            if (resolutionDropdownOpen) DrawResolutionDropdown(anchor, popup, desktop, full);
+        }
+
+        private void ResetResolutionDropdown()
+        {
+            resolutionDropdownOpen = false;
+            resolutionDropdownDismissPointer = false;
+        }
+
+        private bool TryCloseResolutionDropdown()
+        {
+            if (menuPage != MenuPage.Settings || (!resolutionDropdownOpen && !resolutionDropdownDismissPointer)) return false;
+            ResetResolutionDropdown();
+            return true;
+        }
+
+        private static Rect ResolutionDropdownAnchor(Rect panel) =>
+            new Rect(panel.x+22f,panel.y+100f,panel.width-44f,30f);
+
+        private static Rect ResolutionDropdownPopup(Rect anchor) =>
+            new Rect(anchor.x, anchor.yMax + 4f, anchor.width, 12f + ResolutionChoices.Length * 34f);
+
+        private static Rect ResolutionDropdownRow(Rect popup, int index) =>
+            new Rect(popup.x + 6f, popup.y + 6f + index * 34f, popup.width - 12f, 30f);
+
+        private bool CaptureResolutionDropdownInput(Rect anchor, Rect popup, Event e)
+        {
+            if (resolutionDropdownDismissPointer)
+            {
+                if (e.type == EventType.MouseUp) { resolutionDropdownDismissPointer = false; e.Use(); }
+                else if (e.type == EventType.MouseDown || e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel) e.Use();
+                return true;
+            }
+            if (!resolutionDropdownOpen) return false;
+            if (e.type == EventType.MouseDown && !anchor.Contains(e.mousePosition) && !popup.Contains(e.mousePosition))
+            {
+                resolutionDropdownOpen = false;
+                resolutionDropdownDismissPointer = true;
+                e.Use();
+            }
+            return true;
+        }
+
+        private void DrawResolutionDropdown(Rect anchor, Rect popup, Vector2Int desktop, bool full)
+        {
+            var e = Event.current;
+            int depth = GUI.depth;
+            GUI.depth = -100;
+            try
+            {
+                Panel(popup, Tile, Bronze);
+                for (int i=0;i<ResolutionChoices.Length;i++)
+                {
+                    var res=ResolutionChoices[i];
+                    bool supported=SupportsResolution(res,desktop), chosen=res.x==Screen.width && res.y==Screen.height;
+                    if (Button(ResolutionDropdownRow(popup, i), $"{res.x} × {res.y}", chosen ? Lively : Tile, chosen ? Letter : Parchment, supported))
+                    {
+                        ResetResolutionDropdown();
+                        ChangeDisplay(full,res.x,res.y);
+                        break;
+                    }
+                }
+            }
+            finally { GUI.depth = depth; }
+            if (!anchor.Contains(e.mousePosition) && (e.type == EventType.MouseDown || e.type == EventType.MouseUp ||
+                e.type == EventType.MouseDrag || e.type == EventType.ScrollWheel)) e.Use();
+        }
+
+        // Combined editor smoke: exercise the same popup input and menu
+        // transitions with fictional view state. No Screen.SetResolution,
+        // PlayerPrefs, archive file, game action or actual input is involved.
+        private bool VerifyCombinedLocalMenus()
+        {
+            SwitchMenuPage(MenuPage.Settings);
+            var anchor = new Rect(22f,100f,426f,30f);
+            var popup = ResolutionDropdownPopup(anchor);
+            resolutionDropdownOpen=true;
+            var outside=new Vector2(popup.xMax+10f,popup.yMax+10f);
+            var down=new Event{type=EventType.MouseDown,mousePosition=outside};
+            bool valid=CaptureResolutionDropdownInput(anchor,popup,down)&&down.type==EventType.Used&&
+                !resolutionDropdownOpen&&resolutionDropdownDismissPointer;
+            var up=new Event{type=EventType.MouseUp,mousePosition=outside};
+            valid &= CaptureResolutionDropdownInput(anchor,popup,up)&&up.type==EventType.Used&&
+                !resolutionDropdownDismissPointer;
+            resolutionDropdownOpen=true;
+            valid &= TryCloseResolutionDropdown()&&menuPage==MenuPage.Settings&&!resolutionDropdownOpen;
+            // Direct page change also clears a pending dismissed pointer, so
+            // the custom selector cannot inherit the display modal.
+            resolutionDropdownOpen=true;resolutionDropdownDismissPointer=true;
+            SwitchMenuPage(MenuPage.LocalSetup);
+            valid &= !resolutionDropdownOpen&&!resolutionDropdownDismissPointer;
+            var hand=LocalStartingHandPreset(true);
+            localCustomHandDraft=hand;localCustomHandReturn=MenuPage.LocalSetup;
+            localCustomHandArtificial=false;localCustomPresetNotice="fictional draft";
+            SwitchMenuPage(MenuPage.LocalCustomHandSetup);
+            valid &= !TryCloseResolutionDropdown()&&ReferenceEquals(localCustomHandDraft,hand)&&
+                ValidLocalStartingStock(localCustomHandDraft)&&!resolutionDropdownOpen;
+            SwitchMenuPage(localCustomHandReturn);
+            valid &= menuPage==MenuPage.LocalSetup&&localCustomHandDraft==null&&
+                !localCustomHandArtificial&&localCustomPresetNotice=="";
+            SwitchMenuPage(MenuPage.Pause);
+            return valid&&!resolutionDropdownOpen&&!resolutionDropdownDismissPointer;
+        }
+
+        // Logical hit target and saved-size roundtrip contract used by the
+        // real HUD scale and settings geometry. No Screen or PlayerPrefs IO.
+        private bool VerifySavedResolutionAndHitTargets()
+        {
+            if(menuPage!=MenuPage.Settings)return false;
+            var desktop=ResolutionChoices[ResolutionChoices.Length-1];
+            foreach(var size in ResolutionChoices)
+            {
+                var saved=new System.Collections.Generic.Dictionary<string,int>();
+                WriteSavedDisplaySize((key,value)=>saved[key]=value,size);
+                // Fresh read callback represents reload without touching real
+                // preferences. It uses the same keys/defaults as production.
+                var restored=ReadSavedDisplaySize((key,fallback)=>saved.TryGetValue(key,out var value)?value:fallback,desktop);
+                if(saved.Count!=2||restored!=size)return false;
+                float scale=HudScaleForSize(restored.x,restored.y);
+                var panel=MenuPanelRect(size.x/scale,size.y/scale);
+                var popup=ResolutionDropdownPopup(ResolutionDropdownAnchor(panel));
+                if(popup.xMin<0||popup.yMin<0||popup.xMax*scale>size.x||popup.yMax*scale>size.y)return false;
+                for(int i=0;i<ResolutionChoices.Length;i++)
+                {
+                    var row=ResolutionDropdownRow(popup,i);
+                    var pixel=row.center*scale;
+                    var click=pixel/scale;
+                    if(!row.Contains(row.center)||!row.Contains(click))return false;
+                    for(int j=0;j<ResolutionChoices.Length;j++)
+                        if(j!=i&&ResolutionDropdownRow(popup,j).Contains(click))return false;
+                }
+            }
+            return RestoredDisplaySize(new Vector2Int(-1,900),desktop)==ResolutionChoices[0]&&
+                RestoredDisplaySize(new Vector2Int(9999,900),desktop)==ResolutionChoices[0];
+        }
+
+        private bool VerifyResolutionDropdownState()
+        {
+            resolutionDropdownOpen = true;
+            bool valid = TryCloseResolutionDropdown() && !resolutionDropdownOpen &&
+                !resolutionDropdownDismissPointer && menuPage == MenuPage.Settings;
+            var anchor = new Rect(22f, 100f, 426f, 30f);
+            var popup = ResolutionDropdownPopup(anchor);
+            valid &= popup.yMin > anchor.yMax && popup.yMax < 590f;
+            for (int i = 0; i < ResolutionChoices.Length; i++)
+            {
+                var row = ResolutionDropdownRow(popup, i);
+                valid &= row.xMin >= popup.xMin && row.xMax <= popup.xMax &&
+                    row.yMin >= popup.yMin && row.yMax <= popup.yMax;
+                if (i > 0) valid &= row.yMin > ResolutionDropdownRow(popup, i - 1).yMax;
+            }
+            return valid;
         }
 
         private bool Toggle(ref float y, float x, float w, string title, string note, bool on, bool enabled = true)
