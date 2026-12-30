@@ -41,7 +41,9 @@ namespace SpellDuel
     internal sealed partial class DuelPrototype
     {
         private bool hotseatMode;
-        private bool randomHandMode;
+        // Historical randomHandMode flag denotes limited stock. Custom local
+        // starting hands share its stock rules but are not a seeded random deal.
+        private bool randomHandMode, localCustomHandMode;
         private int[][] dealtHands;
         private System.Random handRandom;
         private const int StartingHandSize = 7;
@@ -57,6 +59,52 @@ namespace SpellDuel
             for(int i=4;i<StartingHandSize;i++)
                 dealt[(int)Shelf[random.Next(2,Shelf.Length)]]++;
             return dealt;
+        }
+
+        private static int[] LocalStartingHandPreset(bool power)
+        {
+            var cards = power
+                ? new[]{CardKind.CreateCube,CardKind.CreateCube,CardKind.Push,CardKind.Push,CardKind.Pause,CardKind.Grow,CardKind.Heavier}
+                : new[]{CardKind.CreateCube,CardKind.CreateSphere,CardKind.Push,CardKind.Pause,CardKind.Reflect,CardKind.Anchor,CardKind.Spin};
+            var stock = new int[System.Enum.GetValues(typeof(CardKind)).Length];
+            foreach (var kind in cards) stock[(int)kind]++;
+            return stock;
+        }
+
+        // Match the existing DealStartingHand constraints: exactly seven
+        // shelf cards, the two original creator slots and at least one
+        // Push/Pause. Remaining three slots are ordinary non-creator shelf
+        // choices, not a new game rule or an online card mode.
+        private static bool ValidLocalStartingStock(int[] draft)
+        {
+            if(draft==null||draft.Length!=System.Enum.GetValues(typeof(CardKind)).Length)return false;
+            int total=0;
+            for(int i=0;i<draft.Length;i++)
+            {
+                if(draft[i]<0||draft[i]>StartingHandSize)return false;
+                if(draft[i]>0&&Array.IndexOf(Shelf,(CardKind)i)<0)return false;
+                total+=draft[i];
+            }
+            return total==StartingHandSize&&draft[(int)CardKind.CreateCube]+draft[(int)CardKind.CreateSphere]==2&&
+                draft[(int)CardKind.Push]>=1&&draft[(int)CardKind.Pause]>=1;
+        }
+
+        private static bool TryLocalStartingHands(int[] draft,out int[][] prepared)
+        {
+            prepared=null;
+            if(!ValidLocalStartingStock(draft))return false;
+            // Each local side receives an independent copy of the exact
+            // chosen initial stock. No random initial draw, alias or fallback.
+            prepared=new[]{(int[])draft.Clone(),(int[])draft.Clone()};
+            return true;
+        }
+
+        private bool StartLocalCustomHotseat(bool artificial,int[] draft)
+        {
+            if(hotseatMode||lessonOpen||onlineMode||menuPage==MenuPage.OnlineCardSetup||menuPage==MenuPage.OnlineSetup||
+                !ValidLocalStartingStock(draft))return false;
+            StartHotseat(artificial:artificial,customStartingStock:draft);
+            return hotseatMode&&localCustomHandMode;
         }
 
         private int AvailableCardCount(int side, CardKind kind)
@@ -162,9 +210,13 @@ namespace SpellDuel
             return $"{ActiveSideName()} · {remaining/60:00}:{remaining%60:00}";
         }
 
-        private void StartHotseat(bool artificial = false, bool randomHand = false, bool externalAi = false)
+        private void StartHotseat(bool artificial = false, bool randomHand = false, bool externalAi = false, int[] customStartingStock = null)
         {
             if (hotseatMode || lessonOpen) return;
+            int[][] preparedCustomHands=null;
+            if(customStartingStock!=null&&(randomHand||externalAi||onlineMode||
+                menuPage==MenuPage.OnlineCardSetup||menuPage==MenuPage.OnlineSetup||
+                !TryLocalStartingHands(customStartingStock,out preparedCustomHands)))return;
             SaveLastSession();
             // The live lists will be replaced; take a deep immutable copy first.
             var snapshot=Lanes();
@@ -177,10 +229,12 @@ namespace SpellDuel
             hotseatMode=true;
             aiMode=artificial;
             builtinAi=artificial&&!externalAi;
-            randomHandMode=randomHand;
+            localCustomHandMode=preparedCustomHands!=null;
+            randomHandMode=randomHand||localCustomHandMode;
             matchArchiveSeed=randomHandMode?Guid.NewGuid().GetHashCode():0;
             handRandom=randomHandMode?new System.Random(matchArchiveSeed):null;
-            dealtHands=randomHandMode?new[]{DealStartingHand(handRandom),DealStartingHand(handRandom)}:null;
+            dealtHands=localCustomHandMode?preparedCustomHands:
+                randomHandMode?new[]{DealStartingHand(handRandom),DealStartingHand(handRandom)}:null;
             localTurn=LocalTurn.Start;
             AnnounceLocalTurn();
             turnToken=Guid.NewGuid().ToString("N");
@@ -208,6 +262,7 @@ namespace SpellDuel
             aiMode=false;
             hotseatMode=false;
             randomHandMode=false;
+            localCustomHandMode=false;
             dealtHands=null;
             handRandom=null;
             turnToken=null;
@@ -293,11 +348,28 @@ namespace SpellDuel
             return valid&&!randomHandMode&&SameLanes(original,Lanes());
         }
 
+        private static bool VerifyLocalCustomHands()
+        {
+            foreach(bool power in new[]{false,true})
+            {
+                var preset=LocalStartingHandPreset(power);
+                if(!TryLocalStartingHands(preset,out var stock)||ReferenceEquals(stock[0],stock[1]))return false;
+                if(!System.Linq.Enumerable.SequenceEqual(stock[0],preset)||!System.Linq.Enumerable.SequenceEqual(stock[1],preset))return false;
+                preset[(int)CardKind.Push]++;
+                if(stock[0][(int)CardKind.Push]==preset[(int)CardKind.Push]||TryLocalStartingHands(preset,out _))return false;
+            }
+            var invalid=LocalStartingHandPreset(false);
+            invalid[(int)CardKind.Pause]--;invalid[(int)CardKind.Function]++;
+            return !TryLocalStartingHands(invalid,out _)&&!TryLocalStartingHands(null,out _)&&
+                !TryLocalStartingHands(new int[1],out _);
+        }
+
         internal bool VerifyUnifiedCardModes()
         {
             var original=Lanes();
             try
             {
+                if(!VerifyLocalCustomHands())return false;
                 StartHotseat(artificial:true,randomHand:true);
                 if(!randomHandMode||!aiMode||HandRemaining(0)!=StartingHandSize||
                     HandRemaining(1)!=StartingHandSize)return false;
@@ -308,6 +380,16 @@ namespace SpellDuel
                 StartHotseat(artificial:true);
                 if(randomHandMode||!CanUseScenarioCards(1,new[]{new Lane(1,0,over)}))return false;
                 ReturnToSandbox();
+                var custom=LocalStartingHandPreset(false);
+                if(!StartLocalCustomHotseat(true,custom)||!localCustomHandMode||!randomHandMode||
+                    !System.Linq.Enumerable.SequenceEqual(dealtHands[0],custom)||
+                    !System.Linq.Enumerable.SequenceEqual(dealtHands[1],custom)||
+                    ReferenceEquals(dealtHands[0],dealtHands[1]))return false;
+                var customOver=System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(new Card(CardKind.Push),custom[(int)CardKind.Push]+1));
+                if(CanUseScenarioCards(1,new[]{new Lane(1,0,customOver)})||
+                    !MatchArchive.TryDecode(CurrentMatchArchive(),out var customArchive)||customArchive.File.hasSeed)return false;
+                ReturnToSandbox();
+                if(localCustomHandMode)return false;
                 foreach(int seat in new[]{-1,1})
                 {
                     StartHotseat();

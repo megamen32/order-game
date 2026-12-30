@@ -5,11 +5,15 @@ namespace SpellDuel
 {
     internal sealed partial class DuelPrototype
     {
-        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive, Guide, Lessons }
+        internal enum MenuPage { Closed, Pause, Save, Load, Settings, Main, ConfirmNew, SingleSetup, AiSetup, MultiplayerSetup, LocalSetup, OnlineCardSetup, OnlineSetup, MatchArchive, Guide, Lessons, LocalCustomHandSetup }
         private MenuPage menuPage;
         private bool resumeAfterMenu, clearMenuFocus;
         private float menuSince;
         private MenuPage settingsReturn = MenuPage.Pause;
+        // Setup draft only, never persisted or shared with online state.
+        private int[] localCustomHandDraft;
+        private MenuPage localCustomHandReturn;
+
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
         private bool candleLighting = true;
         private int displayWidth = 1440, displayHeight = 900;
@@ -44,6 +48,7 @@ namespace SpellDuel
             MenuPage.SingleSetup or MenuPage.MultiplayerSetup => MenuPage.Main,
             MenuPage.ConfirmNew or MenuPage.AiSetup or MenuPage.MatchArchive => MenuPage.SingleSetup,
             MenuPage.LocalSetup or MenuPage.OnlineCardSetup => MenuPage.MultiplayerSetup,
+            MenuPage.LocalCustomHandSetup => MenuPage.LocalSetup,
             MenuPage.OnlineSetup => MenuPage.OnlineCardSetup,
             MenuPage.Guide or MenuPage.Lessons => MenuPage.Main,
             _ => MenuPage.Pause
@@ -82,6 +87,7 @@ namespace SpellDuel
         private void ClosePauseMenu()
         {
             menuPage = MenuPage.Closed;
+            localCustomHandDraft=null;
             replayPlaying = resumeAfterMenu;
             presetTextFocused = false;
             clearMenuFocus = true;
@@ -89,6 +95,7 @@ namespace SpellDuel
 
         private void SwitchMenuPage(MenuPage page)
         {
+            if(menuPage==MenuPage.LocalCustomHandSetup&&page!=menuPage)localCustomHandDraft=null;
             if(menuPage==MenuPage.OnlineSetup&&page!=MenuPage.OnlineSetup&&!onlineMode)StopOnlineSession();
             if (page == MenuPage.Closed) { ClosePauseMenu(); return; }
             if (page == MenuPage.Settings) settingsReturn = menuPage == MenuPage.Main ? MenuPage.Main : MenuPage.Pause;
@@ -112,6 +119,7 @@ namespace SpellDuel
             if(CardViewerOpen){CloseCardViewer();return true;}
             if(menuPage==MenuPage.Guide){SwitchMenuPage(guideReturn);return true;}
             if(menuPage==MenuPage.Settings){SwitchMenuPage(settingsReturn);return true;}
+            if(menuPage==MenuPage.LocalCustomHandSetup){SwitchMenuPage(localCustomHandReturn);return true;}
             if(onlineAiInviteOpen&&!MenuIsOpen){onlineAiInviteOpen=false;return true;}
             if (MenuIsOpen)
             {
@@ -178,11 +186,13 @@ namespace SpellDuel
         private Rect MenuPanelRect(float width, float height)
         {
             if (menuPage == MenuPage.Guide) return GuidePanel(width, height);
-            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
+            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.LocalCustomHandSetup => 540f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
             float tall = menuPage switch
             {
                 MenuPage.OnlineSetup => 562f,
                 MenuPage.Settings => 640f,
+                MenuPage.LocalCustomHandSetup => 620f,
+                MenuPage.AiSetup or MenuPage.LocalSetup or MenuPage.OnlineCardSetup => 395f,
                 MenuPage.Lessons => 84f + Lessons.Length * 47f + 62f,
                 MenuPage.Main => 134f + MainMenuRows * 50f + 18f,
                 MenuPage.Pause => 78f + (hotseatMode ? 4 : lessonOpen ? 5 : 6) * 47f + 30f,
@@ -306,6 +316,7 @@ namespace SpellDuel
                 return;
             }
             if (menuPage == MenuPage.Settings) { DrawDisplaySettings(panel); return; }
+            if (menuPage == MenuPage.LocalCustomHandSetup) { DrawLocalCustomHandSetup(panel); return; }
             if(menuPage==MenuPage.MatchArchive)
             {
                 if(hotseatMode){SwitchMenuPage(MenuPage.Main);return;}
@@ -333,6 +344,9 @@ namespace SpellDuel
                 Label(new Rect(panel.x+10,panel.y+131,panel.width-20,20),"Любые карты без ограничений",12,Muted,TextAnchor.MiddleCenter);
                 if (MenuButton(panel,0,"Случайные",166,43,42)) Begin(true);
                 Label(new Rect(panel.x+10,panel.y+211,panel.width-20,22),online?"По 7 карт на сторону в этом раунде":"7 карт в начале и ещё одна каждый свой ход",12,Muted,TextAnchor.MiddleCenter);
+                if(online)
+                    Label(new Rect(panel.x+10,panel.y+255,panel.width-20,30),"Собственная рука недоступна по сети",12,Muted,TextAnchor.MiddleCenter);
+                else if(MenuButton(panel,0,"Своя рука (локально)",246,43,42))OpenLocalCustomHandSetup();
                 if (MenuLine(panel,0,panel.height-60f,Icon.Left,"Назад")) SwitchMenuPage(ai?MenuPage.SingleSetup:MenuPage.MultiplayerSetup);
                 return;
             }
@@ -517,6 +531,53 @@ namespace SpellDuel
             displayWidth=width;displayHeight=height;
             Screen.SetResolution(width,height,fullscreen ? FullScreenMode.FullScreenWindow : FullScreenMode.Windowed);
             SaveDisplayPreferences(fullscreen);
+        }
+
+        private void OpenLocalCustomHandSetup()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||
+                (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup))return;
+            localCustomHandReturn=menuPage;
+            localCustomHandDraft=LocalStartingHandPreset(false);
+            SwitchMenuPage(MenuPage.LocalCustomHandSetup);
+        }
+
+        private void DrawLocalCustomHandSetup(Rect panel)
+        {
+            if(localCustomHandDraft==null||(localCustomHandReturn!=MenuPage.AiSetup&&localCustomHandReturn!=MenuPage.LocalSetup))
+            {
+                SwitchMenuPage(MenuPage.LocalSetup);
+                return;
+            }
+            MenuTitle(panel,"Своя стартовая рука","Локально: одинаковые 7 карт каждому");
+            float x=panel.x+18f,w=panel.width-36f,half=(w-10f)*.5f,y=panel.y+82f;
+            if(Button(new Rect(x,y,half,32f),"Набор: баланс",Tile,Parchment,true))localCustomHandDraft=LocalStartingHandPreset(false);
+            if(Button(new Rect(x+half+10f,y,half,32f),"Набор: сила",Tile,Parchment,true))localCustomHandDraft=LocalStartingHandPreset(true);
+            y+=38f;
+            int total=System.Linq.Enumerable.Sum(localCustomHandDraft);
+            Label(new Rect(x,y,w,24f),$"Карты: {total}/{StartingHandSize} · 2 куба/сферы, толчок, пауза",13,Parchment,TextAnchor.MiddleCenter);
+            y+=27f;
+            int rows=(Shelf.Length+1)/2;
+            for(int i=0;i<Shelf.Length;i++)
+            {
+                var kind=Shelf[i];
+                float col=x+(i/rows)*(half+10f),row=y+(i%rows)*30f;
+                int index=(int)kind,count=localCustomHandDraft[index];
+                Label(new Rect(col,row,half-94f,28f),CardLabel(kind),12,Parchment);
+                if(Button(new Rect(col+half-92f,row,28f,28f),"−",Tile,Parchment,count>0))
+                {localCustomHandDraft[index]--;total--;}
+                Label(new Rect(col+half-63f,row,30f,28f),localCustomHandDraft[index].ToString(),13,Parchment,TextAnchor.MiddleCenter);
+                if(Button(new Rect(col+half-30f,row,28f,28f),"+",Tile,Parchment,total<StartingHandSize))
+                {localCustomHandDraft[index]++;total++;}
+            }
+            bool valid=ValidLocalStartingStock(localCustomHandDraft);
+            Label(new Rect(x,panel.yMax-110f,w,24f),
+                valid?"Новые карты — случайные, как в режиме руки":"Нужно ровно 7 карт и обязательные позиции",
+                12,valid?Muted:DropDanger,TextAnchor.MiddleCenter);
+            if(Button(new Rect(x,panel.yMax-76f,half,40f),"Начать",Lively,Letter,valid))
+                StartLocalCustomHotseat(localCustomHandReturn==MenuPage.AiSetup,localCustomHandDraft);
+            if(Button(new Rect(x+half+10f,panel.yMax-76f,half,40f),"Назад",Tile,Parchment,true))
+                SwitchMenuPage(localCustomHandReturn);
         }
 
         private void DrawDisplaySettings(Rect panel)

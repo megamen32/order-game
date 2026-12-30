@@ -107,8 +107,8 @@ namespace SpellDuel
             // draft, change the replay or touch the room API.
             bool final=cast!=null&&reveal&&verdict!=RoundVerdict.Pending;
             return MatchArchive.Encode(new MatchArchive.Document{
-                mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode,
-                seed=!onlineMode&&randomHandMode?matchArchiveSeed:0,
+                mode=ArchiveMode,hasSeed=!onlineMode&&randomHandMode&&!localCustomHandMode,
+                seed=!onlineMode&&randomHandMode&&!localCustomHandMode?matchArchiveSeed:0,
                 history=matchArchiveMode==ArchiveMode?matchArchiveHistory.ToArray():Array.Empty<MatchArchive.Step>(),
                 current=SnapshotMatchArchive(final?"final":"draft",true)});
         }
