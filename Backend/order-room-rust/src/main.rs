@@ -1,3 +1,4 @@
+use order_room_core::launch_profile::LaunchProfile;
 use std::sync::{Arc, Mutex};
 use tokio::sync::watch;
 
@@ -13,12 +14,25 @@ async fn main() {
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
         .expect("install termination handler");
 
-    // Candidate launch defaults local. Production routing and rollout remain
-    // separate and require compatibility and deployment verification.
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
+    // Defaults stay local. The explicit operator-managed pod profile selects
+    // the same room HTTP port and strict transport, without a second listener.
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    let local_store = std::env::var_os("ORDER_ROOM_PRIVATE_LOCAL_STORE");
+    let pod_ip = std::env::var("ORDER_ROOM_POD_IP").ok();
+    let probe_host = std::env::var("ORDER_ROOM_PROBE_HOST").ok();
+    let production_store = std::env::var("ORDER_ROOM_PRODUCTION_STORE").ok();
+    let profile = LaunchProfile::select(
+        &args,
+        pod_ip.as_deref(),
+        probe_host.as_deref(),
+        production_store.as_deref(),
+        local_store.is_some(),
+    )
+    .expect("invalid room launch profile");
+    let listener = tokio::net::TcpListener::bind(profile.room_bind())
         .await
         .expect("listen");
-    let registry = if let Some(directory) = std::env::var_os("ORDER_ROOM_PRIVATE_LOCAL_STORE") {
+    let registry = if let Some(directory) = local_store {
         let store = order_room_core::storage::FileRoomStore::open(directory)
             .expect("private store unavailable");
         let now = std::time::SystemTime::now()
@@ -31,9 +45,8 @@ async fn main() {
         order_room_core::legacy::Registry::default()
     };
     let registry = Arc::new(Mutex::new(registry));
-    let room = order_room_core::http::router_with_registry(false, registry.clone());
-    let local_player = std::env::args().skip(1).any(|arg| arg == "--local-player");
-    let player = if local_player {
+    let room = order_room_core::http::router_with_registry(profile.strict_pod(), registry.clone());
+    let player = if profile.local_player() {
         // Explicit local profile only; bind both before starting either
         // service and share the same room registry.
         Some(
