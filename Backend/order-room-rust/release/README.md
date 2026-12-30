@@ -34,8 +34,18 @@ mutable fallback nor a fresh binary build is used. It verifies the final image
 binary hash and runs one production-pod container plus an independent client on
 a disposable internal-only network. Health/Host/Origin checks, private fictional
 room readback, missing player listener and graceful exit must pass before the
-existing binary artifact upload. The smoke image is not published or imported
-into the fleet, and its image identity is not proof of a later deployment.
+existing artifact upload. The same content-addressed smoke-tested image is then
+saved as `order-room-production-image.tar.gz`, with a receipt
+`order-room-production-image.json` identifying the image ID, base digest,
+architecture, binary SHA, exact source tree/checkout and hosted run/attempt.
+The receipt independently checks the saved Docker config digest against the
+smoke-tested image ID and checksums the archive; the existing outer SHA256SUMS
+covers both the image and receipt as well as the original binary tar. The same
+seven-day hosted artifact now contains the deployable image: no second image
+build is needed. No registry push or fleet import occurs in CI. An operator
+must verify outer and inner hashes, load the exact image ID and use the
+approved deployment identity without rebuilding it, then verify the actual
+runtime through the normal authorized rollout.
 
 ## Stage, replace, rollback
 

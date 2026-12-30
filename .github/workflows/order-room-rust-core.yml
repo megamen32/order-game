@@ -70,4 +70,6 @@ jobs:
           name: order-room-linux-x86_64-${{ github.sha }}
           path: ${{ runner.temp }}/order-room-upload
           if-no-files-found: error
+          # Both tar payloads are already gzip-compressed.
+          compression-level: 0
           retention-days: 7

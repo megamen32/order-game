@@ -64,3 +64,15 @@ docker run --rm -i --network "$network_id" --read-only --cap-drop ALL \
 docker stop --time 5 "$room_id" >/dev/null
 [[ $(docker inspect --format '{{.State.ExitCode}}|{{.State.OOMKilled}}' "$room_id") == '0|false' ]]
 printf 'exact hosted image %s: strict isolated protocol-2 profile and graceful exit verified\n' "$image_id"
+
+# Save the SAME content-addressed image that passed the container smoke, not a
+# second build or mutable tag. It is an artifact only; no registry publication.
+output="$RUNNER_TEMP/order-room-upload"
+: "${GITHUB_RUN_ATTEMPT:?}"
+checkout_sha=$(git rev-parse HEAD)
+[[ $checkout_sha == "$GITHUB_SHA" ]]
+docker image save "$image_id" | gzip -n > "$output/order-room-production-image.tar.gz"
+python3 "$release/image_manifest.py" "$output/order-room-production-image.tar.gz" \
+    "$output/order-room-production-image.json" "$image_id" "$ORDER_ROOM_BASE_DIGEST" amd64 \
+    "$binary_sha" "$expected_tree" "$checkout_sha" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT"
+(cd "$output" && sha256sum order-room-production-image.tar.gz order-room-production-image.json >> SHA256SUMS && sha256sum --check SHA256SUMS)
