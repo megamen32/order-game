@@ -1,0 +1,93 @@
+# SOURCE-ONLY ZERO-REPLICA CANDIDATE. Not a production release or an apply instruction.
+# Replace both placeholders only after the integrated image/profile and operator gates are verified.
+# Existing order-game/order-room Deployment and Service remain entirely unchanged.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: order-game-rust-stage
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-room-rust-stage
+  namespace: order-game-rust-stage
+spec:
+  replicas: 0
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: order-room-rust-stage
+  template:
+    metadata:
+      labels:
+        app: order-room-rust-stage
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: REPLACE_WITH_APPROVED_STAGING_NODE
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: room
+          image: REPLACE_WITH_APPROVED_INTERNAL_IMAGE_DIGEST
+          imagePullPolicy: Never
+          args: ["--production-pod"]
+          env:
+            - name: ORDER_ROOM_POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: ORDER_ROOM_PROBE_HOST
+              value: order.bezrabotnyi.com
+            - name: ORDER_ROOM_PRODUCTION_STORE
+              value: memory
+          ports:
+            - name: http
+              containerPort: 8080
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              cpu: 250m
+              memory: 160Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: order.bezrabotnyi.com
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+              httpHeaders:
+                - name: Host
+                  value: order.bezrabotnyi.com
+            periodSeconds: 10
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: order-room-rust-stage-deny-network
+  namespace: order-game-rust-stage
+spec:
+  podSelector:
+    matchLabels:
+      app: order-room-rust-stage
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
