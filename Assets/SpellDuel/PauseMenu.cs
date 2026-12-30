@@ -16,6 +16,25 @@ namespace SpellDuel
         private bool localCustomHandArtificial;
         private string localCustomPresetNotice="";
         private const string LocalCustomPresetKey="Order.LocalCustomStartingHand.v1";
+        private const int LocalCustomPresetSlotCount=3;
+        private const string LocalCustomPresetNameField="OrderLocalCustomPresetName";
+        private int localCustomPresetSlot;
+        private string localCustomPresetName="Мой набор 1";
+        private static string LocalCustomPresetKeyForSlot(int slot) => slot==0?LocalCustomPresetKey:LocalCustomPresetKey+"."+slot;
+        private static string LocalCustomPresetNameKeyForSlot(int slot) => LocalCustomPresetKeyForSlot(slot)+".name";
+        private static string DefaultLocalCustomPresetName(int slot) => "Мой набор "+(slot+1);
+        private static string ReadLocalCustomPresetName(int slot)
+        {
+            string name=PlayerPrefs.GetString(LocalCustomPresetNameKeyForSlot(slot),DefaultLocalCustomPresetName(slot)).Trim();
+            return string.IsNullOrWhiteSpace(name)||name.Length>24?DefaultLocalCustomPresetName(slot):name;
+        }
+        private void SelectLocalCustomPresetSlot(int slot)
+        {
+            if(slot<0||slot>=LocalCustomPresetSlotCount)return;
+            localCustomPresetSlot=slot;
+            localCustomPresetName=ReadLocalCustomPresetName(slot);
+            localCustomPresetNotice="Выбран набор · загрузить или сохранить";
+        }
 
         private bool MenuIsOpen => menuPage != MenuPage.Closed;
         private bool candleLighting = true;
@@ -128,7 +147,7 @@ namespace SpellDuel
             if(menuPage==MenuPage.Guide){SwitchMenuPage(guideReturn);return true;}
             if (TryCloseResolutionDropdown()) return true;
             if(menuPage==MenuPage.Settings){SwitchMenuPage(settingsReturn);return true;}
-            if(menuPage==MenuPage.LocalCustomHandSetup){SwitchMenuPage(localCustomHandReturn);return true;}
+            if(menuPage==MenuPage.LocalCustomHandSetup){if(presetTextFocused){presetTextFocused=false;clearMenuFocus=true;}else SwitchMenuPage(localCustomHandReturn);return true;}
             if(onlineAiInviteOpen&&!MenuIsOpen){onlineAiInviteOpen=false;return true;}
             if (MenuIsOpen)
             {
@@ -201,7 +220,7 @@ namespace SpellDuel
                 MenuPage.OnlineSetup => 562f,
                 MenuPage.Settings => 640f,
                 MenuPage.MatchArchive when HasLocalArchivePreview => 590f,
-                MenuPage.LocalCustomHandSetup => 620f,
+                MenuPage.LocalCustomHandSetup => 690f,
                 MenuPage.AiSetup or MenuPage.LocalSetup or MenuPage.OnlineCardSetup => 395f,
                 MenuPage.Lessons => 84f + Lessons.Length * 47f + 62f,
                 MenuPage.Main => 134f + MainMenuRows * 50f + 18f,
@@ -562,8 +581,10 @@ namespace SpellDuel
         {
             if(onlineMode||hotseatMode||lessonOpen||
                 (menuPage!=MenuPage.AiSetup&&menuPage!=MenuPage.LocalSetup&&menuPage!=MenuPage.LocalCustomHandSetup))return;
-            bool present=PlayerPrefs.HasKey(LocalCustomPresetKey);
-            localCustomHandDraft=LocalCustomPresetDraft(present,present?PlayerPrefs.GetString(LocalCustomPresetKey,""):null,out var state);
+            string key=LocalCustomPresetKeyForSlot(localCustomPresetSlot);
+            bool present=PlayerPrefs.HasKey(key);
+            localCustomPresetName=ReadLocalCustomPresetName(localCustomPresetSlot);
+            localCustomHandDraft=LocalCustomPresetDraft(present,present?PlayerPrefs.GetString(key,""):null,out var state);
             localCustomPresetNotice=state switch
             {
                 LocalPresetReadState.Saved=>"Сохранённая рука загружена",
@@ -578,9 +599,13 @@ namespace SpellDuel
                 !ValidLocalStartingStock(localCustomHandDraft))return;
             string encoded=EncodeLocalCustomPreset(localCustomHandDraft);
             if(encoded==null)return;
-            PlayerPrefs.SetString(LocalCustomPresetKey,encoded);
+            string name=localCustomPresetName.Trim();
+            if(string.IsNullOrWhiteSpace(name))name=DefaultLocalCustomPresetName(localCustomPresetSlot);
+            PlayerPrefs.SetString(LocalCustomPresetKeyForSlot(localCustomPresetSlot),encoded);
+            PlayerPrefs.SetString(LocalCustomPresetNameKeyForSlot(localCustomPresetSlot),name);
             PlayerPrefs.Save();
-            localCustomPresetNotice="Рука сохранена";
+            localCustomPresetName=name;
+            localCustomPresetNotice="Рука сохранена в наборе "+name;
         }
 
         private void MarkLocalCustomPresetEdited() => localCustomPresetNotice="Изменения не сохранены";
@@ -628,6 +653,16 @@ namespace SpellDuel
             }
             bool valid=ValidLocalStartingStock(localCustomHandDraft);
             float presetY=y+rows*30f+2f;
+            float slotWidth=(w-12f)/LocalCustomPresetSlotCount;
+            for(int slot=0;slot<LocalCustomPresetSlotCount;slot++)
+                if(Button(new Rect(x+slot*(slotWidth+6f),presetY,slotWidth,28f),
+                    ReadLocalCustomPresetName(slot),slot==localCustomPresetSlot?Lively:Tile,Parchment,true))
+                    SelectLocalCustomPresetSlot(slot);
+            presetY+=32f;
+            GUI.SetNextControlName(LocalCustomPresetNameField);
+            localCustomPresetName=TextBox(new Rect(x,presetY,w,28f),localCustomPresetName,24,12);
+            presetTextFocused=GUI.GetNameOfFocusedControl()==LocalCustomPresetNameField;
+            presetY+=32f;
             if(Button(new Rect(x,presetY,half,28f),"Сохранить руку",Tile,Parchment,valid))SaveLocalCustomPreset();
             if(Button(new Rect(x+half+10f,presetY,half,28f),"Загрузить сохранённую",Tile,Parchment,true))
             {LoadLocalCustomPreset();valid=ValidLocalStartingStock(localCustomHandDraft);}

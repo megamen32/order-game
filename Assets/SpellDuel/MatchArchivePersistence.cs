@@ -14,6 +14,9 @@ namespace SpellDuel
         private string matchArchiveMode;
         private int matchArchiveSeed,matchArchiveBytes;
         private bool matchArchiveFault,matchArchiveFinal;
+        private const string CompletedLocalArchiveKey="Order.CompletedLocalCustomArchive.v1";
+        // Keep comfortably below the WebGL PlayerPrefs storage limit.
+        private const int CompletedLocalArchiveMaxBytes=384*1024;
         private MatchArchive.Imported importedMatch;
         private Vector2 matchArchiveScroll;
         // Imported local archive view state only. It never writes the board,
@@ -105,6 +108,48 @@ namespace SpellDuel
         {
             if(!hotseatMode||!reveal||verdict==RoundVerdict.Pending||matchArchiveFinal)return;
             EnsureMatchArchive();CaptureMatchArchive("final");matchArchiveFinal=true;
+            RememberCompletedLocalCustomArchive();
+        }
+
+        private static bool TryCompletedLocalCustomArchive(string json,out MatchArchive.Imported archive)
+        {
+            archive=null;
+            if(string.IsNullOrEmpty(json)||Encoding.UTF8.GetByteCount(json)>CompletedLocalArchiveMaxBytes||
+                !MatchArchive.TryDecode(json,out var decoded)||!TryArchivedLocalStartingHand(decoded,out _,out _))return false;
+            if(!(decoded.File.current.phase=="final"))return false;
+            archive=decoded;
+            return true;
+        }
+
+        private void RememberCompletedLocalCustomArchive()
+        {
+            if(onlineMode||!localCustomHandMode||!matchArchiveFinal||matchArchiveFault||presetTestFolder!=null)return;
+            try
+            {
+                string json=CurrentMatchArchive();
+                // The exact initial and final archive steps are enough to repeat the hand.
+                // Large histories remain available through the normal archive export.
+                if(Encoding.UTF8.GetByteCount(json)>CompletedLocalArchiveMaxBytes)
+                    json=MatchArchive.Encode(new MatchArchive.Document{
+                        mode=ArchiveMode,hasSeed=false,seed=0,
+                        history=new[]{matchArchiveHistory[0]},current=SnapshotMatchArchive("final")});
+                if(!TryCompletedLocalCustomArchive(json,out _))
+                {ArchiveNotice("Не удалось запомнить последний матч. Можно сохранить файл.");return;}
+                PlayerPrefs.SetString(CompletedLocalArchiveKey,json);
+                PlayerPrefs.Save();
+                ArchiveNotice("Последний локальный матч сохранён на устройстве.");
+            }
+            catch(Exception ex)
+            {ArchiveNotice("Не удалось запомнить последний матч. Можно сохранить файл.");Debug.LogWarning("Order local archive: "+ex.GetType().Name);}
+        }
+
+        private bool OpenRememberedLocalCustomArchive()
+        {
+            if(onlineMode||hotseatMode||lessonOpen||menuPage!=MenuPage.MatchArchive)return false;
+            string json=PlayerPrefs.GetString(CompletedLocalArchiveKey,"");
+            if(!TryCompletedLocalCustomArchive(json,out _))
+            {ArchiveNotice("Нет подходящего завершённого локального матча.");return false;}
+            return ParseMatchArchive(json);
         }
 
         private string CurrentMatchArchive()
@@ -387,6 +432,18 @@ namespace SpellDuel
                     spent.File.history[0].phase!="start"||spent.File.history[1].phase!="committed"||
                     spent.Scenarios[1].Lanes.Single(l=>l.Side==-1).Whites.Count!=1||
                     spent.File.hasSeed||localTurn.Number!=2)return false;
+                // Synthetic completed document from the same captured archive. This tests
+                // validation and exact initial stock independently of real PlayerPrefs.
+                if(TryCompletedLocalCustomArchive(saved,out _)||!MatchArchive.TryDecode(saved,out var finished))return false;
+                finished.File.current.phase="final";finished.File.current.result="LeftWins";
+                string finishedJson=MatchArchive.Encode(finished.File);
+                if(!TryCompletedLocalCustomArchive(finishedJson,out var remembered)||
+                    !TryArchivedLocalStartingHand(remembered,out var rememberedStock,out var rememberedAi)||rememberedAi||
+                    !System.Linq.Enumerable.SequenceEqual(rememberedStock,initial))return false;
+                finished.File.hasSeed=true;
+                if(TryCompletedLocalCustomArchive(MatchArchive.Encode(finished.File),out _))return false;
+                finished.File.hasSeed=false;finished.File.mode="online";
+                if(TryCompletedLocalCustomArchive(MatchArchive.Encode(finished.File),out _))return false;
                 // Defensive mask test on the detached synthetic decoded
                 // object; never mutate an imported or current game snapshot.
                 var committed=spent.File.history[1];
@@ -541,11 +598,14 @@ namespace SpellDuel
             matchArchivePath=TextBox(new Rect(panel.x+20,panel.y+58,panel.width-40,30),matchArchivePath,512,12);
 #endif
             if(Button(new Rect(panel.x+20,panel.y+94,panel.width-40,34),Icon.Folder,"Открыть файл",Lively,Letter,true,14))PickMatchArchive();
+            if(Button(new Rect(panel.x+20,panel.y+134,panel.width-40,34),
+                "Последний локальный матч (рука)",Tile,Parchment,PlayerPrefs.HasKey(CompletedLocalArchiveKey)))
+                OpenRememberedLocalCustomArchive();
             bool canRepeat=TryArchivedLocalStartingHand(importedMatch,out _,out _);
-            if(canRepeat&&Button(new Rect(panel.x+20,panel.y+134,panel.width-40,34),
+            if(canRepeat&&Button(new Rect(panel.x+20,panel.y+174,panel.width-40,34),
                 "Повторить стартовую руку",Tile,Parchment,true)&&OpenArchivedLocalCustomHandSetup())return;
             bool localPreview=HasLocalArchivePreview;
-            float listTop=canRepeat?174f:134f;
+            float listTop=canRepeat?214f:174f;
             var viewport=new Rect(panel.x+20,panel.y+listTop,panel.width-40,
                 Mathf.Max(36,panel.height-listTop-(localPreview?264f:66f)));
             if(importedMatch==null)Label(viewport,"Здесь появятся ходы сохранённого матча",12,Muted,TextAnchor.MiddleCenter);
