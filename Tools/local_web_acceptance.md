@@ -30,6 +30,10 @@ the Unity IMGUI buttons are pixels, not DOM elements.
    on blue's lane and confirm six remain; end that turn. Use the existing
    archive export control and keep the downloaded synthetic match.
 3. Return to the sandbox and import that archive with the existing picker.
+   Select the committed step: verify its recorded card appears in the read-only
+   preview, leave and reopen the same archive, and verify selection persists.
+   The sandbox and its replay must remain unchanged unless **Открыть в
+   песочнице** is explicitly pressed. For the repeat test, do not apply it.
    Choose **Повторить стартовую руку**, confirm the setup shows the original
    seven-card counts, then **Новая игра**. Verify an empty board, first turn,
    the original seven cards on both sides, and no existing online room.

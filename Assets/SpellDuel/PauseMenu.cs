@@ -195,11 +195,12 @@ namespace SpellDuel
         private Rect MenuPanelRect(float width, float height)
         {
             if (menuPage == MenuPage.Guide) return GuidePanel(width, height);
-            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.LocalCustomHandSetup => 540f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
+            float wide = menuPage switch { MenuPage.OnlineSetup => 420f, MenuPage.Settings => 470f, MenuPage.MatchArchive when HasLocalArchivePreview => 510f, MenuPage.LocalCustomHandSetup => 540f, MenuPage.Lessons => 430f, MenuPage.Main => 370f, _ => 360f };
             float tall = menuPage switch
             {
                 MenuPage.OnlineSetup => 562f,
                 MenuPage.Settings => 640f,
+                MenuPage.MatchArchive when HasLocalArchivePreview => 590f,
                 MenuPage.LocalCustomHandSetup => 620f,
                 MenuPage.AiSetup or MenuPage.LocalSetup or MenuPage.OnlineCardSetup => 395f,
                 MenuPage.Lessons => 84f + Lessons.Length * 47f + 62f,

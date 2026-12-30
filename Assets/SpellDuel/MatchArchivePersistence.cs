@@ -16,6 +16,13 @@ namespace SpellDuel
         private bool matchArchiveFault,matchArchiveFinal;
         private MatchArchive.Imported importedMatch;
         private Vector2 matchArchiveScroll;
+        // Imported local archive view state only. It never writes the board,
+        // replays a scenario, creates a backup, or edits the imported document.
+        private int archivePreviewIndex=-1;
+        private string[] archivePreviewLines=Array.Empty<string>();
+        private Vector2 archivePreviewScroll;
+        private bool HasLocalArchivePreview => importedMatch!=null&&
+            (importedMatch.File.mode=="local"||importedMatch.File.mode=="ai");
         private string matchArchivePath="";
         private bool archiveBackupDone;
         private string archiveMessage="";
@@ -153,6 +160,7 @@ namespace SpellDuel
             if(hotseatMode||!MatchArchive.TryDecode(json,out var candidate))
             {ArchiveNotice("Неверный или несовместимый файл матча.");return false;}
             importedMatch=candidate;archiveBackupDone=false;matchArchiveScroll=Vector2.zero;
+            archivePreviewIndex=-1;archivePreviewLines=Array.Empty<string>();archivePreviewScroll=Vector2.zero;
             ArchiveNotice("Выбери шаг матча.");return true;
         }
 
@@ -362,6 +370,9 @@ namespace SpellDuel
             var previousImport=importedMatch;
             bool previousBackup=archiveBackupDone;
             var previousScroll=matchArchiveScroll;
+            int previousIndex=archivePreviewIndex;
+            var previousLines=archivePreviewLines;
+            var previousPreviewScroll=archivePreviewScroll;
             try
             {
                 var initial=LocalStartingHandPreset(false);
@@ -376,9 +387,34 @@ namespace SpellDuel
                     spent.File.history[0].phase!="start"||spent.File.history[1].phase!="committed"||
                     spent.Scenarios[1].Lanes.Single(l=>l.Side==-1).Whites.Count!=1||
                     spent.File.hasSeed||localTurn.Number!=2)return false;
+                // Defensive mask test on the detached synthetic decoded
+                // object; never mutate an imported or current game snapshot.
+                var committed=spent.File.history[1];
+                committed.visibleSides=MatchArchive.Amber;
+                if(!TryArchivedLocalPreviewLines(spent,1,out var masked)||
+                    masked.Any(line=>line.StartsWith("Синие",StringComparison.Ordinal)))return false;
+                committed.visibleSides=MatchArchive.Both;
+                spent.File.mode="online";
+                if(TryArchivedLocalPreviewLines(spent,1,out _))return false;
+                spent.File.mode="local";
+                var activeBefore=EditHistory.Copy(Lanes());
+                var activeReplay=CurrentReplay;
+                if(SelectArchivedLocalPreview(1)||!SameLanes(activeBefore,Lanes())||
+                    !ReferenceEquals(activeReplay,CurrentReplay)||localTurn.Number!=2)return false;
                 ReturnToSandbox();
-                if(!ParseMatchArchive(saved))return false;
+                if(!ParseMatchArchive(saved)||archivePreviewIndex!=-1)return false;
                 SwitchMenuPage(MenuPage.MatchArchive);
+                var previewBefore=EditHistory.Copy(Lanes());
+                var previewReplay=CurrentReplay;
+                if(!SelectArchivedLocalPreview(1)||archivePreviewIndex!=1||
+                    !archivePreviewLines.Any(line=>line.EndsWith(CardLabel(kind),StringComparison.Ordinal))||
+                    !ReferenceEquals(previewReplay,CurrentReplay)||!SameLanes(previewBefore,Lanes())||
+                    archiveBackupDone||menuPage!=MenuPage.MatchArchive)return false;
+                SwitchMenuPage(MenuPage.SingleSetup);
+                SwitchMenuPage(MenuPage.MatchArchive);
+                if(archivePreviewIndex!=1||!ReferenceEquals(previewReplay,CurrentReplay)||
+                    !SameLanes(previewBefore,Lanes())||archiveBackupDone)return false;
+                if(ParseMatchArchive("invalid")||archivePreviewIndex!=1)return false;
                 if(!OpenArchivedLocalCustomHandSetup()||menuPage!=MenuPage.LocalCustomHandSetup||
                     localCustomHandReturn!=MenuPage.MatchArchive||localCustomHandArtificial||
                     !System.Linq.Enumerable.SequenceEqual(localCustomHandDraft,initial))return false;
@@ -398,6 +434,7 @@ namespace SpellDuel
                 if(hotseatMode)ReturnToSandbox();
                 if(MenuIsOpen)ClosePauseMenu();
                 importedMatch=previousImport;archiveBackupDone=previousBackup;matchArchiveScroll=previousScroll;
+                archivePreviewIndex=previousIndex;archivePreviewLines=previousLines;archivePreviewScroll=previousPreviewScroll;
             }
         }
 
@@ -442,6 +479,60 @@ namespace SpellDuel
             }
         }
 
+        // A decoded local archive exposes only its recorded visible rows.
+        // Show card names in lane order, not a simulated or modified replay.
+        private static bool TryArchivedLocalPreviewLines(MatchArchive.Imported archive,int index,out string[] lines)
+        {
+            lines=Array.Empty<string>();
+            if(archive==null||(archive.File.mode!="local"&&archive.File.mode!="ai")||
+                index<0||index>=archive.Scenarios.Length)return false;
+            var step=archive.At(index);
+            var result=new List<string>();
+            foreach(var row in archive.Scenarios[index].Lanes)
+            {
+                if((step.visibleSides&(row.Side<0?MatchArchive.Blue:MatchArchive.Amber))==0)continue;
+                string prefix=(row.Side<0?"Синие":"Янтарные")+$" · ряд {row.Slot+1}";
+                if(row.Whites.Count==0)result.Add(prefix+" · пусто");
+                for(int cardIndex=0;cardIndex<row.Whites.Count;cardIndex++)
+                {
+                    var card=row.Whites[cardIndex];
+                    string label=card.Kind==CardKind.Function&&card.Function!=null?
+                        $"ƒ {card.Function.Name} ×{card.Function.Repeat}":CardLabel(card.Kind);
+                    result.Add(prefix+$" · {cardIndex+1}. "+label);
+                }
+            }
+            lines=result.ToArray();
+            return true;
+        }
+
+        private bool SelectArchivedLocalPreview(int index)
+        {
+            if(hotseatMode||onlineMode||lessonOpen||menuPage!=MenuPage.MatchArchive||
+                !TryArchivedLocalPreviewLines(importedMatch,index,out var lines))return false;
+            archivePreviewIndex=index;
+            archivePreviewLines=lines;
+            archivePreviewScroll=Vector2.zero;
+            return true;
+        }
+
+        private void DrawArchivedLocalPreview(Rect panel)
+        {
+            float y=panel.yMax-256f;
+            Label(new Rect(panel.x+20,y,panel.width-40,22),
+                archivePreviewIndex>=0?$"Шаг {archivePreviewIndex+1} · просмотр без изменения песочницы":
+                    "Выбери шаг для просмотра",13,Parchment,TextAnchor.MiddleCenter);
+            var viewport=new Rect(panel.x+20,y+26f,panel.width-40,116f);
+            var inner=new Rect(0,0,viewport.width-16,Mathf.Max(viewport.height,archivePreviewLines.Length*21f));
+            archivePreviewScroll=GUI.BeginScrollView(viewport,archivePreviewScroll,inner);
+            int first=Mathf.Max(0,Mathf.FloorToInt(archivePreviewScroll.y/21f));
+            int end=Mathf.Min(archivePreviewLines.Length,first+Mathf.CeilToInt(viewport.height/21f)+2);
+            for(int i=first;i<end;i++)
+                Label(new Rect(0,i*21f,inner.width-2,20f),archivePreviewLines[i],12,Muted);
+            GUI.EndScrollView();
+            if(Button(new Rect(panel.x+20,y+148f,panel.width-40,34f),"Открыть в песочнице",
+                Tile,Parchment,archivePreviewIndex>=0)&&ApplyMatchArchiveStep(archivePreviewIndex))return;
+        }
+
         private void DrawMatchArchiveMenu(Rect panel)
         {
             MenuTitle(panel,"История матча");
@@ -453,8 +544,10 @@ namespace SpellDuel
             bool canRepeat=TryArchivedLocalStartingHand(importedMatch,out _,out _);
             if(canRepeat&&Button(new Rect(panel.x+20,panel.y+134,panel.width-40,34),
                 "Повторить стартовую руку",Tile,Parchment,true)&&OpenArchivedLocalCustomHandSetup())return;
+            bool localPreview=HasLocalArchivePreview;
             float listTop=canRepeat?174f:134f;
-            var viewport=new Rect(panel.x+20,panel.y+listTop,panel.width-40,Mathf.Max(36,panel.height-listTop-66f));
+            var viewport=new Rect(panel.x+20,panel.y+listTop,panel.width-40,
+                Mathf.Max(36,panel.height-listTop-(localPreview?264f:66f)));
             if(importedMatch==null)Label(viewport,"Здесь появятся ходы сохранённого матча",12,Muted,TextAnchor.MiddleCenter);
             else
             {
@@ -472,13 +565,25 @@ namespace SpellDuel
                     string detail=s.phase=="final"?(s.result=="LeftWins"?"синие":s.result=="RightWins"?"янтарные":"ничья"):
                         s.visibleSides!=MatchArchive.Both?"скрыто":"";
                     string info=$"{i+1}. {phase} {s.turn}"+(detail.Length>0?" · "+detail:"");
-                    if(Button(new Rect(0,i*29,inner.width-2,27),info,Tile,Parchment,true))chosen=i;
+                    bool active=localPreview&&archivePreviewIndex==i;
+                    if(Button(new Rect(0,i*29,inner.width-2,27),info,active?Lively:Tile,
+                        active?Letter:Parchment,true))chosen=i;
                 }
                 GUI.EndScrollView();
-                if(chosen>=0&&ApplyMatchArchiveStep(chosen))return;
+                if(chosen>=0)
+                {
+                    if(localPreview)SelectArchivedLocalPreview(chosen);
+                    else if(ApplyMatchArchiveStep(chosen))return;
+                }
+            }
+            if(localPreview)
+            {
+                DrawArchivedLocalPreview(panel);
+                if(menuPage!=MenuPage.MatchArchive)return;
             }
             if(Time.unscaledTime<archiveMessageUntil)
-                Label(new Rect(panel.x+8,panel.yMax-60,panel.width-16,24),archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
+                Label(new Rect(panel.x+8,panel.yMax-(localPreview?70f:60f),panel.width-16,localPreview?20f:24f),
+                    archiveMessage,11,Parchment,TextAnchor.MiddleCenter);
             if(Button(new Rect(panel.x+20,panel.yMax-46,panel.width-40,34),Icon.Left,"Назад",Tile,Parchment,true))SwitchMenuPage(MenuPage.SingleSetup);
         }
     }
