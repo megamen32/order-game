@@ -460,13 +460,27 @@ pub async fn serve_local_player(
     listener: tokio::net::TcpListener,
     registry: Arc<Mutex<Registry>>,
 ) -> std::io::Result<()> {
+    serve_local_player_with_shutdown(listener, registry, std::future::pending()).await
+}
+
+/// Same local-only transport, sharing the binary's shutdown boundary.
+pub async fn serve_local_player_with_shutdown<F>(
+    listener: tokio::net::TcpListener,
+    registry: Arc<Mutex<Registry>>,
+    shutdown: F,
+) -> std::io::Result<()>
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
     if !listener.local_addr()?.ip().is_loopback() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
             "private player requires loopback",
         ));
     }
-    axum::serve(listener, local_player_router(registry)).await
+    axum::serve(listener, local_player_router(registry))
+        .with_graceful_shutdown(shutdown)
+        .await
 }
 
 #[cfg(test)]
