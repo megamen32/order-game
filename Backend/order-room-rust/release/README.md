@@ -6,7 +6,7 @@ and exercised at checkout tree `735a61595428d2b1d796ee4ad36cee38d44f85bb`
 source tree). That proves the binary's local process behavior, not a pod bind.
 Do not use it as the production-pod image. The explicit `--production-pod`
 profile must first be included in the exact integrated source and pass the
-existing hosted locked release workflow (including a native profile smoke).
+existing hosted locked release workflow (including its isolated image smoke).
 
 ## Build context and identities
 
@@ -23,6 +23,19 @@ not values inferred from an arbitrary artifact. The verifier checks the inner
 hashes, provenance, exact x86_64 target, runtime glibc version and dynamic
 library resolution in the approved image. No runtime credentials or room data
 belong in this context or image.
+
+The existing `order-room-rust-core.yml` hosted job now builds a disposable
+image from the exact packaged tar after the locked native/wire/loopback tests.
+It pins the observed existing Python base digest
+`sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f`
+(the operator observed it on the serving room at 19:27 MSK, 30 December).
+An unresolved registry digest or incompatible ABI fails the job; neither a
+mutable fallback nor a fresh binary build is used. It verifies the final image
+binary hash and runs one production-pod container plus an independent client on
+a disposable internal-only network. Health/Host/Origin checks, private fictional
+room readback, missing player listener and graceful exit must pass before the
+existing binary artifact upload. The smoke image is not published or imported
+into the fleet, and its image identity is not proof of a later deployment.
 
 ## Stage, replace, rollback
 
