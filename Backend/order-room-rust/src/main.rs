@@ -1,5 +1,18 @@
+use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
+
+async fn shutdown_requested(mut receiver: watch::Receiver<bool>) {
+    let _ = receiver.wait_for(|requested| *requested).await;
+}
+
 #[tokio::main]
 async fn main() {
+    // Register the Unix operator signal before opening either listener, so
+    // startup readiness cannot precede installation of the shutdown handler.
+    #[cfg(unix)]
+    let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        .expect("install termination handler");
+
     // Candidate launch defaults local. Production routing and rollout remain
     // separate and require compatibility and deployment verification.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:8080")
@@ -12,25 +25,68 @@ async fn main() {
             .duration_since(std::time::UNIX_EPOCH)
             .expect("wall clock")
             .as_millis() as u64;
-        order_room_core::legacy::Registry::recover(std::sync::Arc::new(store), now)
+        order_room_core::legacy::Registry::recover(Arc::new(store), now)
             .expect("private room recovery refused")
     } else {
         order_room_core::legacy::Registry::default()
     };
-    let registry = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    let registry = Arc::new(Mutex::new(registry));
     let room = order_room_core::http::router_with_registry(false, registry.clone());
-    if std::env::args().skip(1).any(|arg| arg == "--local-player") {
+    let local_player = std::env::args().skip(1).any(|arg| arg == "--local-player");
+    let player = if local_player {
         // Explicit local profile only; bind both before starting either
         // service and share the same room registry.
-        let player = tokio::net::TcpListener::bind("127.0.0.1:8081")
-            .await
-            .expect("private player listen");
+        Some(
+            tokio::net::TcpListener::bind("127.0.0.1:8081")
+                .await
+                .expect("private player listen"),
+        )
+    } else {
+        None
+    };
+
+    let (sender, receiver) = watch::channel(false);
+    let drain_registry = registry.clone();
+    let signal_task = tokio::spawn(async move {
+        #[cfg(unix)]
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => result.expect("Ctrl-C handler"),
+            _ = terminate.recv() => {},
+        }
+        #[cfg(not(unix))]
+        tokio::signal::ctrl_c().await.expect("Ctrl-C handler");
+
+        // Refuse room creation before asking either listener to stop
+        // accepting. Already accepted retained-room operations may finish.
+        // Poisoned registry already refuses all HTTP operations.
+        if let Ok(mut rooms) = drain_registry.lock() {
+            rooms.set_draining(true);
+        }
+        sender.send_replace(true);
+    });
+
+    if let Some(player) = player {
+        let room_shutdown = shutdown_requested(receiver.clone());
         tokio::try_join!(
-            async move { axum::serve(listener, room).await },
-            order_room_core::serve_local_player(player, registry),
+            async move {
+                axum::serve(listener, room)
+                    .with_graceful_shutdown(room_shutdown)
+                    .await
+            },
+            order_room_core::serve_local_player_with_shutdown(
+                player,
+                registry,
+                shutdown_requested(receiver),
+            ),
         )
         .expect("serve local room and player");
     } else {
-        axum::serve(listener, room).await.expect("serve");
+        axum::serve(listener, room)
+            .with_graceful_shutdown(shutdown_requested(receiver))
+            .await
+            .expect("serve");
     }
+    signal_task.abort();
+    // Transport completion does not prove a zero-retained authority. In-memory
+    // rooms still require a separately verified maintenance boundary.
 }

@@ -2,13 +2,13 @@
 
 No real rooms, accounts, credentials or public endpoint. A synthetic owner and
 player exist only in the temporary local data directory. OS termination plus
-restart/readback is tested; this is NOT proof of a graceful application drain.
+restart/readback is tested; local graceful transport is independently checked
+by shutdown_smoke.py. Neither proves a zero-retained authority drain.
 """
 import asyncio
 from contextlib import contextmanager
 import os
 from pathlib import Path
-import signal
 import socket
 import subprocess
 import sys
@@ -114,7 +114,7 @@ def process(binary, store, local_player=False):
                     proc.kill()
                     proc.wait(timeout=5)
                     raise AssertionError("isolated child exceeded bounded OS termination")
-            assert proc.returncode in (0, -signal.SIGTERM), "isolated child exited unexpectedly"
+            assert proc.returncode == 0, "isolated child did not exit gracefully"
             require_free_ports()
 
 

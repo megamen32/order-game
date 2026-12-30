@@ -39,6 +39,18 @@ one shared synthetic registry, owner-approved synthetic join, loopback-only
 listeners and restart readback from a private temporary store. Bounded OS
 termination and port rebind were tested; **graceful application drain was not**.
 
+The subsequent local transport candidate handles SIGTERM (and Ctrl-C), pauses
+new room creation before signalling both listeners, and waits for accepted
+requests to finish instead of dying at signal delivery. The new
+`shutdown_smoke.py` hosted acceptance checks both local profiles, refused
+in-flight creation, acknowledged retained-room join, exit status, and exact
+durable restart readback using fictional rooms and private temporary stores.
+This candidate is not evidence until the exact compiled binary passes that
+test. Transport shutdown is **not** a zero-retained authority drain. Open
+streaming clients can delay graceful completion; a forced termination is not
+proof of graceful shutdown. This does not create an operator maintenance
+interface in the existing Python authority or authorize changing production.
+
 The Rust binary still binds the default HTTP listener to loopback. The explicit
 `--local-player` flag adds a loopback-only second listener. It does not activate
 MCP by default, expose a pod/public listener, or implement an approved production
