@@ -57,6 +57,32 @@ MCP by default, expose a pod/public listener, or implement an approved productio
 ingress profile. The source does not install a Rust production Deployment,
 Service or image. Protocol 3 and the checkpoint/horizon engine remain disabled.
 
+## Synthetic authority identity and rollback checks
+
+The isolated `cutover_smoke.py` fixture exercises the actual Python HTTP
+handler on an ephemeral loopback port and its own in-process Rooms instance.
+A second empty instance can incorrectly appear ready while the original still
+serves private or active rooms. Only the original drain/status gate becomes
+ready after the relevant idle retention expires, even when public listings
+were empty throughout. The fixture also exercises the exact compiled Rust
+candidate with a private temporary durable store: a fresh Python instance
+cannot serve its acknowledged room, while restarting the exact Rust store
+retains that capability. The internal Rust durable test additionally checks
+that reopening a store recovers retained rooms without persisting an earlier
+in-memory drain flag, and that expired historical records remain preserved.
+
+These are isolated fixture tests, not operator capabilities of the existing
+deployment. A future release needs an already-authorized in-process
+maintenance integration that identifies the exact running authority, pauses
+creation and returns only aggregate retention status for that same instance.
+Installing such an integration by replacing today's memory-only Python
+process would itself lose retained rooms. Until an existing approved control
+path is demonstrated on that live authority, a lossless cutover is blocked;
+an explicit owner decision accepting interruption or loss is separate.
+The same identity, drain and retention gate applies when rolling back Rust
+to Python. No public admin route, live probe or production state change is
+introduced by these fixture tests.
+
 ## Required operator acceptance
 
 1. Establish an exact release artifact from hosted locked tests and record its

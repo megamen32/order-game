@@ -309,3 +309,73 @@ fn canonical_digit_corruption_of_clock_watermark_refuses_recovery() {
     drop(r);
     assert!(Registry::recover(Arc::new(FileRoomStore::open(&f.0).unwrap()), 3000).is_err());
 }
+
+#[test]
+fn durable_drain_gate_is_bound_to_retained_authority_and_not_persisted_flag() {
+    use order_room_core::legacy::Failure;
+
+    let fixture = Fixture::new();
+    let mut authority = fixture.open(1000);
+    let host = authority.create(&v(), 1000).unwrap();
+    let room = host["state"]["code"].as_str().unwrap();
+    let owner = host["token"].as_str().unwrap();
+    authority.set_draining(true);
+    assert_eq!(
+        authority.maintenance_status(1000),
+        json!({"draining":true,"retained":1,"waiting":1,"planning":0,"finished":0,
+            "ready_for_restart":false})
+    );
+    // A replacement can report empty while the actual authority still retains
+    // an acknowledged capability. Its gate cannot authorize a rollback.
+    let mut wrong_authority = Registry::default();
+    wrong_authority.set_draining(true);
+    assert_eq!(
+        wrong_authority.maintenance_status(1000)["ready_for_restart"],
+        true
+    );
+    assert!(matches!(
+        wrong_authority.get(room, owner, 1000),
+        Err(Failure(404, _))
+    ));
+    assert_eq!(
+        authority.get(room, owner, 1000).unwrap()["status"],
+        "waiting"
+    );
+    drop(authority);
+
+    // Reopening the exact durable store recovers the room, not an old in-memory
+    // drain decision. Readiness must be checked on the current incarnation.
+    let mut recovered = fixture.open(2000);
+    assert_eq!(
+        recovered.maintenance_status(2000),
+        json!({"draining":false,"retained":1,"waiting":1,"planning":0,"finished":0,
+            "ready_for_restart":false})
+    );
+    recovered.set_draining(true);
+    assert_eq!(
+        recovered.get(room, owner, 2000).unwrap()["status"],
+        "waiting"
+    );
+    let expiry = 2000 + 30 * 60 * 1000;
+    assert_eq!(
+        recovered.maintenance_status(expiry - 1)["ready_for_restart"],
+        false
+    );
+    assert_eq!(
+        recovered.maintenance_status(expiry),
+        json!({"draining":true,"retained":0,"waiting":0,"planning":0,"finished":0,
+            "ready_for_restart":true})
+    );
+    assert!(matches!(
+        recovered.create(&v(), expiry),
+        Err(Failure(503, _))
+    ));
+    assert!(matches!(
+        recovered.get(room, owner, expiry),
+        Err(Failure(404, _))
+    ));
+    drop(recovered);
+    // Expired operational rooms no longer hold the gate; history is preserved.
+    let store = FileRoomStore::open(&fixture.0).unwrap();
+    assert!(store.get(room).unwrap().is_some());
+}

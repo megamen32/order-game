@@ -28,6 +28,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
+      - name: Synthetic authority cutover and rollback boundary
+        timeout-minutes: 2
+        run: |
+          sha256sum --check "$RUNNER_TEMP/order-room-built.sha256"
+          python3 Backend/order-room-rust/tests/cutover_smoke.py Backend/order-room-rust/target/release/order-room-core
+          sha256sum --check "$RUNNER_TEMP/order-room-built.sha256"
       - name: Compiled loopback process and standard MCP client smoke
         timeout-minutes: 3
         run: |
