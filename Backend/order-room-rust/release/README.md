@@ -38,8 +38,12 @@ existing artifact upload. The same content-addressed smoke-tested image is then
 saved as `order-room-production-image.tar.gz`, with a receipt
 `order-room-production-image.json` identifying the image ID, base digest,
 architecture, binary SHA, exact source tree/checkout and hosted run/attempt.
-The receipt independently checks the saved Docker config digest against the
-smoke-tested image ID and checksums the archive; the existing outer SHA256SUMS
+The receipt distinguishes the Docker containerd image target/index digest,
+the exact platform-specific manifest descriptor captured from the running
+smoke container, and its configuration digest. It verifies the saved OCI index
+and descriptor hashes/sizes, the unique linux/amd64 runtime path, its linked
+attestation (if present), config bytes and layers, and the Docker compatibility
+manifest's same config/layers. The archive is then checksummed; the existing outer SHA256SUMS
 covers both the image and receipt as well as the original binary tar. The same
 seven-day hosted artifact now contains the deployable image: no second image
 build is needed. No registry push or fleet import occurs in CI. An operator

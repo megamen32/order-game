@@ -44,8 +44,13 @@ class ImageArtifactContract(unittest.TestCase):
             self.assertEqual(info['run_attempt'],'1')
             self.assertEqual(info['archive'],{'path':archive.name,'bytes':archive.stat().st_size,'sha256':hashlib.sha256(archive.read_bytes()).hexdigest()})
             receipt=Path(temp)/'image.json'
-            subprocess.run([sys.executable,str(RELEASE/'image_manifest.py'),str(archive),str(receipt),IMAGE,BASE,'amd64',BINARY,TREE,SOURCE,'123','1'],check=True)
-            self.assertEqual(json.loads(receipt.read_text()),info)
+            # The classic config-ID helper is still exact, but hosted CLI must
+            # carry the actual platform manifest and running container identity.
+            self.assertEqual(info['config_digest'],IMAGE)
+            self.assertIsNone(info['selected_manifest_digest'])
+            classic=subprocess.run([sys.executable,str(RELEASE/'image_manifest.py'),str(archive),str(receipt),IMAGE,BASE,'amd64',BINARY,TREE,SOURCE,'123','1'],capture_output=True)
+            self.assertNotEqual(classic.returncode,0)
+            self.assertFalse(receipt.exists())
             for args in [(IMAGE,BASE,'arm64',BINARY,TREE,SOURCE,'123','1'),('image:latest',BASE,'amd64',BINARY,TREE,SOURCE,'123','1'),(IMAGE,'latest','amd64',BINARY,TREE,SOURCE,'123','1'),(IMAGE,BASE,'amd64','bad',TREE,SOURCE,'123','1'),('sha256:'+'f'*64,BASE,'amd64',BINARY,TREE,SOURCE,'123','1')]:
                 with self.assertRaises(ValueError): mod.image_manifest(archive,*args)
 
