@@ -1,3 +1,4 @@
+use crate::launch_profile::approved_room_host;
 use crate::legacy::{Failure, Registry, MAX_BODY};
 use axum::{
     body::{to_bytes, Body},
@@ -12,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::Semaphore;
 
 const ORIGIN: &str = "https://spellduel.bezrabotnyi.com";
-const HOST: &str = "order.bezrabotnyi.com";
+
 #[derive(Clone)]
 struct App {
     registry: Arc<Mutex<Registry>>,
@@ -111,10 +112,7 @@ async fn dispatch(State(app): State<App>, request: Request<Body>) -> Response<Bo
     }
     if app.pod_host {
         let hosts: Vec<_> = h.get_all(header::HOST).iter().collect();
-        if hosts.len() != 1
-            || !(hosts[0].to_str().ok() == Some(HOST)
-                || hosts[0].to_str().ok() == Some("order.bezrabotnyi.com:443"))
-        {
+        if hosts.len() != 1 || !hosts[0].to_str().ok().is_some_and(approved_room_host) {
             return err(Failure(403, "host or origin not allowed"), approved);
         }
     }

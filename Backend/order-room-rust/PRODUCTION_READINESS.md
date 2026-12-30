@@ -51,11 +51,23 @@ streaming clients can delay graceful completion; a forced termination is not
 proof of graceful shutdown. This does not create an operator maintenance
 interface in the existing Python authority or authorize changing production.
 
-The Rust binary still binds the default HTTP listener to loopback. The explicit
-`--local-player` flag adds a loopback-only second listener. It does not activate
-MCP by default, expose a pod/public listener, or implement an approved production
-ingress profile. The source does not install a Rust production Deployment,
-Service or image. Protocol 3 and the checkpoint/horizon engine remain disabled.
+The Rust binary defaults to the same loopback HTTP listener. The explicit
+`--local-player` flag adds a loopback-only second listener. The opt-in
+`--production-pod` profile instead requires the operator-provided IPv4 pod
+address (`ORDER_ROOM_POD_IP`, from the orchestrator's own pod identity), the
+canonical existing probe Host (`ORDER_ROOM_PROBE_HOST=order.bezrabotnyi.com`)
+and `ORDER_ROOM_PRODUCTION_STORE=memory`. It binds exactly that private
+address on port 8080, selects the existing strict Host/Origin router, and
+refuses the optional player listener and private local store configuration.
+This is source support for the same existing HTTP service, not evidence that
+the production ingress, probe, image or rollout has been accepted. It creates
+no default public listener, new route or MCP listener. Protocol 3 and the
+checkpoint/horizon engine remain disabled.
+
+The explicit memory profile preserves the current Python storage policy. Do
+not claim it preserves retained rooms through restart or rollback. The
+private local durable store remains local-only until a separately approved
+exclusive production volume, backup, retention and archive budget exist.
 
 ## Synthetic authority identity and rollback checks
 

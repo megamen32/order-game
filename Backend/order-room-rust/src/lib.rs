@@ -6,6 +6,9 @@
 //! This is an intermediate source candidate, not an HTTP server.
 use std::collections::{BTreeMap, BTreeSet};
 pub mod http;
+pub mod launch_profile;
+#[cfg(test)]
+mod production_runtime_http_tests;
 pub mod legacy;
 mod player;
 mod player_sdk;

@@ -58,9 +58,18 @@ jobs:
             -C "$RUNNER_TEMP/order-room-artifact" -cf - order-room-core manifest.json SHA256SUMS \
             | gzip -n > "$RUNNER_TEMP/order-room-upload/order-room-linux-x86_64.tar.gz"
           (cd "$RUNNER_TEMP/order-room-upload" && sha256sum order-room-linux-x86_64.tar.gz > SHA256SUMS)
+      - name: Build and smoke exact release image on isolated network
+        timeout-minutes: 8
+        shell: bash
+        env:
+          # Existing serving Python room image digest, independently observed by the operator.
+          ORDER_ROOM_BASE_DIGEST: sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+        run: bash Backend/order-room-rust/release/hosted_image_smoke.sh
       - uses: actions/upload-artifact@v4
         with:
           name: order-room-linux-x86_64-${{ github.sha }}
           path: ${{ runner.temp }}/order-room-upload
           if-no-files-found: error
+          # Both tar payloads are already gzip-compressed.
+          compression-level: 0
           retention-days: 7
